@@ -29,6 +29,13 @@ export function isPrivateIp(ip: string): boolean {
   return false;
 }
 
+interface DnsCacheEntry {
+  addresses: { address: string; family: number }[];
+  expiresAt: number;
+}
+const dnsCache = new Map<string, DnsCacheEntry>();
+const DNS_CACHE_TTL_MS = 60000; // 60 seconds TTL
+
 export async function validateSafeUrl(rawUrl: string): Promise<URL> {
   let parsed: URL;
   try {
@@ -51,31 +58,52 @@ export async function validateSafeUrl(rawUrl: string): Promise<URL> {
     throw new SSRFSecurityError(`Hostname is a private or loopback IP address: ${hostname}`);
   }
 
-  // DNS Pre-flight resolution
-  try {
-    const addresses = await dns.lookup(hostname, { all: true });
-    for (const record of addresses) {
-      if (isPrivateIp(record.address)) {
-        throw new SSRFSecurityError(`Hostname '${hostname}' resolved to private address: ${record.address}`);
-      }
+  // High-performance DNS pre-flight resolution with TTL caching
+  const now = Date.now();
+  const cached = dnsCache.get(hostname);
+  let addresses: { address: string; family: number }[];
+
+  if (cached && cached.expiresAt > now) {
+    addresses = cached.addresses;
+  } else {
+    try {
+      addresses = await dns.lookup(hostname, { all: true });
+      dnsCache.set(hostname, {
+        addresses,
+        expiresAt: now + DNS_CACHE_TTL_MS,
+      });
+    } catch (err: any) {
+      if (err instanceof SSRFSecurityError) throw err;
+      throw new SSRFSecurityError(`DNS resolution failure for '${hostname}': ${err.message}`);
     }
-  } catch (err: any) {
-    if (err instanceof SSRFSecurityError) throw err;
-    throw new SSRFSecurityError(`DNS resolution failure for '${hostname}': ${err.message}`);
+  }
+
+  for (const record of addresses) {
+    if (isPrivateIp(record.address)) {
+      throw new SSRFSecurityError(`Hostname '${hostname}' resolved to private address: ${record.address}`);
+    }
   }
 
   return parsed;
 }
 
-export async function safeFetch(url: string, init?: RequestInit, maxRedirects = 3): Promise<Response> {
+export async function safeFetch(
+  url: string,
+  init?: RequestInit,
+  maxRedirects = 3,
+  timeoutMs = 15000
+): Promise<Response> {
   let currentUrl = url;
   let redirectsRemaining = maxRedirects;
+
+  const signal = init?.signal || AbortSignal.timeout(timeoutMs);
 
   while (redirectsRemaining >= 0) {
     await validateSafeUrl(currentUrl);
 
     const response = await fetch(currentUrl, {
       ...init,
+      signal,
       redirect: 'manual', // Never let the HTTP client follow redirects blindly
     });
 

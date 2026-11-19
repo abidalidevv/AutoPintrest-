@@ -10,6 +10,16 @@ const nextConfig = {
       },
     ],
   },
+  async rewrites() {
+    return [
+      {
+        source: '/api/:path*',
+        destination: process.env.API_URL
+          ? `${process.env.API_URL}/:path*`
+          : 'http://localhost:4000/:path*',
+      },
+    ];
+  },
 };
 
 export default nextConfig;

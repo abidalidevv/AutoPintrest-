@@ -71,14 +71,24 @@ export async function extractArticleFromHtml(url: string, rawHtml?: string): Pro
   let healthStatus: 'HEALTHY' | 'WARNING' | 'ERROR' = 'HEALTHY';
   let healthMessage: string | undefined = undefined;
 
+  // Single-pass network fetch (Optimized: eliminates redundant 2x fetch)
   if (!html) {
-    const health = await checkUrlHealth(url);
-    if (!health.isHealthy) {
+    try {
+      const response = await safeFetch(url);
+      if (!response.ok) {
+        healthStatus = 'ERROR';
+        healthMessage = `HTTP status ${response.status} returned.`;
+      }
+      html = await response.text();
+      if (html.toLowerCase().includes('<meta name="robots" content="noindex"')) {
+        healthStatus = 'ERROR';
+        healthMessage = 'Page is marked with robots noindex.';
+      }
+    } catch (err: any) {
       healthStatus = 'ERROR';
-      healthMessage = health.message;
+      healthMessage = err.message;
+      html = '';
     }
-    const response = await safeFetch(url);
-    html = await response.text();
   }
 
   // Extract Title

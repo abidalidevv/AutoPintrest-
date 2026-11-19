@@ -41,6 +41,7 @@ export default function ReviewQueuePage() {
   // Keyboard shortcut listener (A: Approve, R: Reject)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!active) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'a' || e.key === 'A') {
         handleApprove(active.id);
@@ -51,6 +52,30 @@ export default function ReviewQueuePage() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [active, currentIndex]);
+
+  if (!active || creatives.length === 0) {
+    return (
+      <div className="space-y-6 max-w-4xl mx-auto">
+        <div className="rounded-xl border border-slate-200 bg-white p-12 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-950/50 mx-auto">
+            <CheckCircle2 className="h-8 w-8" />
+          </div>
+          <h2 className="mt-4 text-xl font-bold text-slate-900 dark:text-white">Review Queue Is Clean!</h2>
+          <p className="mt-2 text-sm text-slate-500 max-w-md mx-auto">
+            All generated creatives have been reviewed and dispatched to the publishing scheduler.
+          </p>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <button
+              onClick={() => setCreatives(DEMO_CREATIVES)}
+              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-sm"
+            >
+              Reset Demo Queue
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">

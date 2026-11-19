@@ -1,19 +1,29 @@
-import { RenderPinInput, RenderResult } from './types.js';
+import { RenderPinInput, RenderResult, TemplateStyle } from './types.js';
 import { PIN_TEMPLATES } from './templates.js';
 
+// O(1) template lookup cache
+const templateCache = new Map<string, TemplateStyle>(
+  PIN_TEMPLATES.map((t) => [t.id, t])
+);
+
+// High-speed XML escaping with pre-compiled regex
+const XML_ESCAPE_MAP: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&apos;',
+};
+const XML_ESCAPE_REGEX = /[&<>"']/g;
+
+function escapeXml(unsafe: string): string {
+  return unsafe.replace(XML_ESCAPE_REGEX, (char) => XML_ESCAPE_MAP[char] || char);
+}
+
 export function renderPinToSvg(input: RenderPinInput): RenderResult {
-  const template = PIN_TEMPLATES.find((t) => t.id === input.templateId) || PIN_TEMPLATES[0];
+  const template = (input.templateId ? templateCache.get(input.templateId) : undefined) || PIN_TEMPLATES[0];
   const width = template.width;
   const height = template.height;
-
-  // Escape XML characters
-  const escapeXml = (unsafe: string) =>
-    unsafe
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&apos;');
 
   const safeHeadline = escapeXml(input.headline);
   const safeSubtitle = escapeXml(input.subtitle || '');
