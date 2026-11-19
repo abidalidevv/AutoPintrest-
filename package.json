@@ -2,6 +2,7 @@
   "name": "pinpilot-ai-monorepo",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "PinPilot AI — Automated Pinterest Organic Content Operations Platform",
   "workspaces": [
     "apps/*",
@@ -11,7 +12,7 @@
     "build": "turbo run build",
     "dev": "turbo run dev",
     "lint": "turbo run lint",
-    "test": "turbo run test",
+    "test": "vitest run",
     "clean": "turbo run clean",
     "format": "prettier --write \"**/*.{ts,tsx,md,json}\"",
     "db:generate": "pnpm --filter @pinpilot/database generate",
@@ -20,9 +21,11 @@
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
+    "argon2": "^0.45.2",
     "prettier": "^3.5.1",
     "turbo": "^2.4.4",
-    "typescript": "^5.7.3"
+    "typescript": "^5.7.3",
+    "vitest": "^5.1.1"
   },
   "packageManager": "pnpm@10.5.2"
 }
