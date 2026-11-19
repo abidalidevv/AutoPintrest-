@@ -1,0 +1,29 @@
+export interface TemplateStyle {
+  id: string;
+  name: string;
+  family: string;
+  description: string;
+  aspectRatio: '2:3';
+  width: 1000;
+  height: 1500;
+  backgroundColor: string;
+  textColor: string;
+  accentColor: string;
+  fontFamily: string;
+}
+
+export interface RenderPinInput {
+  templateId: string;
+  headline: string;
+  subtitle?: string;
+  domain: string;
+  imageUrl?: string;
+  brandName?: string;
+}
+
+export interface RenderResult {
+  svg: string;
+  width: number;
+  height: number;
+  mimeType: 'image/svg+xml' | 'image/png';
+}
