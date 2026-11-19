@@ -1,0 +1,111 @@
+import crypto from 'crypto';
+import { safeFetch } from './ssrf-guard.js';
+
+export interface ExtractedArticle {
+  canonicalUrl: string;
+  title: string;
+  excerpt: string;
+  content: string;
+  headings: string[];
+  featuredImage?: string | null;
+  author?: string | null;
+  publishDate?: string | null;
+  wordCount: number;
+  contentHash: string;
+  healthStatus: 'HEALTHY' | 'WARNING' | 'ERROR';
+  healthMessage?: string;
+}
+
+export function computeContentHash(canonicalUrl: string, title: string, content: string): string {
+  const normalized = `${canonicalUrl.trim().toLowerCase()}|${title.trim()}|${content.trim().slice(0, 5000)}`;
+  return crypto.createHash('sha256').update(normalized).digest('hex');
+}
+
+export function cleanHtmlText(html: string): string {
+  return html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
+    .replace(/<nav\b[^<]*(?:(?!<\/nav>)<[^<]*)*<\/nav>/gi, '')
+    .replace(/<footer\b[^<]*(?:(?!<\/footer>)<[^<]*)*<\/footer>/gi, '')
+    .replace(/<header\b[^<]*(?:(?!<\/header>)<[^<]*)*<\/header>/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractHeadings(html: string): string[] {
+  const headings: string[] = [];
+  const matches = html.matchAll(/<h[2-3][^>]*>(.*?)<\/h[2-3]>/gi);
+  for (const match of matches) {
+    const text = cleanHtmlText(match[1]);
+    if (text) headings.push(text);
+  }
+  return headings;
+}
+
+export async function checkUrlHealth(url: string): Promise<{ isHealthy: boolean; status: number; message?: string }> {
+  try {
+    const res = await safeFetch(url);
+    if (!res.ok) {
+      return { isHealthy: false, status: res.status, message: `HTTP status ${res.status} returned.` };
+    }
+
+    const html = await res.text();
+    if (html.toLowerCase().includes('<meta name="robots" content="noindex"')) {
+      return { isHealthy: false, status: res.status, message: 'Page is marked with robots noindex.' };
+    }
+
+    return { isHealthy: true, status: res.status };
+  } catch (err: any) {
+    return { isHealthy: false, status: 0, message: err.message };
+  }
+}
+
+export async function extractArticleFromHtml(url: string, rawHtml?: string): Promise<ExtractedArticle> {
+  let html = rawHtml;
+  let healthStatus: 'HEALTHY' | 'WARNING' | 'ERROR' = 'HEALTHY';
+  let healthMessage: string | undefined = undefined;
+
+  if (!html) {
+    const health = await checkUrlHealth(url);
+    if (!health.isHealthy) {
+      healthStatus = 'ERROR';
+      healthMessage = health.message;
+    }
+    const response = await safeFetch(url);
+    html = await response.text();
+  }
+
+  // Extract Title
+  const titleMatch = html.match(/<title[^>]*>(.*?)<\/title>/i) || html.match(/<h1[^>]*>(.*?)<\/h1>/i);
+  const title = titleMatch ? cleanHtmlText(titleMatch[1]).split('|')[0].split(' - ')[0].trim() : 'Extracted Article';
+
+  // Extract Featured Image (og:image or first big image)
+  const ogImageMatch = html.match(/<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']/i);
+  const featuredImage = ogImageMatch ? ogImageMatch[1] : null;
+
+  // Clean body and headings
+  const content = cleanHtmlText(html);
+  const headings = extractHeadings(html);
+  const excerpt = content.slice(0, 280) + '...';
+  const wordCount = content.split(/\s+/).filter(Boolean).length;
+  const contentHash = computeContentHash(url, title, content);
+
+  return {
+    canonicalUrl: url,
+    title,
+    excerpt,
+    content,
+    headings,
+    featuredImage,
+    wordCount,
+    contentHash,
+    healthStatus,
+    healthMessage,
+  };
+}

@@ -11,6 +11,13 @@ import { PublishingController } from './controllers/publishing.controller.js';
 import { AutomationController } from './controllers/automation.controller.js';
 import { AnalyticsController } from './controllers/analytics.controller.js';
 
+import { AuthService } from './services/auth.service.js';
+import { AuditService } from './services/audit.service.js';
+import { WebsitesService } from './services/websites.service.js';
+import { NichesService } from './services/niches.service.js';
+import { CampaignsService } from './services/campaigns.service.js';
+import { AuthGuard } from './guards/auth.guard.js';
+
 @Module({
   imports: [],
   controllers: [
@@ -26,6 +33,21 @@ import { AnalyticsController } from './controllers/analytics.controller.js';
     AutomationController,
     AnalyticsController,
   ],
-  providers: [],
+  providers: [
+    AuthService,
+    AuditService,
+    WebsitesService,
+    NichesService,
+    CampaignsService,
+    AuthGuard,
+  ],
+  exports: [
+    AuthService,
+    AuditService,
+    WebsitesService,
+    NichesService,
+    CampaignsService,
+    AuthGuard,
+  ],
 })
 export class AppModule {}
