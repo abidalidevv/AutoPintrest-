@@ -22,10 +22,13 @@ export class UpdateSettingsDto {
   @IsIn(['auto', 'stock', 'ai'])
   defaultImageSource?: 'auto' | 'stock' | 'ai';
 
-  @ApiPropertyOptional({ description: 'Preferred stock photo API provider', enum: ['auto', 'pexels', 'unsplash', 'pixabay'] })
+  @ApiPropertyOptional({
+    description: 'Preferred stock photo API provider',
+    enum: ['auto', 'pexels', 'unsplash', 'pixabay', 'wikimedia', 'flickr', 'freepik', 'curated'],
+  })
   @IsOptional()
-  @IsIn(['auto', 'pexels', 'unsplash', 'pixabay'])
-  preferredStockProvider?: 'auto' | 'pexels' | 'unsplash' | 'pixabay';
+  @IsIn(['auto', 'pexels', 'unsplash', 'pixabay', 'wikimedia', 'flickr', 'freepik', 'curated'])
+  preferredStockProvider?: 'auto' | 'pexels' | 'unsplash' | 'pixabay' | 'wikimedia' | 'flickr' | 'freepik' | 'curated';
 
   @ApiPropertyOptional({ description: 'Pexels API Key' })
   @IsOptional()
@@ -41,12 +44,40 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsString()
   pixabayApiKey?: string;
+
+  @ApiPropertyOptional({ description: 'Flickr API Key' })
+  @IsOptional()
+  @IsString()
+  flickrApiKey?: string;
+
+  @ApiPropertyOptional({ description: 'Freepik API Key' })
+  @IsOptional()
+  @IsString()
+  freepikApiKey?: string;
+
+  @ApiPropertyOptional({ description: 'Maximum parallel Sharp image renders in worker (1-8)', default: 3 })
+  @IsOptional()
+  @IsNumber()
+  maxConcurrentRenders?: number;
+
+  @ApiPropertyOptional({ description: 'Stock photo search result cache TTL in minutes', default: 720 })
+  @IsOptional()
+  @IsNumber()
+  stockCacheTtlMinutes?: number;
+
+  @ApiPropertyOptional({ description: 'Enable parallel scatter-gather search across active providers', default: true })
+  @IsOptional()
+  @IsBoolean()
+  parallelStockSearch?: boolean;
 }
 
 export class TestStockProviderDto {
-  @ApiProperty({ description: 'Stock provider to test', enum: ['pexels', 'unsplash', 'pixabay', 'curated'] })
-  @IsIn(['pexels', 'unsplash', 'pixabay', 'curated'])
-  provider!: 'pexels' | 'unsplash' | 'pixabay' | 'curated';
+  @ApiProperty({
+    description: 'Stock provider to test',
+    enum: ['pexels', 'unsplash', 'pixabay', 'wikimedia', 'flickr', 'freepik', 'curated'],
+  })
+  @IsIn(['pexels', 'unsplash', 'pixabay', 'wikimedia', 'flickr', 'freepik', 'curated'])
+  provider!: 'pexels' | 'unsplash' | 'pixabay' | 'wikimedia' | 'flickr' | 'freepik' | 'curated';
 
   @ApiPropertyOptional({ description: 'API Key to test (if empty, tests currently configured key)' })
   @IsOptional()

@@ -1,206 +1,324 @@
-import { StockPhoto, StockPhotoSource, StockProvider, StockSearchOptions } from './stock-photo.types.js';
-import { PexelsStockProvider } from './pexels.js';
-import { UnsplashStockProvider } from './unsplash.js';
-import { PixabayStockProvider } from './pixabay.js';
+import {
+  StockPhoto,
+  StockPhotoSource,
+  StockSearchOptions,
+  StockPhotoAdapter,
+  ProviderStats,
+} from './stock-photo.types.js';
+import { PexelsStockAdapter } from './pexels.js';
+import { UnsplashStockAdapter } from './unsplash.js';
+import { PixabayStockAdapter } from './pixabay.js';
+import { WikimediaStockAdapter } from './wikimedia.js';
+import { FlickrStockAdapter } from './flickr.js';
+import { FreepikStockAdapter } from './freepik.js';
+import { CuratedStockAdapter } from './curated.js';
 import { ImageAIProvider, ImageGenerationInput, GeneratedImageResult } from '../interfaces.js';
 
-/**
- * Curated high-res vertical (2:3 / 1000x1500) royalty-free photo pool for instant offline
- * or zero-configuration development, categorized by popular Pinterest niches.
- */
-export const CURATED_PORTRAIT_PHOTOS: Record<string, string[]> = {
-  food: [
-    'https://images.unsplash.com/photo-1509440159596-0249088772ff?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1567620905732-2d1ec7ab7445?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1000&h=1500&q=85',
-  ],
-  decor: [
-    'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1586023492125-27b2c045efd7?auto=format&fit=crop&w=1000&h=1500&q=85',
-  ],
-  fitness: [
-    'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1518611012118-696072aa579a?auto=format&fit=crop&w=1000&h=1500&q=85',
-  ],
-  fashion: [
-    'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1490481651871-ab68de25d43d?auto=format&fit=crop&w=1000&h=1500&q=85',
-  ],
-  finance: [
-    'https://images.unsplash.com/photo-1579621970563-ebec7560ff3e?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1559526324-4b87b5e36e44?auto=format&fit=crop&w=1000&h=1500&q=85',
-  ],
-  general: [
-    'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1499750310107-5fef28a66643?auto=format&fit=crop&w=1000&h=1500&q=85',
-    'https://images.unsplash.com/photo-1434030216411-0b793f4b4173?auto=format&fit=crop&w=1000&h=1500&q=85',
-  ],
-};
+interface CacheEntry {
+  photos: StockPhoto[];
+  timestamp: number;
+}
+
+export interface EngineTelemetry {
+  totalQueries: number;
+  cacheHits: number;
+  cacheMisses: number;
+  cacheHitRatio: number;
+  cachedQueriesCount: number;
+  totalPinsRendered: number;
+  avgRenderLatencyMs: number;
+  preferredProvider: StockPhotoSource | 'auto';
+  parallelSearchEnabled: boolean;
+  providers: ProviderStats[];
+}
 
 export class StockPhotoService implements ImageAIProvider {
   readonly name = 'stock-photo-engine';
-  private pexels: PexelsStockProvider;
-  private unsplash: UnsplashStockProvider;
-  private pixabay: PixabayStockProvider;
+
+  private pexels: PexelsStockAdapter;
+  private unsplash: UnsplashStockAdapter;
+  private pixabay: PixabayStockAdapter;
+  private wikimedia: WikimediaStockAdapter;
+  private flickr: FlickrStockAdapter;
+  private freepik: FreepikStockAdapter;
+  private curated: CuratedStockAdapter;
+
+  private adapters: Map<StockPhotoSource, StockPhotoAdapter>;
+  private cache = new Map<string, CacheEntry>();
+  private cacheTtlMs = 12 * 60 * 60 * 1000; // 12 hours
+
   private preferredProvider: StockPhotoSource | 'auto' = 'auto';
+  private parallelSearchEnabled = true;
+
+  // Global Telemetry Counters
+  private totalQueries = 0;
+  private cacheHits = 0;
+  private cacheMisses = 0;
+  private totalPinsRendered = 0;
+  private totalRenderLatencyMs = 0;
 
   constructor(config?: {
     pexelsApiKey?: string;
     unsplashAccessKey?: string;
     pixabayApiKey?: string;
+    flickrApiKey?: string;
+    freepikApiKey?: string;
     preferredProvider?: StockPhotoSource | 'auto';
+    parallelSearchEnabled?: boolean;
+    cacheTtlMinutes?: number;
   }) {
-    this.pexels = new PexelsStockProvider(config?.pexelsApiKey);
-    this.unsplash = new UnsplashStockProvider(config?.unsplashAccessKey);
-    this.pixabay = new PixabayStockProvider(config?.pixabayApiKey);
+    this.pexels = new PexelsStockAdapter(config?.pexelsApiKey);
+    this.unsplash = new UnsplashStockAdapter(config?.unsplashAccessKey);
+    this.pixabay = new PixabayStockAdapter(config?.pixabayApiKey);
+    this.wikimedia = new WikimediaStockAdapter();
+    this.flickr = new FlickrStockAdapter(config?.flickrApiKey);
+    this.freepik = new FreepikStockAdapter(config?.freepikApiKey);
+    this.curated = new CuratedStockAdapter();
+
+    this.adapters = new Map<StockPhotoSource, StockPhotoAdapter>([
+      ['pexels', this.pexels],
+      ['unsplash', this.unsplash],
+      ['pixabay', this.pixabay],
+      ['wikimedia', this.wikimedia],
+      ['flickr', this.flickr],
+      ['freepik', this.freepik],
+      ['curated', this.curated],
+    ]);
+
     this.preferredProvider = config?.preferredProvider || (process.env.STOCK_PHOTO_PROVIDER as any) || 'auto';
+    this.parallelSearchEnabled = config?.parallelSearchEnabled !== undefined ? config.parallelSearchEnabled : true;
+    if (config?.cacheTtlMinutes) {
+      this.cacheTtlMs = config.cacheTtlMinutes * 60 * 1000;
+    }
   }
 
   updateCredentials(config: {
     pexelsApiKey?: string;
     unsplashAccessKey?: string;
     pixabayApiKey?: string;
+    flickrApiKey?: string;
+    freepikApiKey?: string;
     preferredProvider?: StockPhotoSource | 'auto';
+    parallelSearchEnabled?: boolean;
+    cacheTtlMinutes?: number;
   }): void {
     if (config.pexelsApiKey !== undefined) this.pexels.setApiKey(config.pexelsApiKey);
     if (config.unsplashAccessKey !== undefined) this.unsplash.setAccessKey(config.unsplashAccessKey);
     if (config.pixabayApiKey !== undefined) this.pixabay.setApiKey(config.pixabayApiKey);
+    if (config.flickrApiKey !== undefined) this.flickr.setApiKey(config.flickrApiKey);
+    if (config.freepikApiKey !== undefined) this.freepik.setApiKey(config.freepikApiKey);
     if (config.preferredProvider) this.preferredProvider = config.preferredProvider;
+    if (config.parallelSearchEnabled !== undefined) this.parallelSearchEnabled = config.parallelSearchEnabled;
+    if (config.cacheTtlMinutes) this.cacheTtlMs = config.cacheTtlMinutes * 60 * 1000;
   }
 
-  getConfigStatus(): {
-    preferredProvider: StockPhotoSource | 'auto';
-    pexels: { configured: boolean; keyMasked: string };
-    unsplash: { configured: boolean; keyMasked: string };
-    pixabay: { configured: boolean; keyMasked: string };
-  } {
-    const mask = (key: string) => {
-      if (!key) return '';
-      if (key.length <= 6) return '••••••';
-      return `${key.slice(0, 3)}••••${key.slice(-3)}`;
-    };
+  recordRenderMetrics(latencyMs: number): void {
+    this.totalPinsRendered++;
+    this.totalRenderLatencyMs += latencyMs;
+  }
+
+  getTelemetry(): EngineTelemetry {
+    const providerStats: ProviderStats[] = Array.from(this.adapters.values()).map((a) => a.getStats());
+    const totalRequests = this.cacheHits + this.cacheMisses;
+    const hitRatio = totalRequests > 0 ? Number((this.cacheHits / totalRequests).toFixed(3)) : 0;
+    const avgRenderLatencyMs =
+      this.totalPinsRendered > 0 ? Math.round(this.totalRenderLatencyMs / this.totalPinsRendered) : 0;
 
     return {
+      totalQueries: this.totalQueries,
+      cacheHits: this.cacheHits,
+      cacheMisses: this.cacheMisses,
+      cacheHitRatio: hitRatio,
+      cachedQueriesCount: this.cache.size,
+      totalPinsRendered: this.totalPinsRendered,
+      avgRenderLatencyMs,
       preferredProvider: this.preferredProvider,
-      pexels: {
-        configured: this.pexels.isConfigured,
-        keyMasked: mask(process.env.PEXELS_API_KEY || ''),
-      },
-      unsplash: {
-        configured: this.unsplash.isConfigured,
-        keyMasked: mask(process.env.UNSPLASH_ACCESS_KEY || ''),
-      },
-      pixabay: {
-        configured: this.pixabay.isConfigured,
-        keyMasked: mask(process.env.PIXABAY_API_KEY || ''),
-      },
+      parallelSearchEnabled: this.parallelSearchEnabled,
+      providers: providerStats,
     };
   }
 
   /**
-   * Search portrait stock photos across active providers with automatic cascading fallback
+   * Search portrait stock photos with multi-result response caching and automatic fallback
    */
-  async searchPortraitPhotos(query: string, options?: { perPage?: number; provider?: StockPhotoSource | 'auto' }): Promise<StockPhoto[]> {
+  async searchPortraitPhotos(
+    query: string,
+    options?: { perPage?: number; provider?: StockPhotoSource | 'auto'; skipCache?: boolean }
+  ): Promise<StockPhoto[]> {
+    this.totalQueries++;
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+
     const targetProvider = options?.provider || this.preferredProvider;
-    const perPage = options?.perPage || 10;
+    const perPage = options?.perPage || 15;
+    const cacheKey = `${targetProvider}:${q}`;
 
-    // 1. If a specific provider is requested, try it first
-    if (targetProvider === 'pexels' && this.pexels.isConfigured) {
-      const photos = await this.pexels.search({ query, perPage });
-      if (photos.length > 0) return photos;
-    } else if (targetProvider === 'unsplash' && this.unsplash.isConfigured) {
-      const photos = await this.unsplash.search({ query, perPage });
-      if (photos.length > 0) return photos;
-    } else if (targetProvider === 'pixabay' && this.pixabay.isConfigured) {
-      const photos = await this.pixabay.search({ query, perPage });
-      if (photos.length > 0) return photos;
-    }
-
-    // 2. Cascade across configured providers: Pexels -> Unsplash -> Pixabay
-    if (this.pexels.isConfigured) {
-      const photos = await this.pexels.search({ query, perPage });
-      if (photos.length > 0) return photos;
-    }
-
-    if (this.unsplash.isConfigured) {
-      const photos = await this.unsplash.search({ query, perPage });
-      if (photos.length > 0) return photos;
-    }
-
-    if (this.pixabay.isConfigured) {
-      const photos = await this.pixabay.search({ query, perPage });
-      if (photos.length > 0) return photos;
-    }
-
-    // 3. Fallback to curated royalty-free portrait photography pool
-    return this.getCuratedFallbackPhotos(query, perPage);
-  }
-
-  /**
-   * Resolves the single best high-resolution portrait photo for a given keyword or topic brief
-   */
-  async getBestPortraitPhoto(query: string, categoryHint?: string): Promise<StockPhoto> {
-    const searchTerms = [
-      query,
-      categoryHint,
-      query.split(' ').slice(0, 3).join(' '),
-      'aesthetic background',
-    ].filter(Boolean) as string[];
-
-    for (const term of searchTerms) {
-      const results = await this.searchPortraitPhotos(term, { perPage: 5 });
-      if (results.length > 0) {
-        return results[0];
+    // 1. Check in-memory LRU Cache
+    if (!options?.skipCache) {
+      const cached = this.cache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < this.cacheTtlMs) {
+        this.cacheHits++;
+        return cached.photos.slice(0, perPage);
       }
     }
 
-    // Guaranteed fallback
-    const curated = this.getCuratedFallbackPhotos(categoryHint || query, 1);
-    return curated[0];
+    this.cacheMisses++;
+    let photos: StockPhoto[] = [];
+
+    // 2. If a specific provider is requested, query it directly
+    if (targetProvider !== 'auto') {
+      const adapter = this.adapters.get(targetProvider);
+      if (adapter && adapter.isConfigured) {
+        photos = await adapter.search({ query, perPage });
+      }
+    }
+
+    // 3. Parallel or Priority Cascading Search
+    if (photos.length === 0) {
+      if (this.parallelSearchEnabled) {
+        // Parallel scatter-gather across active, healthy external providers
+        const activeAdapters = [
+          this.pexels,
+          this.unsplash,
+          this.pixabay,
+          this.wikimedia,
+          this.flickr,
+          this.freepik,
+        ].filter((a) => a.isConfigured);
+
+        if (activeAdapters.length > 0) {
+          const promises = activeAdapters.map((a) =>
+            a.search({ query, perPage: Math.ceil(perPage / activeAdapters.length) + 2 })
+          );
+          const settled = await Promise.allSettled(promises);
+          const collected: StockPhoto[] = [];
+
+          for (const res of settled) {
+            if (res.status === 'fulfilled' && res.value.length > 0) {
+              collected.push(...res.value);
+            }
+          }
+
+          // Deduplicate collected photos by URL or ID
+          const seen = new Set<string>();
+          photos = collected.filter((p) => {
+            if (seen.has(p.portraitUrl)) return false;
+            seen.add(p.portraitUrl);
+            return true;
+          });
+        }
+      } else {
+        // Sequential cascading: Pexels -> Unsplash -> Pixabay -> Wikimedia -> Flickr -> Freepik
+        const chain = [this.pexels, this.unsplash, this.pixabay, this.wikimedia, this.flickr, this.freepik];
+        for (const adapter of chain) {
+          if (adapter.isConfigured) {
+            photos = await adapter.search({ query, perPage });
+            if (photos.length > 0) break;
+          }
+        }
+      }
+    }
+
+    // 4. Guaranteed fallback to Curated pool if all external APIs fail or are unconfigured
+    if (photos.length === 0) {
+      photos = await this.curated.search({ query, perPage });
+    }
+
+    // 5. Store in cache for high-speed subsequent batch generation
+    if (photos.length > 0) {
+      this.cache.set(cacheKey, {
+        photos,
+        timestamp: Date.now(),
+      });
+    }
+
+    return photos;
   }
 
   /**
-   * Test an individual provider's API key with a live test query
+   * Resolves a smart, deduplicated portrait photo for bulk batch generation
+   * Rotates sequentially across cached results and avoids repeating the same photo across consecutive pins
+   */
+  async getBestPortraitPhoto(
+    query: string,
+    categoryHint?: string,
+    usedUrlsSet?: Set<string>
+  ): Promise<StockPhoto> {
+    const candidates = await this.searchPortraitPhotos(query, { perPage: 20 });
+
+    if (candidates.length > 0) {
+      // Find the first candidate that hasn't been used yet in this batch
+      if (usedUrlsSet && usedUrlsSet.size > 0) {
+        const unused = candidates.find((c) => !usedUrlsSet.has(c.portraitUrl));
+        if (unused) {
+          usedUrlsSet.add(unused.portraitUrl);
+          this.triggerDownloadTracking(unused);
+          return unused;
+        }
+      }
+
+      // If all have been used (e.g. batch size 50, but 20 photos returned), pick least recently used
+      const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+      if (usedUrlsSet) usedUrlsSet.add(chosen.portraitUrl);
+      this.triggerDownloadTracking(chosen);
+      return chosen;
+    }
+
+    // Fallback to curated
+    const curated = await this.curated.search({ query: categoryHint || query, perPage: 1 });
+    const fallbackPhoto = curated[0];
+    if (usedUrlsSet) usedUrlsSet.add(fallbackPhoto.portraitUrl);
+    return fallbackPhoto;
+  }
+
+  private triggerDownloadTracking(photo: StockPhoto): void {
+    const adapter = this.adapters.get(photo.source);
+    if (adapter && adapter.triggerDownloadTracking) {
+      adapter.triggerDownloadTracking(photo).catch(() => {});
+    }
+  }
+
+  /**
+   * Test an individual provider's connection and return sample portrait photo
    */
   async testProviderKey(
     provider: StockPhotoSource,
-    apiKey: string,
+    apiKey?: string,
     testQuery = 'living room'
   ): Promise<{ success: boolean; photo?: StockPhoto; error?: string }> {
-    if (!apiKey || !apiKey.trim()) {
-      return { success: false, error: 'API Key is empty or missing.' };
+    const adapter = this.adapters.get(provider);
+    if (!adapter) {
+      return { success: false, error: `Unknown provider '${provider}'.` };
+    }
+
+    if (provider !== 'curated' && provider !== 'wikimedia' && (!apiKey || !apiKey.trim())) {
+      if (!adapter.isConfigured) {
+        return { success: false, error: `API Key for ${adapter.displayName} is empty or missing.` };
+      }
     }
 
     try {
-      let results: StockPhoto[] = [];
-      if (provider === 'pexels') {
-        results = await this.pexels.search({ query: testQuery, apiKey, perPage: 1 });
-      } else if (provider === 'unsplash') {
-        results = await this.unsplash.search({ query: testQuery, apiKey, perPage: 1 });
-      } else if (provider === 'pixabay') {
-        results = await this.pixabay.search({ query: testQuery, apiKey, perPage: 1 });
-      } else {
-        return { success: true, photo: this.getCuratedFallbackPhotos(testQuery, 1)[0] };
-      }
+      const results = await adapter.search({
+        query: testQuery,
+        apiKey: apiKey?.trim(),
+        perPage: 1,
+      });
 
       if (results.length > 0) {
         return { success: true, photo: results[0] };
       } else {
         return {
           success: false,
-          error: `No portrait photos returned by ${provider}. Verify API key credentials and quota.`,
+          error: `No portrait photos returned by ${adapter.displayName}. Check API key and rate limits.`,
         };
       }
     } catch (err: any) {
-      return { success: false, error: err.message || 'API verification failed.' };
+      return { success: false, error: err.message || 'API connection failed.' };
     }
   }
 
   /**
-   * Implementation of standard ImageAIProvider interface so it can drop into existing image generation pipelines
+   * Drop-in implementation for existing ImageAIProvider interface
    */
   async generateImage(input: ImageGenerationInput): Promise<GeneratedImageResult> {
     const photo = await this.getBestPortraitPhoto(input.prompt);
@@ -208,40 +326,8 @@ export class StockPhotoService implements ImageAIProvider {
       imageUrl: photo.portraitUrl,
       provider: `stock-${photo.source}`,
       model: `${photo.source}-portrait-v1`,
-      estimatedCostUsd: 0.0, // 100% Free
+      estimatedCostUsd: 0.0,
     };
-  }
-
-  private getCuratedFallbackPhotos(query: string, count: number): StockPhoto[] {
-    const q = query.toLowerCase();
-    let category = 'general';
-
-    if (q.includes('fit') || q.includes('workout') || q.includes('gym') || q.includes('yoga') || q.includes('exercise') || q.includes('health')) {
-      category = 'fitness';
-    } else if (q.includes('food') || q.includes('recipe') || q.includes('cook') || q.includes('bread') || q.includes('keto') || q.includes('bake') || q.includes('meal')) {
-      category = 'food';
-    } else if (q.includes('decor') || q.includes('interior') || q.includes('furniture') || q.includes('living room') || q.includes('bedroom') || q.includes('home design')) {
-      category = 'decor';
-    } else if (q.includes('fashion') || q.includes('style') || q.includes('dress') || q.includes('outfit')) {
-      category = 'fashion';
-    } else if (q.includes('money') || q.includes('finance') || q.includes('save') || q.includes('invest') || q.includes('business')) {
-      category = 'finance';
-    }
-
-    const pool = CURATED_PORTRAIT_PHOTOS[category] || CURATED_PORTRAIT_PHOTOS.general;
-    const selected = pool.slice(0, count);
-
-    return selected.map((url, idx) => ({
-      id: `curated-${category}-${idx}`,
-      url,
-      portraitUrl: url,
-      photographer: 'Unsplash Community (Royalty-Free)',
-      photographerUrl: 'https://unsplash.com',
-      source: 'curated',
-      width: 1000,
-      height: 1500,
-      alt: `${category} inspiration`,
-    }));
   }
 }
 

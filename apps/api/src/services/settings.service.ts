@@ -1,33 +1,29 @@
 import { Injectable } from '@nestjs/common';
-import { stockPhotoService } from '@pinpilot/ai';
+import { stockPhotoService, EngineTelemetry } from '@pinpilot/ai';
 import { UpdateSettingsDto, TestStockProviderDto } from '../dto/settings.dto.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+
+export interface ProviderMeta {
+  source: string;
+  displayName: string;
+  configured: boolean;
+  maskedKey: string;
+  rateLimit: string;
+  monthlyQuota: string;
+  license: string;
+}
 
 export interface SystemSettingsResponse {
   dryRun: boolean;
   monthlyBudget: number;
   defaultTextProvider: string;
   defaultImageSource: 'auto' | 'stock' | 'ai';
-  preferredStockProvider: 'auto' | 'pexels' | 'unsplash' | 'pixabay';
-  pexels: {
-    configured: boolean;
-    maskedKey: string;
-    rateLimit: string;
-    monthlyQuota: string;
-  };
-  unsplash: {
-    configured: boolean;
-    maskedKey: string;
-    rateLimit: string;
-    monthlyQuota: string;
-  };
-  pixabay: {
-    configured: boolean;
-    maskedKey: string;
-    rateLimit: string;
-    monthlyQuota: string;
-  };
+  preferredStockProvider: string;
+  maxConcurrentRenders: number;
+  stockCacheTtlMinutes: number;
+  parallelStockSearch: boolean;
+  providers: Record<string, ProviderMeta>;
 }
 
 @Injectable()
@@ -41,6 +37,11 @@ export class SettingsService {
     pexelsApiKey: process.env.PEXELS_API_KEY || '',
     unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY || '',
     pixabayApiKey: process.env.PIXABAY_API_KEY || '',
+    flickrApiKey: process.env.FLICKR_API_KEY || '',
+    freepikApiKey: process.env.FREEPIK_API_KEY || '',
+    maxConcurrentRenders: parseInt(process.env.MAX_CONCURRENT_RENDERS || '3', 10),
+    stockCacheTtlMinutes: parseInt(process.env.STOCK_CACHE_TTL_MINUTES || '720', 10),
+    parallelStockSearch: process.env.PARALLEL_STOCK_SEARCH !== 'false',
   };
 
   constructor() {
@@ -49,7 +50,11 @@ export class SettingsService {
       pexelsApiKey: this.runtimeConfig.pexelsApiKey,
       unsplashAccessKey: this.runtimeConfig.unsplashAccessKey,
       pixabayApiKey: this.runtimeConfig.pixabayApiKey,
-      preferredProvider: this.runtimeConfig.preferredStockProvider,
+      flickrApiKey: this.runtimeConfig.flickrApiKey,
+      freepikApiKey: this.runtimeConfig.freepikApiKey,
+      preferredProvider: this.runtimeConfig.preferredStockProvider as any,
+      parallelSearchEnabled: this.runtimeConfig.parallelStockSearch,
+      cacheTtlMinutes: this.runtimeConfig.stockCacheTtlMinutes,
     });
   }
 
@@ -66,25 +71,79 @@ export class SettingsService {
       defaultTextProvider: this.runtimeConfig.defaultTextProvider,
       defaultImageSource: this.runtimeConfig.defaultImageSource,
       preferredStockProvider: this.runtimeConfig.preferredStockProvider,
-      pexels: {
-        configured: Boolean(this.runtimeConfig.pexelsApiKey && this.runtimeConfig.pexelsApiKey.trim().length > 0),
-        maskedKey: this.mask(this.runtimeConfig.pexelsApiKey),
-        rateLimit: '200 requests / hour',
-        monthlyQuota: '20,000 / month (100% Free)',
-      },
-      unsplash: {
-        configured: Boolean(this.runtimeConfig.unsplashAccessKey && this.runtimeConfig.unsplashAccessKey.trim().length > 0),
-        maskedKey: this.mask(this.runtimeConfig.unsplashAccessKey),
-        rateLimit: '50 req/hr (Demo) to 5,000 req/hr (Production)',
-        monthlyQuota: 'High Capacity (100% Free)',
-      },
-      pixabay: {
-        configured: Boolean(this.runtimeConfig.pixabayApiKey && this.runtimeConfig.pixabayApiKey.trim().length > 0),
-        maskedKey: this.mask(this.runtimeConfig.pixabayApiKey),
-        rateLimit: '100 requests / minute (~6,000 / hour)',
-        monthlyQuota: 'Unlimited Commercial (100% Free)',
+      maxConcurrentRenders: this.runtimeConfig.maxConcurrentRenders,
+      stockCacheTtlMinutes: this.runtimeConfig.stockCacheTtlMinutes,
+      parallelStockSearch: this.runtimeConfig.parallelStockSearch,
+      providers: {
+        pexels: {
+          source: 'pexels',
+          displayName: 'Pexels API',
+          configured: Boolean(this.runtimeConfig.pexelsApiKey && this.runtimeConfig.pexelsApiKey.trim().length > 0),
+          maskedKey: this.mask(this.runtimeConfig.pexelsApiKey),
+          rateLimit: '200 requests / hour',
+          monthlyQuota: '20,000 / month (100% Free)',
+          license: 'Pexels License (Commercial)',
+        },
+        unsplash: {
+          source: 'unsplash',
+          displayName: 'Unsplash API',
+          configured: Boolean(this.runtimeConfig.unsplashAccessKey && this.runtimeConfig.unsplashAccessKey.trim().length > 0),
+          maskedKey: this.mask(this.runtimeConfig.unsplashAccessKey),
+          rateLimit: '50 req/hr (Demo) to 5,000 req/hr (Production)',
+          monthlyQuota: 'High Capacity (100% Free)',
+          license: 'Unsplash License (Commercial with Attribution)',
+        },
+        pixabay: {
+          source: 'pixabay',
+          displayName: 'Pixabay API',
+          configured: Boolean(this.runtimeConfig.pixabayApiKey && this.runtimeConfig.pixabayApiKey.trim().length > 0),
+          maskedKey: this.mask(this.runtimeConfig.pixabayApiKey),
+          rateLimit: '100 req / minute (~6,000 / hour)',
+          monthlyQuota: 'Unlimited Commercial (100% Free)',
+          license: 'Pixabay License (Commercial)',
+        },
+        wikimedia: {
+          source: 'wikimedia',
+          displayName: 'Wikimedia Commons',
+          configured: true,
+          maskedKey: 'No Key Required (Public API)',
+          rateLimit: '2,500 requests / hour',
+          monthlyQuota: 'Unlimited Open Access',
+          license: 'Public Domain / CC-BY',
+        },
+        flickr: {
+          source: 'flickr',
+          displayName: 'Flickr Creative Commons',
+          configured: Boolean(this.runtimeConfig.flickrApiKey && this.runtimeConfig.flickrApiKey.trim().length > 0),
+          maskedKey: this.mask(this.runtimeConfig.flickrApiKey),
+          rateLimit: '3,600 requests / hour',
+          monthlyQuota: 'Commercial CC Allowed',
+          license: 'Creative Commons (CC-BY / CC0)',
+        },
+        freepik: {
+          source: 'freepik',
+          displayName: 'Freepik API',
+          configured: Boolean(this.runtimeConfig.freepikApiKey && this.runtimeConfig.freepikApiKey.trim().length > 0),
+          maskedKey: this.mask(this.runtimeConfig.freepikApiKey),
+          rateLimit: '1,000 requests / hour',
+          monthlyQuota: 'Freepik Commercial',
+          license: 'Freepik License',
+        },
+        curated: {
+          source: 'curated',
+          displayName: 'Curated Offline Fallback',
+          configured: true,
+          maskedKey: 'Built-in Local Pool',
+          rateLimit: 'Unlimited (Zero Latency)',
+          monthlyQuota: 'Unlimited',
+          license: 'Public Domain / CC0',
+        },
       },
     };
+  }
+
+  getEngineTelemetry(): EngineTelemetry {
+    return stockPhotoService.getTelemetry();
   }
 
   async updateSettings(dto: UpdateSettingsDto): Promise<SystemSettingsResponse> {
@@ -113,6 +172,21 @@ export class SettingsService {
       process.env.STOCK_PHOTO_PROVIDER = dto.preferredStockProvider;
     }
 
+    if (dto.maxConcurrentRenders !== undefined) {
+      this.runtimeConfig.maxConcurrentRenders = dto.maxConcurrentRenders;
+      process.env.MAX_CONCURRENT_RENDERS = dto.maxConcurrentRenders.toString();
+    }
+
+    if (dto.stockCacheTtlMinutes !== undefined) {
+      this.runtimeConfig.stockCacheTtlMinutes = dto.stockCacheTtlMinutes;
+      process.env.STOCK_CACHE_TTL_MINUTES = dto.stockCacheTtlMinutes.toString();
+    }
+
+    if (dto.parallelStockSearch !== undefined) {
+      this.runtimeConfig.parallelStockSearch = dto.parallelStockSearch;
+      process.env.PARALLEL_STOCK_SEARCH = dto.parallelStockSearch.toString();
+    }
+
     if (dto.pexelsApiKey !== undefined) {
       this.runtimeConfig.pexelsApiKey = dto.pexelsApiKey.trim();
       process.env.PEXELS_API_KEY = dto.pexelsApiKey.trim();
@@ -128,12 +202,26 @@ export class SettingsService {
       process.env.PIXABAY_API_KEY = dto.pixabayApiKey.trim();
     }
 
+    if (dto.flickrApiKey !== undefined) {
+      this.runtimeConfig.flickrApiKey = dto.flickrApiKey.trim();
+      process.env.FLICKR_API_KEY = dto.flickrApiKey.trim();
+    }
+
+    if (dto.freepikApiKey !== undefined) {
+      this.runtimeConfig.freepikApiKey = dto.freepikApiKey.trim();
+      process.env.FREEPIK_API_KEY = dto.freepikApiKey.trim();
+    }
+
     // Update stock photo service credentials
     stockPhotoService.updateCredentials({
       pexelsApiKey: this.runtimeConfig.pexelsApiKey,
       unsplashAccessKey: this.runtimeConfig.unsplashAccessKey,
       pixabayApiKey: this.runtimeConfig.pixabayApiKey,
-      preferredProvider: this.runtimeConfig.preferredStockProvider,
+      flickrApiKey: this.runtimeConfig.flickrApiKey,
+      freepikApiKey: this.runtimeConfig.freepikApiKey,
+      preferredProvider: this.runtimeConfig.preferredStockProvider as any,
+      parallelSearchEnabled: this.runtimeConfig.parallelStockSearch,
+      cacheTtlMinutes: this.runtimeConfig.stockCacheTtlMinutes,
     });
 
     // Persist to .env if possible
@@ -150,7 +238,13 @@ export class SettingsService {
           ? this.runtimeConfig.pexelsApiKey
           : dto.provider === 'unsplash'
             ? this.runtimeConfig.unsplashAccessKey
-            : this.runtimeConfig.pixabayApiKey;
+            : dto.provider === 'pixabay'
+              ? this.runtimeConfig.pixabayApiKey
+              : dto.provider === 'flickr'
+                ? this.runtimeConfig.flickrApiKey
+                : dto.provider === 'freepik'
+                  ? this.runtimeConfig.freepikApiKey
+                  : undefined;
 
     return await stockPhotoService.testProviderKey(dto.provider as any, key, dto.query || 'living room');
   }
@@ -173,10 +267,15 @@ export class SettingsService {
       setVar('PEXELS_API_KEY', this.runtimeConfig.pexelsApiKey);
       setVar('UNSPLASH_ACCESS_KEY', this.runtimeConfig.unsplashAccessKey);
       setVar('PIXABAY_API_KEY', this.runtimeConfig.pixabayApiKey);
+      setVar('FLICKR_API_KEY', this.runtimeConfig.flickrApiKey);
+      setVar('FREEPIK_API_KEY', this.runtimeConfig.freepikApiKey);
       setVar('STOCK_PHOTO_PROVIDER', this.runtimeConfig.preferredStockProvider);
       setVar('DEFAULT_IMAGE_SOURCE', this.runtimeConfig.defaultImageSource);
       setVar('DRY_RUN_DEFAULT', this.runtimeConfig.dryRun.toString());
       setVar('MONTHLY_AI_BUDGET_USD', this.runtimeConfig.monthlyBudget.toString());
+      setVar('MAX_CONCURRENT_RENDERS', this.runtimeConfig.maxConcurrentRenders.toString());
+      setVar('STOCK_CACHE_TTL_MINUTES', this.runtimeConfig.stockCacheTtlMinutes.toString());
+      setVar('PARALLEL_STOCK_SEARCH', this.runtimeConfig.parallelStockSearch.toString());
 
       await fs.writeFile(envPath, content, 'utf-8');
     } catch (err: any) {

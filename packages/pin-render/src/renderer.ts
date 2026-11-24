@@ -253,7 +253,7 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
 
       return await sharp(resizedBg)
         .composite([{ input: Buffer.from(overlaySvg), top: 0, left: 0 }])
-        .png({ quality: input.quality || 90, compressionLevel: 8 })
+        .png({ quality: input.quality || 90, compressionLevel: 6 })
         .toBuffer();
     } catch (err: any) {
       console.warn(`[renderPinToPng] Photo compositing error: ${err.message}. Falling back to SVG renderer.`);
@@ -264,7 +264,7 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
   const { svg } = renderPinToSvg(input);
   return await sharp(Buffer.from(svg))
     .resize(width, height)
-    .png({ quality: input.quality || 90, compressionLevel: 8 })
+    .png({ quality: input.quality || 90, compressionLevel: 6 })
     .toBuffer();
 }
 

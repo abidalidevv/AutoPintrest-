@@ -116,117 +116,133 @@ export class GenerationProcessor {
 
       // Base public uploads path for 1000x1500 PNG storage
       const storageDir = path.resolve(process.cwd(), 'apps/api/public/uploads/creatives', batchId);
+      const usedPhotoUrls = new Set<string>();
+      const renderConcurrency = Math.min(Math.max(parseInt(process.env.MAX_CONCURRENT_RENDERS || '3', 10), 1), 6);
 
-      // 3. Process each concept into a 1000x1500 PNG asset and DB record
-      for (let i = 0; i < concepts.length; i++) {
-        const concept = concepts[i];
-        const template = PIN_TEMPLATES[i % PIN_TEMPLATES.length];
-        const creativeId = crypto.randomUUID();
-        const outputFilename = `${creativeId}.png`;
-        const outputFilePath = path.join(storageDir, outputFilename);
-        const publicUrl = `/uploads/creatives/${batchId}/${outputFilename}`;
+      // 3. Process concepts with controlled Sharp rendering concurrency and photo deduplication
+      for (let i = 0; i < concepts.length; i += renderConcurrency) {
+        const chunk = concepts.slice(i, i + renderConcurrency);
 
-        try {
-          // Resolve background photo: use explicit URL if provided, or query stock photo engine
-          let bgImageUrl: string | undefined = concept.visualSuggestion?.startsWith('http')
-            ? concept.visualSuggestion
-            : undefined;
+        await Promise.all(
+          chunk.map(async (concept, chunkIdx) => {
+            const globalIdx = i + chunkIdx;
+            const template = PIN_TEMPLATES[globalIdx % PIN_TEMPLATES.length];
+            const creativeId = crypto.randomUUID();
+            const outputFilename = `${creativeId}.png`;
+            const outputFilePath = path.join(storageDir, outputFilename);
+            const publicUrl = `/uploads/creatives/${batchId}/${outputFilename}`;
 
-          if (!bgImageUrl) {
             try {
-              const stock = await stockPhotoService.getBestPortraitPhoto(
-                concept.keywords?.[0] || concept.title || data.topicBrief,
-                data.nicheName
+              const renderStart = performance.now();
+              // Resolve background photo: use explicit URL if provided, or query stock photo engine with deduplication
+              let bgImageUrl: string | undefined = concept.visualSuggestion?.startsWith('http')
+                ? concept.visualSuggestion
+                : undefined;
+
+              if (!bgImageUrl) {
+                try {
+                  const stock = await stockPhotoService.getBestPortraitPhoto(
+                    concept.keywords?.[0] || concept.title || data.topicBrief,
+                    data.nicheName,
+                    usedPhotoUrls
+                  );
+                  bgImageUrl = stock.portraitUrl;
+                } catch (stockErr: any) {
+                  console.warn(`[GenerationWorker] Stock photo fallback warning: ${stockErr.message}`);
+                }
+              }
+
+              // Render actual 1000 x 1500 PNG image file with photo background and typography overlay
+              const renderResult = await renderPinToFile(
+                {
+                  templateId: template.id,
+                  headline: concept.overlayHeadline,
+                  subtitle: concept.overlaySubtitle,
+                  domain: data.destinationUrl,
+                  brandName: data.brandName || data.nicheName,
+                  brandColors: data.brandColors,
+                  brandLogoUrl: data.brandLogoUrl,
+                  imageUrl: bgImageUrl,
+                },
+                outputFilePath
               );
-              bgImageUrl = stock.portraitUrl;
-            } catch (stockErr: any) {
-              console.warn(`[GenerationWorker] Stock photo fallback warning: ${stockErr.message}`);
+
+              const renderDuration = performance.now() - renderStart;
+              stockPhotoService.recordRenderMetrics(renderDuration);
+
+              // Evaluate quality gate
+              const qualityEval = evaluateQualityGate({
+                title: concept.title,
+                description: concept.description,
+                destinationUrl: data.destinationUrl,
+                articleText: `${concept.title} ${concept.description}`,
+                primaryKeyword: concept.keywords?.[0],
+                imageDimensions: { width: renderResult.width, height: renderResult.height },
+                isDestinationHealthy: true,
+              });
+
+              // Compute sha256 hash
+              const sha256Hash = crypto
+                .createHash('sha256')
+                .update(`${concept.title}-${concept.description}-${globalIdx}`)
+                .digest('hex');
+
+              // Persist PinCreative (status: DRAFT)
+              await prisma.pinCreative.create({
+                data: {
+                  id: creativeId,
+                  campaignId,
+                  batchId,
+                  title: concept.title,
+                  description: concept.description,
+                  destinationUrl: data.destinationUrl,
+                  templateId: template.id,
+                  imageUrl: publicUrl,
+                  thumbnailUrl: publicUrl,
+                  status: PinStatus.DRAFT,
+                  qualityScore: qualityEval.totalScore,
+                  qualityCheck: {
+                    create: {
+                      totalScore: qualityEval.totalScore,
+                      relevanceScore: qualityEval.relevanceScore,
+                      accuracyScore: qualityEval.accuracyScore,
+                      visualScore: qualityEval.visualScore,
+                      copyScore: qualityEval.copyScore,
+                      keywordScore: qualityEval.keywordScore,
+                      originalityScore: qualityEval.originalityScore,
+                      technicalScore: qualityEval.technicalScore,
+                      hardFails: qualityEval.hardFails,
+                      reasons: qualityEval.reasons,
+                    },
+                  },
+                  mediaAssets: {
+                    create: {
+                      storageKey: `creatives/${batchId}/${outputFilename}`,
+                      publicUrl,
+                      mimeType: 'image/png',
+                      fileSize: renderResult.fileSize,
+                      width: renderResult.width,
+                      height: renderResult.height,
+                      sha256Hash,
+                    },
+                  },
+                },
+              });
+
+              generatedCount++;
+            } catch (itemErr: any) {
+              console.warn(`[GenerationWorker] Failed generating creative #${globalIdx}:`, itemErr.message);
+              failedCount++;
             }
-          }
-
-          // Render actual 1000 x 1500 PNG image file with photo background and typography overlay
-          const renderResult = await renderPinToFile(
-            {
-              templateId: template.id,
-              headline: concept.overlayHeadline,
-              subtitle: concept.overlaySubtitle,
-              domain: data.destinationUrl,
-              brandName: data.brandName || data.nicheName,
-              brandColors: data.brandColors,
-              brandLogoUrl: data.brandLogoUrl,
-              imageUrl: bgImageUrl,
-            },
-            outputFilePath
-          );
-
-          // Evaluate quality gate
-          const qualityEval = evaluateQualityGate({
-            title: concept.title,
-            description: concept.description,
-            destinationUrl: data.destinationUrl,
-            articleText: `${concept.title} ${concept.description}`,
-            primaryKeyword: concept.keywords?.[0],
-            imageDimensions: { width: renderResult.width, height: renderResult.height },
-            isDestinationHealthy: true,
-          });
-
-          // Compute sha256 hash
-          const sha256Hash = crypto
-            .createHash('sha256')
-            .update(`${concept.title}-${concept.description}-${i}`)
-            .digest('hex');
-
-          // Persist PinCreative (status: DRAFT)
-          await prisma.pinCreative.create({
-            data: {
-              id: creativeId,
-              campaignId,
-              batchId,
-              title: concept.title,
-              description: concept.description,
-              destinationUrl: data.destinationUrl,
-              templateId: template.id,
-              imageUrl: publicUrl,
-              thumbnailUrl: publicUrl,
-              status: PinStatus.DRAFT,
-              qualityScore: qualityEval.totalScore,
-              qualityCheck: {
-                create: {
-                  totalScore: qualityEval.totalScore,
-                  relevanceScore: qualityEval.relevanceScore,
-                  accuracyScore: qualityEval.accuracyScore,
-                  visualScore: qualityEval.visualScore,
-                  copyScore: qualityEval.copyScore,
-                  keywordScore: qualityEval.keywordScore,
-                  originalityScore: qualityEval.originalityScore,
-                  technicalScore: qualityEval.technicalScore,
-                  hardFails: qualityEval.hardFails,
-                  reasons: qualityEval.reasons,
-                },
-              },
-              mediaAssets: {
-                create: {
-                  storageKey: `creatives/${batchId}/${outputFilename}`,
-                  publicUrl,
-                  mimeType: 'image/png',
-                  fileSize: renderResult.fileSize,
-                  width: renderResult.width,
-                  height: renderResult.height,
-                  sha256Hash,
-                },
-              },
-            },
-          });
-
-          generatedCount++;
-        } catch (itemErr: any) {
-          console.warn(`[GenerationWorker] Failed generating creative #${i}:`, itemErr.message);
-          failedCount++;
-        }
+          })
+        );
 
         // Update BullMQ job progress percentage
-        const progressPct = Math.floor(((i + 1) / concepts.length) * 100);
-        await job.updateProgress(progressPct);
+        if (job.updateProgress) {
+          const completedSoFar = Math.min(i + renderConcurrency, concepts.length);
+          const progressPct = Math.floor((completedSoFar / concepts.length) * 100);
+          await job.updateProgress(progressPct);
+        }
       }
 
       // 4. Update GenerationBatch as COMPLETED (or PARTIALLY_FAILED)

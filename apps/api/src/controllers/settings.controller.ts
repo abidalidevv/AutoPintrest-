@@ -18,6 +18,13 @@ export class SettingsController {
     return this.settingsService.getSettings();
   }
 
+  @Get('telemetry')
+  @ApiOperation({ summary: 'Get live engine telemetry, image render throughput, cache hit ratio, and provider health' })
+  @ApiResponse({ status: 200, description: 'Telemetry retrieved successfully' })
+  getTelemetry() {
+    return this.settingsService.getEngineTelemetry();
+  }
+
   @Patch()
   @ApiOperation({ summary: 'Update platform configuration, AI provider limits, and free stock photo API keys' })
   @ApiResponse({ status: 200, description: 'Settings updated successfully' })

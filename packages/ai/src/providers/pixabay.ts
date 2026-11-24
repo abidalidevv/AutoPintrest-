@@ -1,16 +1,23 @@
-import { StockPhoto, StockProvider, StockSearchOptions } from './stock-photo.types.js';
+import { BaseStockAdapter } from './base-stock-adapter.js';
+import { StockPhoto, StockSearchOptions } from './stock-photo.types.js';
 
 /**
- * Pixabay API Stock Provider
+ * Pixabay API Adapter
  * Official Documentation: https://pixabay.com/api/docs/
  * Free limit: 100 requests/minute (~6,000 requests/hour, completely free)
- * Features native 'orientation=vertical' filter for 2:3 Pinterest layout
+ * Native 'orientation=vertical' filter for 2:3 Pinterest layout
  */
-export class PixabayStockProvider implements StockProvider {
+export class PixabayStockAdapter extends BaseStockAdapter {
   readonly name = 'pixabay' as const;
+  readonly displayName = 'Pixabay API';
+  readonly defaultLicense = 'Pixabay' as const;
+  readonly attributionRequired = false;
+  readonly rateLimitPerHour = 6000;
+
   private apiKey: string;
 
   constructor(apiKey?: string) {
+    super();
     this.apiKey = apiKey || process.env.PIXABAY_API_KEY || '';
   }
 
@@ -22,13 +29,11 @@ export class PixabayStockProvider implements StockProvider {
     this.apiKey = key.trim();
   }
 
-  async search(options: StockSearchOptions): Promise<StockPhoto[]> {
+  async executeSearch(options: StockSearchOptions): Promise<StockPhoto[]> {
     const key = options.apiKey || this.apiKey;
-    if (!key) {
-      return [];
-    }
+    if (!key) return [];
 
-    const perPage = Math.min(Math.max(options.perPage || 10, 3), 50);
+    const perPage = Math.min(Math.max(options.perPage || 15, 3), 50);
     const page = Math.max(options.page || 1, 1);
     const query = options.query.trim();
 
@@ -43,39 +48,36 @@ export class PixabayStockProvider implements StockProvider {
     url.searchParams.set('per_page', perPage.toString());
     url.searchParams.set('page', page.toString());
 
-    try {
-      const response = await fetch(url.toString(), {
-        headers: {
-          'User-Agent': 'PinPilot-AI/1.0',
-        },
-        signal: AbortSignal.timeout(8000),
-      });
+    const response = await fetch(url.toString(), {
+      headers: { 'User-Agent': 'PinPilot-AI/1.0' },
+      signal: AbortSignal.timeout(8000),
+    });
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.warn(`[PixabayProvider] Search returned HTTP ${response.status}: ${errorText.slice(0, 150)}`);
-        return [];
-      }
+    if (!response.ok) {
+      const errorText = await response.text();
+      const err: any = new Error(`Pixabay API returned HTTP ${response.status}: ${errorText.slice(0, 100)}`);
+      err.status = response.status;
+      throw err;
+    }
 
-      const data = (await response.json()) as any;
-      if (!data.hits || !Array.isArray(data.hits)) {
-        return [];
-      }
-
-      return data.hits.map((p: any) => ({
-        id: `pixabay-${p.id}`,
-        url: p.largeImageURL || p.webformatURL,
-        portraitUrl: p.largeImageURL || p.webformatURL,
-        photographer: p.user || 'Pixabay Creator',
-        photographerUrl: p.pageURL || 'https://pixabay.com',
-        source: 'pixabay',
-        width: p.imageWidth || 1000,
-        height: p.imageHeight || 1500,
-        alt: p.tags || query,
-      }));
-    } catch (err: any) {
-      console.warn(`[PixabayProvider] Search error: ${err.message}`);
+    const data = (await response.json()) as any;
+    if (!data.hits || !Array.isArray(data.hits)) {
       return [];
     }
+
+    return data.hits.map((p: any) => ({
+      id: `pixabay-${p.id}`,
+      url: p.largeImageURL || p.webformatURL,
+      portraitUrl: p.largeImageURL || p.webformatURL,
+      photographer: p.user || 'Pixabay Creator',
+      photographerUrl: p.pageURL || 'https://pixabay.com',
+      source: 'pixabay',
+      width: p.imageWidth || 1000,
+      height: p.imageHeight || 1500,
+      alt: p.tags || query,
+      license: 'Pixabay',
+      attributionRequired: false,
+      attributionHtml: `Image by <a href="${p.pageURL || 'https://pixabay.com'}">${p.user || 'Creator'}</a> from Pixabay`,
+    }));
   }
 }
