@@ -13,7 +13,7 @@ echo.
 where node >nul 2>nul
 if %errorlevel% neq 0 (
     echo [ERROR] Node.js is not found in PATH!
-    echo Please install Node.js (v20+ LTS) from https://nodejs.org/
+    echo Please install Node.js v20+ LTS from https://nodejs.org/
     pause
     exit /b 1
 )
@@ -32,26 +32,26 @@ if not exist .env (
     copy .env.example .env >nul
 )
 
-:: 4. Check and start Docker containers (PostgreSQL & Redis)
+:: 4. Check and start Docker containers (PostgreSQL and Redis)
 echo [1/4] Checking PostgreSQL and Redis services...
 where docker >nul 2>nul
 if %errorlevel% equ 0 (
     echo [INFO] Starting PostgreSQL and Redis via Docker Compose...
     docker compose up -d
 ) else (
-    echo [WARN] Docker command not found. Ensuring local PostgreSQL (5432) and Redis (6379) are running...
+    echo [WARN] Docker command not found. Ensuring local PostgreSQL 5432 and Redis 6379 are running...
 )
 
 :: 5. Sync Prisma database schema
 echo [2/4] Verifying database schema with Prisma...
-call %PNPM_CMD% db:generate >nul 2>&1
+call %PNPM_CMD% db:generate
 
 :: 6. Launch Services
 echo.
 echo [3/4] Starting PinPilot Full Stack Services:
 echo       - Web Dashboard:     http://localhost:3000
 echo       - Backend API:       http://localhost:4000
-echo       - Background Worker: Active (Queues: generation, publishing, analytics)
+echo       - Background Worker: Active
 echo.
 echo       Default Login Credentials:
 echo       - Email:    owner@pinpilot.local
@@ -67,8 +67,6 @@ echo.
 
 call %PNPM_CMD% dev
 
-if %errorlevel% neq 0 (
-    echo.
-    echo [Notice] PinPilot AI process stopped.
-    pause
-)
+echo.
+echo [Notice] PinPilot AI process stopped.
+pause
