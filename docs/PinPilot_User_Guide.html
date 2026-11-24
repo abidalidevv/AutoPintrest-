@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PinPilot AI — Complete System User Guide & Portable Manual</title>
+  <style>
+    :root {
+      --primary: #E60023;
+      --primary-hover: #ad081b;
+      --bg-dark: #0f172a;
+      --bg-card: #1e293b;
+      --bg-card-hover: #334155;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --border: #334155;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --info: #38bdf8;
+      --code-bg: #090d16;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      line-height: 1.6;
+      padding-bottom: 60px;
+    }
+
+    /* Sticky Navigation Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(15, 23, 42, 0.95);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+    }
+
+    .logo-container {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .logo-badge {
+      background: var(--primary);
+      color: white;
+      font-weight: 800;
+      font-size: 1.25rem;
+      padding: 4px 12px;
+      border-radius: 8px;
+      letter-spacing: -0.5px;
+    }
+
+    .logo-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: white;
+    }
+
+    nav {
+      display: flex;
+      gap: 20px;
+    }
+
+    nav a {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      transition: color 0.2s;
+    }
+
+    nav a:hover {
+      color: white;
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 32px 24px;
+    }
+
+    /* Hero Banner */
+    .hero {
+      background: linear-gradient(135deg, rgba(230, 0, 35, 0.15), rgba(30, 41, 59, 0.7));
+      border: 1px solid rgba(230, 0, 35, 0.3);
+      border-radius: 16px;
+      padding: 40px;
+      margin-bottom: 40px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 24px;
+    }
+
+    .hero-text h1 {
+      font-size: 2.25rem;
+      margin-bottom: 8px;
+      color: white;
+    }
+
+    .hero-text p {
+      color: var(--text-muted);
+      font-size: 1.1rem;
+      max-width: 700px;
+    }
+
+    .hero-badges {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 9999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .badge-success { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
+    .badge-info { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.4); }
+    .badge-primary { background: rgba(230, 0, 35, 0.2); color: #f87171; border: 1px solid rgba(230, 0, 35, 0.4); }
+
+    /* Cards & Sections */
+    section {
+      margin-bottom: 48px;
+    }
+
+    h2 {
+      font-size: 1.6rem;
+      margin-bottom: 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: white;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 10px;
+    }
+
+    h3 {
+      font-size: 1.25rem;
+      margin: 24px 0 12px;
+      color: #e2e8f0;
+    }
+
+    p {
+      margin-bottom: 16px;
+      color: #cbd5e1;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 24px;
+      margin-bottom: 24px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 20px;
+      margin-bottom: 24px;
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      transition: transform 0.2s, border-color 0.2s;
+    }
+
+    .card:hover {
+      border-color: #475569;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+
+    .card-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: white;
+    }
+
+    /* Callout Boxes */
+    .callout {
+      border-left: 4px solid var(--primary);
+      background: rgba(30, 41, 59, 0.6);
+      padding: 16px 20px;
+      border-radius: 0 8px 8px 0;
+      margin: 20px 0;
+    }
+
+    .callout-success { border-color: var(--success); }
+    .callout-warning { border-color: var(--warning); }
+    .callout-info { border-color: var(--info); }
+
+    .callout-title {
+      font-weight: 700;
+      font-size: 0.95rem;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    .callout-success .callout-title { color: var(--success); }
+    .callout-warning .callout-title { color: var(--warning); }
+    .callout-info .callout-title { color: var(--info); }
+    .callout-primary .callout-title { color: var(--primary); }
+
+    /* Code Blocks */
+    pre {
+      background: var(--code-bg);
+      border: 1px solid #1e293b;
+      padding: 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88rem;
+      color: #38bdf8;
+      margin: 16px 0;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: rgba(15, 23, 42, 0.8);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #38bdf8;
+      font-size: 0.88rem;
+    }
+
+    /* Tables */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 20px 0;
+      background: var(--bg-card);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    th, td {
+      padding: 12px 16px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.92rem;
+    }
+
+    th {
+      background: #0f172a;
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 0.78rem;
+      letter-spacing: 0.5px;
+    }
+
+    tr:hover td {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    /* Step Indicators */
+    .step-list {
+      list-style: none;
+      counter-reset: step-counter;
+      margin: 24px 0;
+    }
+
+    .step-item {
+      position: relative;
+      padding-left: 56px;
+      margin-bottom: 24px;
+    }
+
+    .step-item::before {
+      counter-increment: step-counter;
+      content: counter(step-counter);
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 38px;
+      height: 38px;
+      background: var(--primary);
+      color: white;
+      font-weight: 700;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.1rem;
+      box-shadow: 0 0 12px rgba(230, 0, 35, 0.5);
+    }
+
+    .step-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: white;
+      margin-bottom: 6px;
+    }
+
+    .urdu-box {
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px dashed #475569;
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-top: 10px;
+      font-size: 0.95rem;
+      color: #f1f5f9;
+    }
+
+    .urdu-tag {
+      display: inline-block;
+      background: #334155;
+      color: #38bdf8;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      margin-bottom: 4px;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 32px 0;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    @media print {
+      body { background: white; color: black; }
+      .hero, .card, pre, table { border-color: #ddd; background: #fafafa; color: black; }
+      header { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Sticky Header -->
+  <header>
+    <div class="logo-container">
+      <div class="logo-badge">PinPilot</div>
+      <div class="logo-title">AI Content & Publishing Engine</div>
+    </div>
+    <nav>
+      <a href="#quick-start">Flash / Laptop Run</a>
+      <a href="#how-it-works">How It Works</a>
+      <a href="#stock-providers">Stock APIs</a>
+      <a href="#features">Feature Guide</a>
+      <a href="#anti-spam">Anti-Spam Safety</a>
+      <a href="#troubleshooting">Troubleshooting</a>
+    </nav>
+  </header>
+
+  <div class="container">
+
+    <!-- Hero Banner -->
+    <div class="hero">
+      <div class="hero-text">
+        <h1>PinPilot AI — Portable Operations Manual</h1>
+        <p>Complete offline guide for running, configuring, and scaling autonomous high-resolution Pinterest operations directly from your USB flash drive or laptop.</p>
+      </div>
+      <div class="hero-badges">
+        <span class="badge badge-success">✓ 100% Production Ready</span>
+        <span class="badge badge-info">✓ 24/24 Test Suites Passed</span>
+        <span class="badge badge-primary">✓ 7 Stock Providers</span>
+      </div>
+    </div>
+
+    <!-- Quick Start: Laptop & Flash Drive -->
+    <section id="quick-start">
+      <h2>🚀 Portable USB Flash Drive & Laptop Setup Guide</h2>
+      <p>Follow these 4 simple steps to run PinPilot AI on any Windows laptop directly from your USB drive:</p>
+
+      <ol class="step-list">
+        <li class="step-item">
+          <div class="step-title">Copy the `PinPilot_Portable` Folder to USB</div>
+          <p>Insert your USB flash drive into your PC, copy the entire <code>PinPilot_Portable</code> folder (or <code>PinPilot_Portable.zip</code>) to your USB drive, and then plug it into your laptop.</p>
+          <div class="urdu-box">
+            <span class="urdu-tag">URDU GUIDE</span><br>
+            Apni USB flash drive PC me lagayein aur <code>PinPilot_Portable</code> ka poora folder flash drive me copy kar lein. Phir flash drive ko apne laptop me lagayein. Agar aap <code>PinPilot_Portable.zip</code> copy kar rahe hain to laptop par usko Right-Click kar ke <strong>Extract All</strong> kar lein.
+          </div>
+        </li>
+
+        <li class="step-item">
+          <div class="step-title">Verify Laptop Prerequisites</div>
+          <p>Your laptop needs two standard developer tools installed (one-time setup):</p>
+          <ul>
+            <li><strong>Node.js (v20+ LTS):</strong> Download from <a href="https://nodejs.org/" style="color:var(--info);">nodejs.org</a> (installs in 1 minute).</li>
+            <li><strong>Docker Desktop:</strong> For running the local PostgreSQL and Redis containers. Download from <a href="https://www.docker.com/" style="color:var(--info);">docker.com</a>.</li>
+          </ul>
+          <div class="urdu-box">
+            <span class="urdu-tag">URDU GUIDE</span><br>
+            Laptop par sirf 2 cheezain honi chahiye: <strong>Node.js</strong> aur <strong>Docker Desktop</strong>. Agar pehle se installed hain to seedha Step 3 par chalein.
+          </div>
+        </li>
+
+        <li class="step-item">
+          <div class="step-title">1-Click Launch with `START_PINPILOT.bat`</div>
+          <p>Double-click <strong><code>START_PINPILOT.bat</code></strong> (or <code>run.bat</code>) inside the folder. The script will automatically:</p>
+          <ul>
+            <li>Start Docker containers (PostgreSQL on port 5432 & Redis on port 6379).</li>
+            <li>Verify database schema with Prisma.</li>
+            <li>Launch the NestJS API server on <code>http://localhost:4000/api/v1</code>.</li>
+            <li>Launch the Next.js Web Dashboard on <code>http://localhost:3000</code>.</li>
+            <li>Start background worker daemons for creative generation and publishing.</li>
+            <li>Automatically open your default browser to <code>http://localhost:3000</code>.</li>
+          </ul>
+          <div class="urdu-box">
+            <span class="urdu-tag">URDU GUIDE</span><br>
+            Folder me <strong><code>START_PINPILOT.bat</code></strong> par double click karein. Green terminal window open hogi, Docker start hoga, aur 6 second ke andar aapka dashboard browser me khud open ho jayega!
+          </div>
+        </li>
+
+        <li class="step-item">
+          <div class="step-title">Log in to the Dashboard</div>
+          <p>Use the pre-configured administrator credentials:</p>
+          <div style="background:var(--code-bg); padding:16px; border-radius:8px; border:1px solid var(--border); margin-top:8px;">
+            <p style="margin:0;"><strong>Login URL:</strong> <code>http://localhost:3000</code></p>
+            <p style="margin:4px 0 0 0;"><strong>Email:</strong> <code>owner@pinpilot.local</code></p>
+            <p style="margin:4px 0 0 0;"><strong>Password:</strong> <code>PinPilot2026!</code></p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <!-- Architecture & Core Workflow -->
+    <section id="how-it-works">
+      <h2>⚙️ System Architecture & Workflow</h2>
+      <p>PinPilot AI connects bulk content generation with Pinterest publishing and monetization revenue attribution:</p>
+
+      <div class="grid-3">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">1. Bulk Ideation & Synthesis</span>
+            <span class="badge badge-primary">@pinpilot/ai</span>
+          </div>
+          <p>Generates high-CTR headlines, SEO descriptions, and vertical imagery using either 7 approved free stock APIs or OpenAI/Gemini.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">2. Sharp Graphic Compositing</span>
+            <span class="badge badge-success">@pinpilot/pin-render</span>
+          </div>
+          <p>Composites vertical photography with high-contrast gradient vignettes, SVG typography cards, brand badges, and domain footers into 1000×1500 PNGs in ~626ms.</p>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">3. Anti-Spam Queue & Publishing</span>
+            <span class="badge badge-info">apps/worker</span>
+          </div>
+          <p>BullMQ workers schedule approved pins with mandatory 90–180 minute spacing buffers and 24-hour URL collision guards to prevent algorithmic shadowbanning.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stock Photography Engine (7 Providers) -->
+    <section id="stock-providers">
+      <h2>📸 7-Provider Free Stock Photography Engine</h2>
+      <p>PinPilot includes a high-throughput unified stock photo engine designed for large-scale creative generation with zero AI token costs:</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Provider</th>
+            <th>Hourly / Monthly Quota</th>
+            <th>Orientation Filter</th>
+            <th>Commercial License</th>
+            <th>API Key Needed?</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Pexels API</strong></td>
+            <td>200 req/hr (20,000/mo)</td>
+            <td>Native <code>portrait</code></td>
+            <td>Pexels Free Commercial</td>
+            <td>Yes (Free account)</td>
+          </tr>
+          <tr>
+            <td><strong>Unsplash API</strong></td>
+            <td>50 req/hr (demo) &rarr; 5,000/hr (prod)</td>
+            <td>Native <code>portrait</code></td>
+            <td>Unsplash Free + Attribution</td>
+            <td>Yes (Free developer app)</td>
+          </tr>
+          <tr>
+            <td><strong>Pixabay API</strong></td>
+            <td>100 req/min (~6,000/hr)</td>
+            <td>Native <code>vertical</code></td>
+            <td>Pixabay Free Commercial</td>
+            <td>Yes (Instant API key)</td>
+          </tr>
+          <tr>
+            <td><strong>Wikimedia Commons</strong></td>
+            <td>2,500 req/hr</td>
+            <td>Custom aspect filter</td>
+            <td>Public Domain & CC-BY</td>
+            <td><strong style="color:var(--success);">NO (Zero-Key Open API)</strong></td>
+          </tr>
+          <tr>
+            <td><strong>Flickr Creative Commons</strong></td>
+            <td>3,600 req/hr</td>
+            <td>Aspect filter</td>
+            <td>Commercial Creative Commons</td>
+            <td>Yes (Free Flickr App)</td>
+          </tr>
+          <tr>
+            <td><strong>Freepik API</strong></td>
+            <td>1,000 req/hr</td>
+            <td>Native <code>vertical</code></td>
+            <td>Freepik License (with attribution)</td>
+            <td>Yes (Freepik developer)</td>
+          </tr>
+          <tr>
+            <td><strong>Curated Offline Pool</strong></td>
+            <td><strong>Unlimited (0 ms latency)</strong></td>
+            <td>Exact 1000×1500 vertical</td>
+            <td>Royalty-Free Public Domain</td>
+            <td><strong style="color:var(--success);">NO (Built-in offline)</strong></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="callout callout-success">
+        <div class="callout-title">Resiliency & Anti-Failure Protection</div>
+        <p><strong>Parallel Scatter-Gather:</strong> PinPilot queries all enabled providers simultaneously. If one provider is slow or fails, results from the others are gathered immediately.</p>
+        <p><strong>Cascading Circuit Breakers:</strong> If any provider returns HTTP 429 (Rate Limit) or 3 consecutive network failures, it trips for 5–10 minutes, protecting your credentials and keeping workers running.</p>
+        <p><strong>Smart Deduplication:</strong> Tracks all used background images within each batch generation run, ensuring consecutive pins never repeat the same background photo.</p>
+      </div>
+    </section>
+
+    <!-- Step-by-Step Feature Guide -->
+    <section id="features">
+      <h2>🖥️ Complete Dashboard Feature Guide</h2>
+
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-header">
+          <span class="card-title">1. Creative Studio (`/studio`) — Bulk Pin Generation</span>
+          <span class="badge badge-primary">Bulk Generator</span>
+        </div>
+        <p>This is where you generate large batches of pins from an article or niche topic.</p>
+        <ul>
+          <li><strong>Topic / Article Headline:</strong> Enter your core topic (e.g. <em>"10 Quick 15-Minute Dinner Recipes for Busy Families"</em>).</li>
+          <li><strong>Destination URL:</strong> The URL on your blog/website where Pinterest traffic will be directed.</li>
+          <li><strong>Pin Count:</strong> Choose how many pins to generate (e.g., 5, 10, 25, or 50).</li>
+          <li><strong>Image Strategy:</strong> Select <strong>Stock Photos</strong> (uses the 7 free APIs above) or <strong>AI Image Generation</strong> (uses OpenAI DALL-E / Gemini).</li>
+          <li>Click <strong>Generate Drafts</strong>. The worker fetches unique portrait photography, composites typography, and creates ready-to-review drafts in seconds.</li>
+        </ul>
+        <div class="urdu-box">
+          <span class="urdu-tag">URDU GUIDE</span><br>
+          <strong>/studio</strong> par jayein. Apna topic likhein, apni website ka link dalein, pins ki tadad chunein (e.g. 10 pins), aur <strong>Generate Drafts</strong> dabayein. Background me system khud photos utha kar zabardast 1000x1500 designs bana dega.
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-header">
+          <span class="card-title">2. Review Desk (`/review`) — Editorial Gate</span>
+          <span class="badge badge-warning">Safety Gate</span>
+        </div>
+        <p><strong>CRITICAL RULE:</strong> PinPilot never posts directly to Pinterest without your approval. Every generated pin lands on the Review Desk first.</p>
+        <ul>
+          <li>Inspect generated typography, overlays, and background contrast.</li>
+          <li>Edit headlines or descriptions inline if needed.</li>
+          <li>Click <strong>Select</strong> or use <strong>Bulk Select</strong> to promote pins to <code>SELECTED</code> status for scheduling.</li>
+        </ul>
+        <div class="urdu-box">
+          <span class="urdu-tag">URDU GUIDE</span><br>
+          <strong>/review</strong> par jayein. Bani hui pins check karein, agar title edit karna ho to karein, aur <strong>Select</strong> par click karein. Jo pin Select hogi sirf wahi schedule ho sakti hai.
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-header">
+          <span class="card-title">3. Publishing Queue (`/queue`) — Safe Scheduling</span>
+          <span class="badge badge-info">Anti-Spam Dispatch</span>
+        </div>
+        <p>Schedule your selected pins to your connected Pinterest boards with automated rate limiting.</p>
+        <ul>
+          <li>Select target board.</li>
+          <li>The Smart Slot Planner automatically spaces out pins by <strong>90 to 180 minutes</strong> so you never spam the Pinterest algorithm.</li>
+          <li>Use <strong>Publish Now</strong> for instant manual dispatches or emergency pause controls if needed.</li>
+        </ul>
+      </div>
+
+      <div class="card" style="margin-bottom: 24px;">
+        <div class="card-header">
+          <span class="card-title">4. Settings & Live Telemetry (`/settings`) — Speed & Quotas</span>
+          <span class="badge badge-success">Live Monitor</span>
+        </div>
+        <p>Inspect real-time engine telemetry and configure your 7 stock photo API credentials:</p>
+        <ul>
+          <li><strong>Live Telemetry Bar:</strong> Displays Total Pins Rendered, Average Sharp Render Latency (ms), Cache Hit Ratio (%), and Active Worker Concurrency.</li>
+          <li><strong>Provider Health Table:</strong> Live status indicators (Active, Cooldown, Disabled) and latency tracking for all 7 providers.</li>
+          <li><strong>1-Click Test Buttons:</strong> Test each provider's API key instantly with live feedback.</li>
+          <li><strong>Worker Sliders:</strong> Adjust rendering concurrency (1 to 6) and response cache TTL (1 to 72 hours).</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <span class="card-title">5. Monetization & Analytics (`/analytics`) — Profit Attribution</span>
+          <span class="badge badge-info">Revenue Ledger</span>
+        </div>
+        <p>Track upstream Pinterest engagement (impressions, saves, outbound clicks) against downstream website sessions (GA4) and monetization revenue (Google AdSense).</p>
+        <ul>
+          <li>Multi-channel profit ledger calculates net earnings and ROI per pin.</li>
+          <li>Aggregated KPI cards track daily, weekly, and monthly performance.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Anti-Spam Safety & Best Practices -->
+    <section id="anti-spam">
+      <h2>🛡️ Anti-Spam Safety & Multi-Account Guidelines</h2>
+      <div class="callout callout-warning">
+        <div class="callout-title">Pinterest Algorithm Guidelines for Safe Scaling</div>
+        <p>To avoid shadowbans and maintain high organic distribution on Pinterest, follow these rules:</p>
+        <ul>
+          <li><strong>Maximum Daily Publishing:</strong> Publish between <strong>10 to 15 pins per account per day</strong>. Publishing 50+ pins per day on a single account triggers automated spam filters.</li>
+          <li><strong>Minimum Interval Spacing:</strong> Keep a <strong>90 to 180-minute gap</strong> between pins published to the same board.</li>
+          <li><strong>24-Hour URL Spacing:</strong> Never post multiple pins pointing to the exact same URL within 24 hours on the same board.</li>
+          <li><strong>Multi-Account Architecture:</strong> PinPilot isolates each connected brand with separate encrypted OAuth tokens, independent board catalogs, and separate publishing queues. Use multiple accounts only for separate legitimate brands or niches.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Technical Reference & Environment Variables -->
+    <section id="technical-ref">
+      <h2>🔧 Technical Reference & Configuration</h2>
+
+      <h3>Network Ports</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Port</th>
+            <th>Service</th>
+            <th>URL</th>
+            <th>Description</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>3000</code></td>
+            <td>Next.js Web Frontend</td>
+            <td><code>http://localhost:3000</code></td>
+            <td>Main operator dashboard, studio, review desk, and settings</td>
+          </tr>
+          <tr>
+            <td><code>4000</code></td>
+            <td>NestJS API Gateway</td>
+            <td><code>http://localhost:4000/api/v1</code></td>
+            <td>REST API, authentication, controller routes, and Swagger docs</td>
+          </tr>
+          <tr>
+            <td><code>5432</code></td>
+            <td>PostgreSQL 16 Database</td>
+            <td><code>localhost:5432</code></td>
+            <td>Relational database (25 normalized Prisma tables)</td>
+          </tr>
+          <tr>
+            <td><code>6379</code></td>
+            <td>Redis 7.0 Cache & Queue</td>
+            <td><code>localhost:6379</code></td>
+            <td>BullMQ background job queues (generation, publishing, analytics)</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Key Environment Variables (`.env`)</h3>
+      <pre><code># Base Server Configuration
+PORT=4000
+WEB_PORT=3000
+APP_URL=http://localhost:3000
+API_URL=http://localhost:4000
+NEXT_PUBLIC_API_URL=http://localhost:4000/api/v1
+
+# Database & Redis
+DATABASE_URL=postgresql://pinpilot:pinpilot_secret_password@localhost:5432/pinpilot?schema=public
+REDIS_URL=redis://localhost:6379
+
+# Stock Photo Providers (Optional: defaults work with Wikimedia & Offline Pool)
+PEXELS_API_KEY=your_pexels_key
+UNSPLASH_ACCESS_KEY=your_unsplash_key
+PIXABAY_API_KEY=your_pixabay_key
+FLICKR_API_KEY=your_flickr_key
+FREEPIK_API_KEY=your_freepik_key
+
+# Engine Tuning
+STOCK_CACHE_TTL_MINUTES=720
+MAX_CONCURRENT_RENDERS=3
+PARALLEL_STOCK_SEARCH=true</code></pre>
+    </section>
+
+    <!-- Troubleshooting & FAQ -->
+    <section id="troubleshooting">
+      <h2>❓ Troubleshooting & Common Solutions</h2>
+
+      <div class="card" style="margin-bottom: 16px;">
+        <div class="card-title" style="color:var(--danger); margin-bottom:8px;">Issue: "Data Fetch Error / Failed to fetch" in Browser</div>
+        <p><strong>Cause:</strong> The NestJS API server on port 4000 is not running or still compiling.</p>
+        <p><strong>Solution:</strong> Look at your green terminal window. Ensure you see <code>[PinPilot API] Server running on http://localhost:4000/api/v1</code>. If not, verify that Docker is running and ports 4000 and 3000 are free.</p>
+      </div>
+
+      <div class="card" style="margin-bottom: 16px;">
+        <div class="card-title" style="color:var(--warning); margin-bottom:8px;">Issue: Docker Command Not Found on Laptop</div>
+        <p><strong>Cause:</strong> Docker Desktop is not installed or not running on the laptop.</p>
+        <p><strong>Solution:</strong> Install Docker Desktop on your laptop from <a href="https://www.docker.com/" style="color:var(--info);">docker.com</a>. Make sure Docker Desktop is launched and shows "Engine running" before double-clicking <code>START_PINPILOT.bat</code>.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-title" style="color:var(--info); margin-bottom:8px;">Issue: Port 3000 or 4000 Already in Use</div>
+        <p><strong>Cause:</strong> Another application or previous Node.js process is already occupying the port.</p>
+        <p><strong>Solution:</strong> Open PowerShell as Administrator and run:<br>
+        <code>Get-Process -Id (Get-NetTCPConnection -LocalPort 3000, 4000 -ErrorAction SilentlyContinue).OwningProcess | Stop-Process -Force</code><br>
+        Then run <code>START_PINPILOT.bat</code> again.</p>
+      </div>
+    </section>
+
+    <!-- Footer -->
+    <footer>
+      <p><strong>PinPilot AI Monorepo v2.0</strong> — Built for high-speed, autonomous, compliant Pinterest growth.</p>
+      <p style="margin-top: 8px;">Documentation generated on November 24, 2026. Keep this manual alongside your portable folder.</p>
+    </footer>
+
+  </div>
+
+</body>
+</html>

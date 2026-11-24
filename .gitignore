@@ -46,3 +46,7 @@ uploads/*
 # TypeScript build info
 *.tsbuildinfo
 
+# Portable packages
+PinPilot_Portable/
+PinPilot_Portable.zip
+
