@@ -8,9 +8,9 @@ export const VALID_PIN_TRANSITIONS: Record<PinStatus, PinStatus[]> = {
   [PinStatus.DRAFT]: [PinStatus.REVIEWED, PinStatus.SELECTED, PinStatus.APPROVED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED],
   [PinStatus.NEEDS_REVIEW]: [PinStatus.REVIEWED, PinStatus.SELECTED, PinStatus.APPROVED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED],
   [PinStatus.REVIEWED]: [PinStatus.SELECTED, PinStatus.APPROVED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED, PinStatus.DRAFT],
-  [PinStatus.SELECTED]: [PinStatus.SCHEDULED, PinStatus.APPROVED, PinStatus.REVIEWED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED, PinStatus.DRAFT],
+  [PinStatus.SELECTED]: [PinStatus.APPROVED, PinStatus.REVIEWED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED, PinStatus.DRAFT],
   [PinStatus.APPROVED]: [PinStatus.SCHEDULED, PinStatus.SELECTED, PinStatus.REVIEWED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.DRAFT],
-  [PinStatus.SCHEDULED]: [PinStatus.PUBLISHED, PinStatus.FAILED, PinStatus.CANCELLED, PinStatus.APPROVED, PinStatus.SELECTED, PinStatus.DRAFT],
+  [PinStatus.SCHEDULED]: [PinStatus.PUBLISHED, PinStatus.FAILED, PinStatus.CANCELLED, PinStatus.APPROVED, PinStatus.DRAFT],
   [PinStatus.PUBLISHED]: [], // Terminal state
   [PinStatus.REJECTED]: [PinStatus.DRAFT, PinStatus.REVIEWED, PinStatus.APPROVED, PinStatus.ARCHIVED],
   [PinStatus.FAILED]: [PinStatus.DRAFT, PinStatus.REGENERATE_REQUIRED, PinStatus.ARCHIVED],
@@ -34,7 +34,7 @@ export class CreativesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
-  ) {}
+  ) { }
 
   validateStatusTransition(currentStatus: PinStatus, targetStatus: PinStatus): void {
     if (currentStatus === targetStatus) return;
@@ -405,20 +405,21 @@ export class CreativesService {
     userId: string,
     reason?: string,
   ) {
-    if (!ids || ids.length === 0) {
-      throw new BadRequestException('At least one creative ID must be provided.');
+    const cleanIds = (ids || []).filter((id): id is string => Boolean(id && typeof id === 'string' && id.trim().length > 0));
+    if (cleanIds.length === 0) {
+      throw new BadRequestException('At least one valid creative ID must be provided.');
     }
 
     // Ensure all items belong to this user
     const ownedCreatives = await this.prisma.pinCreative.findMany({
       where: {
-        id: { in: ids },
+        id: { in: cleanIds },
         campaign: { userId },
       },
       select: { id: true, status: true },
     });
 
-    if (ownedCreatives.length !== ids.length) {
+    if (ownedCreatives.length !== cleanIds.length) {
       throw new ForbiddenException('Access denied: One or more selected creatives do not belong to your account.');
     }
 
@@ -439,7 +440,7 @@ export class CreativesService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.pinCreative.updateMany({
-        where: { id: { in: ids } },
+        where: { id: { in: cleanIds } },
         data: {
           status: targetStatus,
           rejectionReason,
@@ -451,16 +452,16 @@ export class CreativesService {
           userId,
           action: `CREATIVE_BULK_${action}`,
           resourceType: 'CREATIVE',
-          diffJson: { count: ids.length, ids, targetStatus, reason: rejectionReason },
+          diffJson: { count: cleanIds.length, ids: cleanIds, targetStatus, reason: rejectionReason },
         },
       });
     });
 
     return {
       success: true,
-      modifiedCount: ids.length,
-      updatedCount: ids.length,
-      selectedCount: ids.length,
+      modifiedCount: cleanIds.length,
+      updatedCount: cleanIds.length,
+      selectedCount: cleanIds.length,
       status: targetStatus,
     };
   }

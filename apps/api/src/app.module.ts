@@ -11,6 +11,7 @@ import { PublishingController } from './controllers/publishing.controller.js';
 import { AutomationController } from './controllers/automation.controller.js';
 import { AnalyticsController } from './controllers/analytics.controller.js';
 import { GoogleAuthController } from './controllers/google-auth.controller.js';
+import { SettingsController } from './controllers/settings.controller.js';
 
 import { AuthService } from './services/auth.service.js';
 import { AuditService } from './services/audit.service.js';
@@ -26,6 +27,7 @@ import { AnalyticsService } from './services/analytics.service.js';
 import { GoogleAuthService } from './services/google-auth.service.js';
 import { GoogleAnalyticsService } from './services/google-analytics.service.js';
 import { AdSenseService } from './services/adsense.service.js';
+import { SettingsService } from './services/settings.service.js';
 import { AuthGuard } from './guards/auth.guard.js';
 import { PrismaService } from './common/prisma.service.js';
 
@@ -44,6 +46,7 @@ import { PrismaService } from './common/prisma.service.js';
     AutomationController,
     AnalyticsController,
     GoogleAuthController,
+    SettingsController,
   ],
   providers: [
     PrismaService,
@@ -61,6 +64,7 @@ import { PrismaService } from './common/prisma.service.js';
     GoogleAuthService,
     GoogleAnalyticsService,
     AdSenseService,
+    SettingsService,
     AuthGuard,
   ],
   exports: [
@@ -79,6 +83,7 @@ import { PrismaService } from './common/prisma.service.js';
     GoogleAuthService,
     GoogleAnalyticsService,
     AdSenseService,
+    SettingsService,
     AuthGuard,
   ],
 })

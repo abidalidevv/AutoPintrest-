@@ -1,0 +1,34 @@
+import { Controller, Get, Patch, Post, Body, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { SettingsService } from '../services/settings.service.js';
+import { UpdateSettingsDto, TestStockProviderDto } from '../dto/settings.dto.js';
+import { AuthGuard } from '../guards/auth.guard.js';
+
+@ApiTags('Settings')
+@ApiBearerAuth()
+@UseGuards(AuthGuard)
+@Controller('settings')
+export class SettingsController {
+  constructor(private readonly settingsService: SettingsService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'Get current platform configuration and stock photo provider statuses' })
+  @ApiResponse({ status: 200, description: 'Settings retrieved successfully' })
+  getSettings() {
+    return this.settingsService.getSettings();
+  }
+
+  @Patch()
+  @ApiOperation({ summary: 'Update platform configuration, AI provider limits, and free stock photo API keys' })
+  @ApiResponse({ status: 200, description: 'Settings updated successfully' })
+  updateSettings(@Body() dto: UpdateSettingsDto) {
+    return this.settingsService.updateSettings(dto);
+  }
+
+  @Post('test-stock')
+  @ApiOperation({ summary: 'Test stock photo API provider connection and retrieve a sample portrait image' })
+  @ApiResponse({ status: 200, description: 'Stock provider test executed' })
+  testStockProvider(@Body() dto: TestStockProviderDto) {
+    return this.settingsService.testStockProvider(dto);
+  }
+}

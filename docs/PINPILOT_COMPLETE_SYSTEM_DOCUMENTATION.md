@@ -334,13 +334,25 @@ The database schema (`packages/database/prisma/schema.prisma`) comprises **25 no
    - Clear visual prompt describing a vibrant, commercial scene.
 3. **Chunked Execution:** Concurrency-controlled execution (default concurrency: 3) chunks large generation jobs into parallel requests of 10 items each.
 
-### 8.2 Image Generation & Asset Pipeline (`@pinpilot/pin-render`)
-- **Rendering Input:** Headline, subtitle, domain, brand name, brand colors, and template ID.
-- **Libvips / Sharp Pipeline:**
+### 8.2 Free Stock Photography Engine (`@pinpilot/ai` & `@pinpilot/pin-render`)
+- **100% Free Stock Photo Integration:** High-resolution vertical photography can be used as Pin backgrounds with zero AI generation costs:
+  1. **Pexels API:** 200 requests/hour, 20,000/month free (`orientation=portrait` filter).
+  2. **Unsplash API:** 50 requests/hour (demo) up to 5,000/hour (production) free.
+  3. **Pixabay API:** 100 requests/minute (~6,000/hour) free (`orientation=vertical` filter).
+  4. **Curated Royalty-Free Portrait Pool:** Automatic zero-latency fallback covering recipes, home decor, fitness, fashion, and finance when no API keys are entered.
+- **Photo Compositing & Typographic Overlay:**
   ```typescript
-  const svg = renderPinToSvg(input);
-  const pngBuffer = await sharp(Buffer.from(svg.svg))
-    .resize(1000, 1500)
+  // 1. Fetch vertical background photo buffer (or load from disk/curated pool)
+  const resizedBg = await sharp(photoBuffer)
+    .resize(1000, 1500, { fit: 'cover', position: 'center' })
+    .toBuffer();
+
+  // 2. Generate vector SVG overlay (vignette gradient, brand badge, typographic card, domain footer)
+  const overlaySvg = renderPinOverlaySvg(input, template);
+
+  // 3. Composite vector typography over photo background
+  const finalPinBuffer = await sharp(resizedBg)
+    .composite([{ input: Buffer.from(overlaySvg), top: 0, left: 0 }])
     .png({ quality: 90, compressionLevel: 8 })
     .toBuffer();
   ```

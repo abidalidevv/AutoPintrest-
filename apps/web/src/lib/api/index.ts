@@ -9,3 +9,4 @@ export * from './publishing.api';
 export * from './analytics.api';
 export * from './automation.api';
 export * from './google.api';
+export * from './settings.api';

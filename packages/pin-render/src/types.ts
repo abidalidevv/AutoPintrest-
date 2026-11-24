@@ -13,11 +13,12 @@ export interface TemplateStyle {
 }
 
 export interface RenderPinInput {
-  templateId: string;
+  templateId?: string;
   headline: string;
   subtitle?: string;
   domain: string;
   imageUrl?: string;
+  imageBuffer?: Buffer;
   brandName?: string;
   brandColors?: string[];
   brandLogoUrl?: string;

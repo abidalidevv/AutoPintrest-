@@ -1,6 +1,6 @@
 import { Worker, Job, Queue } from 'bullmq';
 import { prisma, PinStatus, BatchStatus } from '@pinpilot/database';
-import { BulkTopicIdeator, evaluateQualityGate, GeneratedConcept } from '@pinpilot/ai';
+import { BulkTopicIdeator, evaluateQualityGate, GeneratedConcept, stockPhotoService } from '@pinpilot/ai';
 import { renderPinToFile, PIN_TEMPLATES } from '@pinpilot/pin-render';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -127,7 +127,24 @@ export class GenerationProcessor {
         const publicUrl = `/uploads/creatives/${batchId}/${outputFilename}`;
 
         try {
-          // Render actual 1000 x 1500 PNG image file
+          // Resolve background photo: use explicit URL if provided, or query stock photo engine
+          let bgImageUrl: string | undefined = concept.visualSuggestion?.startsWith('http')
+            ? concept.visualSuggestion
+            : undefined;
+
+          if (!bgImageUrl) {
+            try {
+              const stock = await stockPhotoService.getBestPortraitPhoto(
+                concept.keywords?.[0] || concept.title || data.topicBrief,
+                data.nicheName
+              );
+              bgImageUrl = stock.portraitUrl;
+            } catch (stockErr: any) {
+              console.warn(`[GenerationWorker] Stock photo fallback warning: ${stockErr.message}`);
+            }
+          }
+
+          // Render actual 1000 x 1500 PNG image file with photo background and typography overlay
           const renderResult = await renderPinToFile(
             {
               templateId: template.id,
@@ -137,7 +154,7 @@ export class GenerationProcessor {
               brandName: data.brandName || data.nicheName,
               brandColors: data.brandColors,
               brandLogoUrl: data.brandLogoUrl,
-              imageUrl: concept.visualSuggestion.startsWith('http') ? concept.visualSuggestion : undefined,
+              imageUrl: bgImageUrl,
             },
             outputFilePath
           );

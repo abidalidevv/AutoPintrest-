@@ -8,3 +8,4 @@ export * from './use-pinterest';
 export * from './use-analytics';
 export * from './use-automation';
 export * from './use-google';
+export * from './use-settings';
