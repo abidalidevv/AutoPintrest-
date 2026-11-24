@@ -6,6 +6,8 @@ import {
   Body,
   Query,
   UseGuards,
+  Inject,
+  Optional,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { AuthGuard } from '../guards/auth.guard.js';
@@ -26,14 +28,20 @@ export class PublishingController {
   private readonly service: PublishingService;
 
   constructor(
-    private readonly publishingService: PublishingService | PrismaService,
-    private readonly auditService?: AuditService,
-    private readonly pinterestService?: PinterestService,
+    @Optional() @Inject(PublishingService) private readonly publishingService?: any,
+    @Optional() @Inject(AuditService) private readonly auditService?: AuditService,
+    @Optional() @Inject(PinterestService) private readonly pinterestService?: PinterestService,
   ) {
-    if ('getQueue' in publishingService) {
+    if (publishingService && typeof publishingService === 'object' && 'getQueue' in publishingService) {
       this.service = publishingService;
-    } else {
+    } else if (publishingService) {
       const prisma = publishingService as PrismaService;
+      const audit = auditService || new AuditService(prisma);
+      const ptr = pinterestService || new PinterestService(prisma, audit);
+      const publisher = new PinPublisherService(prisma, audit, ptr);
+      this.service = new PublishingService(prisma, audit, publisher);
+    } else {
+      const prisma = new PrismaService();
       const audit = auditService || new AuditService(prisma);
       const ptr = pinterestService || new PinterestService(prisma, audit);
       const publisher = new PinPublisherService(prisma, audit, ptr);

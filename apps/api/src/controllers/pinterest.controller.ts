@@ -7,6 +7,8 @@ import {
   Body,
   UseGuards,
   BadRequestException,
+  Inject,
+  Optional,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { AuthGuard } from '../guards/auth.guard.js';
@@ -25,13 +27,17 @@ export class PinterestController {
   private readonly service: PinterestService;
 
   constructor(
-    private readonly pinterestService: PinterestService | PrismaService,
-    private readonly auditService?: AuditService,
+    @Optional() @Inject(PinterestService) private readonly pinterestService?: any,
+    @Optional() @Inject(AuditService) private readonly auditService?: AuditService,
   ) {
-    if ('listAccounts' in pinterestService) {
+    if (pinterestService && typeof pinterestService === 'object' && 'listAccounts' in pinterestService) {
       this.service = pinterestService;
-    } else {
+    } else if (pinterestService) {
       const prisma = pinterestService as PrismaService;
+      const audit = auditService || new AuditService(prisma);
+      this.service = new PinterestService(prisma, audit);
+    } else {
+      const prisma = new PrismaService();
       const audit = auditService || new AuditService(prisma);
       this.service = new PinterestService(prisma, audit);
     }

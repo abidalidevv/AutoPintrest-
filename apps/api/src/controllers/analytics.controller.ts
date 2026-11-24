@@ -5,6 +5,8 @@ import {
   Query,
   Body,
   UseGuards,
+  Inject,
+  Optional,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { AuthGuard } from '../guards/auth.guard.js';
@@ -27,13 +29,21 @@ export class AnalyticsController {
   private readonly service: AnalyticsService;
 
   constructor(
-    private readonly analyticsService: AnalyticsService | PrismaService,
-    private readonly auditService?: AuditService,
+    @Optional() @Inject(AnalyticsService) private readonly analyticsService?: any,
+    @Optional() @Inject(AuditService) private readonly auditService?: AuditService,
   ) {
-    if ('getOverview' in analyticsService) {
+    if (analyticsService && typeof analyticsService === 'object' && 'getOverview' in analyticsService) {
       this.service = analyticsService;
-    } else {
+    } else if (analyticsService) {
       const prisma = analyticsService as PrismaService;
+      const audit = auditService || new AuditService(prisma);
+      const googleAuth = new GoogleAuthService(prisma, audit);
+      const ga4 = new GoogleAnalyticsService(prisma, audit, googleAuth);
+      const adsense = new AdSenseService(prisma, audit, googleAuth);
+      const ptr = new PinterestService(prisma, audit);
+      this.service = new AnalyticsService(prisma, audit, ga4, adsense, ptr);
+    } else {
+      const prisma = new PrismaService();
       const audit = auditService || new AuditService(prisma);
       const googleAuth = new GoogleAuthService(prisma, audit);
       const ga4 = new GoogleAnalyticsService(prisma, audit, googleAuth);

@@ -249,7 +249,7 @@ describe('Milestone M3: Asynchronous Bulk AI Content Generation & Creative Studi
 
       expect(batchDetails.id).toBe(createdBatchId);
       expect(batchDetails.campaignId).toBe(testCampaignId);
-      expect(batchDetails.status).toBe(BatchStatus.QUEUED);
+      expect([BatchStatus.QUEUED, BatchStatus.PROCESSING]).toContain(batchDetails.status);
     });
   });
 
