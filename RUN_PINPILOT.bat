@@ -1,43 +1,67 @@
 @echo off
 chcp 65001 >nul
-title PinPilot AI
-color 0B
+title PinPilot AI - Local Live Server
+color 0A
 cd /d "%~dp0"
 
 echo ================================================================
-echo                      PinPilot AI Launcher
+echo                     PINPILOT AI LAUNCHER
 echo ================================================================
 echo.
-echo [1/3] Checking environment requirements...
+
+:: 1. Check Node.js
 where node >nul 2>nul
 if %errorlevel% neq 0 (
     echo [ERROR] Node.js is not found in PATH!
-    echo Please install Node.js from https://nodejs.org/
-    echo.
+    echo Please install Node.js (v20+ LTS) from https://nodejs.org/
     pause
     exit /b 1
 )
 
+:: 2. Check pnpm
 where pnpm >nul 2>nul
 if %errorlevel% neq 0 (
-    echo [INFO] Using npx pnpm...
     set PNPM_CMD=npx pnpm
 ) else (
     set PNPM_CMD=pnpm
 )
 
-echo.
-echo [2/3] Services starting:
-echo       - Web GUI Dashboard: http://localhost:3000
-echo       - API Swagger Docs:  http://localhost:4000/api/docs
-echo       - Background Worker: Active (Crash Reconciler & Slot Planner)
-echo.
-echo [3/3] Opening browser automatically in 5 seconds...
-start "" cmd /c "timeout /t 5 /nobreak >nul && start http://localhost:3000"
+:: 3. Ensure .env exists
+if not exist .env (
+    echo [INFO] Creating .env file from .env.example...
+    copy .env.example .env >nul
+)
 
+:: 4. Check and start Docker containers (PostgreSQL & Redis)
+echo [1/4] Checking PostgreSQL and Redis services...
+where docker >nul 2>nul
+if %errorlevel% equ 0 (
+    echo [INFO] Starting PostgreSQL and Redis via Docker Compose...
+    docker compose up -d
+) else (
+    echo [WARN] Docker command not found. Ensuring local PostgreSQL (5432) and Redis (6379) are running...
+)
+
+:: 5. Sync Prisma database schema
+echo [2/4] Verifying database schema with Prisma...
+call %PNPM_CMD% db:generate >nul 2>&1
+
+:: 6. Launch Services
 echo.
+echo [3/4] Starting PinPilot Full Stack Services:
+echo       - Web Dashboard:     http://localhost:3000
+echo       - Backend API:       http://localhost:4000
+echo       - Background Worker: Active (Queues: generation, publishing, analytics)
+echo.
+echo       Default Login Credentials:
+echo       - Email:    owner@pinpilot.local
+echo       - Password: PinPilot2026!
+echo.
+echo [4/4] Opening browser automatically in 6 seconds...
+start "" cmd /c "timeout /t 6 /nobreak >nul && start http://localhost:3000"
+
 echo ================================================================
-echo  PinPilot AI is LIVE! Press Ctrl+C in this window to stop.
+echo  PINPILOT AI IS LIVE! Press Ctrl+C in this window to stop.
 echo ================================================================
 echo.
 

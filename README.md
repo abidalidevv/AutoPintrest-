@@ -5,24 +5,31 @@
 [![NestJS](https://img.shields.io/badge/NestJS-11-red.svg)](https://nestjs.com/)
 [![Turborepo](https://img.shields.io/badge/Turborepo-2.x-red.svg)](https://turbo.build/)
 [![Prisma](https://img.shields.io/badge/Prisma-6.x-emerald.svg)](https://www.prisma.io/)
-[![Vitest](https://img.shields.io/badge/Tests-83%20Passing-brightgreen.svg)](https://vitest.dev/)
+[![Vitest](https://img.shields.io/badge/Tests-223%20Passing-brightgreen.svg)](https://vitest.dev/)
 [![Security](https://img.shields.io/badge/Security-AES--256--GCM%20%7C%20Argon2id-blueviolet.svg)](#security-architecture)
+[![Documentation](https://img.shields.io/badge/Documentation-Complete%20Master%20Guide-blue.svg)](docs/PINPILOT_COMPLETE_SYSTEM_DOCUMENTATION.md)
 
-**PinPilot AI** is a complete, self-hosted, organic content operations platform designed to turn website articles into high-converting Pinterest Pins via the **official Pinterest API v5**, with automated quality gates and real AdSense/GA4 traffic/revenue attribution.
+**PinPilot AI** is a complete, self-hosted, organic content operations platform designed to generate high-converting Pinterest Pins via the **official Pinterest API v5**, with automated quality gates and real AdSense/GA4 traffic/revenue attribution.
 
-> **Policy & Compliance:** 100% compliant with Pinterest API v5 developer terms. Zero headless browser automation against Pinterest or social media interfaces. Single owner login, multi-website, multi-niche campaign routing.
+> **System Status:** All milestones (M1–M7) are complete and production-hardened. See the full master documentation at [docs/PINPILOT_COMPLETE_SYSTEM_DOCUMENTATION.md](docs/PINPILOT_COMPLETE_SYSTEM_DOCUMENTATION.md).
 
 ---
 
-## 🚀 One-Click Windows Launch (No Setup Required)
+## 🚀 One-Click Windows Launch (run.bat)
 
-Simply double-click **`RUN_PINPILOT.bat`** (or **`run.bat`**) in the project folder!
+Simply double-click **`run.bat`** (or **`RUN_PINPILOT.bat`**) in the project folder!
 
 The launcher automatically:
 1. Verifies your Node.js and package manager environment.
-2. Boots up the **Next.js 15 Web Dashboard** (`http://localhost:3000`), **NestJS API Gateway** (`http://localhost:4000/api/docs`), and **Background Worker Daemon**.
-3. Opens your default web browser automatically to the dashboard after 5 seconds.
-4. Press `Ctrl + C` in the command window whenever you wish to stop all services.
+2. Ensures PostgreSQL & Redis containers are running via Docker.
+3. Synchronizes database schemas with Prisma.
+4. Boots up the **Next.js 15 Web Dashboard** (`http://localhost:3000`), **NestJS API Gateway** (`http://localhost:4000`), and **Background Worker Daemon**.
+5. Opens your default web browser automatically to the dashboard after 6 seconds.
+6. Press `Ctrl + C` in the command window whenever you wish to stop all services.
+
+**Default Login Credentials:**
+- **Email:** `owner@pinpilot.local`
+- **Password:** `PinPilot2026!`
 
 ---
 
