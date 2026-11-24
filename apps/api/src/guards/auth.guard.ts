@@ -3,23 +3,24 @@ import { AuthService } from '../services/auth.service.js';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private authService: AuthService) {}
+  constructor(private readonly authService: AuthService) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
     const token =
       request.cookies?.pinpilot_session ||
       request.headers?.authorization?.replace(/^Bearer\s+/i, '');
 
     if (!token) {
-      throw new UnauthorizedException('Authentication required. Missing pinpilot_session cookie.');
+      throw new UnauthorizedException('Authentication required. Missing session cookie or Bearer token.');
     }
 
-    const session = this.authService.validateSession(token);
+    const session = await this.authService.validateSession(token);
     request.user = {
       id: session.userId,
       email: session.email,
       role: session.role,
+      fullName: session.fullName,
     };
 
     return true;

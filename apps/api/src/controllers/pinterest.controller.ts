@@ -1,41 +1,124 @@
-import { Controller, Get, Post, Body } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { DEMO_PINTEREST_ACCOUNT, DEMO_BOARDS } from '@pinpilot/shared';
+import {
+  Controller,
+  Get,
+  Post,
+  Delete,
+  Param,
+  Body,
+  UseGuards,
+  BadRequestException,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
+import { PinterestService } from '../services/pinterest.service.js';
+import { PinterestCallbackDto } from '../dto/publishing.dto.js';
+import { PrismaService } from '../common/prisma.service.js';
+import { AuditService } from '../services/audit.service.js';
 
 @ApiTags('Pinterest Integration')
 @Controller('integrations/pinterest')
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@ApiBearerAuth()
 export class PinterestController {
+  private readonly service: PinterestService;
+
+  constructor(
+    private readonly pinterestService: PinterestService | PrismaService,
+    private readonly auditService?: AuditService,
+  ) {
+    if ('listAccounts' in pinterestService) {
+      this.service = pinterestService;
+    } else {
+      const prisma = pinterestService as PrismaService;
+      const audit = auditService || new AuditService(prisma);
+      this.service = new PinterestService(prisma, audit);
+    }
+  }
+
   @Get('status')
-  @ApiOperation({ summary: 'Get Pinterest integration health and tier status' })
-  getStatus() {
-    return {
-      connected: true,
-      account: DEMO_PINTEREST_ACCOUNT,
-      boards: DEMO_BOARDS,
-      rateLimits: {
-        callsRemaining: 940,
-        quotaTotal: 1000,
-        resetInSeconds: 2420,
-      },
-      circuitBreakerStatus: 'NORMAL',
-    };
+  @ApiOperation({ summary: 'Get Pinterest integration health and tier status for authenticated user' })
+  async getStatus(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.getStatus(user.id);
   }
 
   @Get('connect')
-  @ApiOperation({ summary: 'Generate OAuth authorization URL' })
-  connect() {
+  @ApiOperation({ summary: 'Generate OAuth 2.0 authorization URL with cryptographically secure state' })
+  connect(@CurrentUser() user: AuthenticatedUser) {
+    const { authorizationUrl, state, redirectUri } = this.service.generateOAuthUrl(user?.id || 'anonymous');
     return {
-      authorizationUrl: 'https://www.pinterest.com/oauth/?client_id=demo&response_type=code&scope=boards:read,pins:write',
+      authorizationUrl,
+      state,
+      redirectUri,
+      note: 'Complete authorization at Pinterest, which redirects with an authorization code.',
+    };
+  }
+
+  @Post('callback')
+  @ApiOperation({ summary: 'Exchange Pinterest OAuth authorization code for encrypted tokens' })
+  async handleCallback(
+    @Body() body: PinterestCallbackDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.handleOAuthCallback(body.code, body.state, user.id);
+  }
+
+  @Get('accounts')
+  @ApiOperation({ summary: 'List all authorized Pinterest accounts for tenant' })
+  async listAccounts(@CurrentUser() user: AuthenticatedUser) {
+    const accounts = await this.service.listAccounts(user.id);
+    return {
+      success: true,
+      data: accounts,
+      total: accounts.length,
+    };
+  }
+
+  @Post('accounts/:id/sync-boards')
+  @ApiOperation({ summary: 'Sync external Pinterest boards for a specific account' })
+  async syncBoardsForAccount(
+    @Param('id') accountId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const boards = await this.service.syncBoards(accountId, user.id);
+    return {
+      success: true,
+      boardsSynced: boards.length,
+      boards,
     };
   }
 
   @Post('sync-boards')
-  @ApiOperation({ summary: 'Sync external Pinterest boards' })
-  syncBoards() {
+  @ApiOperation({ summary: 'Sync external Pinterest boards for the primary account' })
+  async syncBoards(@CurrentUser() user: AuthenticatedUser) {
+    const accounts = await this.service.listAccounts(user.id);
+    if (accounts.length === 0) {
+      throw new BadRequestException('No active Pinterest account connected for your user.');
+    }
+    const boards = await this.service.syncBoards(accounts[0]!.id, user.id);
     return {
       success: true,
-      boardsSynced: DEMO_BOARDS.length,
-      boards: DEMO_BOARDS,
+      boardsSynced: boards.length,
+      boards,
     };
+  }
+
+  @Delete('accounts/:id')
+  @ApiOperation({ summary: 'Disconnect an authorized Pinterest account and wipe stored credentials' })
+  async disconnectAccount(
+    @Param('id') accountId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.disconnect(accountId, user.id);
+  }
+
+  @Post('accounts/:id/disconnect')
+  @ApiOperation({ summary: 'Disconnect an authorized Pinterest account (POST alias)' })
+  async disconnectAccountPost(
+    @Param('id') accountId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.disconnect(accountId, user.id);
   }
 }

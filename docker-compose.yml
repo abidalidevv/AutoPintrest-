@@ -12,7 +12,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pinpilot -d pinpilot"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pinpilot} -d ${POSTGRES_DB:-pinpilot}"]
       interval: 5s
       timeout: 5s
       retries: 5

@@ -1,33 +1,60 @@
-import { Controller, Get, Post, Body, Param } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { DEMO_NICHES, NicheDto } from '@pinpilot/shared';
+import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
+import { NichesService } from '../services/niches.service.js';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
+import { CreateNicheDto, UpdateNicheDto } from '../dto/niche.dto.js';
 
 @ApiTags('Niches')
 @Controller('niches')
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@ApiBearerAuth()
 export class NichesController {
-  private niches = [...DEMO_NICHES];
+  constructor(private readonly nichesService: NichesService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List all niches' })
-  findAll() {
-    return { data: this.niches, total: this.niches.length };
+  @ApiOperation({ summary: 'List all niches owned by authenticated user' })
+  async findAll(@CurrentUser() user: AuthenticatedUser) {
+    const niches = await this.nichesService.findByUser(user.id);
+    return { data: niches, total: niches.length };
   }
 
   @Post()
   @ApiOperation({ summary: 'Create a new niche' })
-  create(@Body() body: any) {
-    const newNiche: NicheDto = {
-      id: `niche_demo_${Date.now()}`,
-      name: body.name || 'New Niche',
-      description: body.description,
-      audienceProfile: body.audienceProfile,
-      targetCountry: body.targetCountry || 'US',
-      language: body.language || 'en',
-      keywordSeeds: body.keywordSeeds || [],
-      brandVoice: body.brandVoice,
-      visualStyle: body.visualStyle,
-    };
-    this.niches.push(newNiche);
-    return newNiche;
+  async create(
+    @Body() body: CreateNicheDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.nichesService.create(body, user.id);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get niche by ID' })
+  async findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.nichesService.findById(id, user.id);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update niche settings' })
+  async update(
+    @Param('id') id: string,
+    @Body() body: UpdateNicheDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.nichesService.update(id, body, user.id);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete niche' })
+  async remove(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.nichesService.delete(id, user.id);
   }
 }

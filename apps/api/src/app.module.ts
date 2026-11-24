@@ -10,13 +10,24 @@ import { PinterestController } from './controllers/pinterest.controller.js';
 import { PublishingController } from './controllers/publishing.controller.js';
 import { AutomationController } from './controllers/automation.controller.js';
 import { AnalyticsController } from './controllers/analytics.controller.js';
+import { GoogleAuthController } from './controllers/google-auth.controller.js';
 
 import { AuthService } from './services/auth.service.js';
 import { AuditService } from './services/audit.service.js';
 import { WebsitesService } from './services/websites.service.js';
 import { NichesService } from './services/niches.service.js';
 import { CampaignsService } from './services/campaigns.service.js';
+import { ArticlesService } from './services/articles.service.js';
+import { CreativesService } from './services/creatives.service.js';
+import { PinterestService } from './services/pinterest.service.js';
+import { PinPublisherService } from './services/pin-publisher.service.js';
+import { PublishingService } from './services/publishing.service.js';
+import { AnalyticsService } from './services/analytics.service.js';
+import { GoogleAuthService } from './services/google-auth.service.js';
+import { GoogleAnalyticsService } from './services/google-analytics.service.js';
+import { AdSenseService } from './services/adsense.service.js';
 import { AuthGuard } from './guards/auth.guard.js';
+import { PrismaService } from './common/prisma.service.js';
 
 @Module({
   imports: [],
@@ -32,21 +43,42 @@ import { AuthGuard } from './guards/auth.guard.js';
     PublishingController,
     AutomationController,
     AnalyticsController,
+    GoogleAuthController,
   ],
   providers: [
+    PrismaService,
     AuthService,
     AuditService,
     WebsitesService,
     NichesService,
     CampaignsService,
+    ArticlesService,
+    CreativesService,
+    PinterestService,
+    PinPublisherService,
+    PublishingService,
+    AnalyticsService,
+    GoogleAuthService,
+    GoogleAnalyticsService,
+    AdSenseService,
     AuthGuard,
   ],
   exports: [
+    PrismaService,
     AuthService,
     AuditService,
     WebsitesService,
     NichesService,
     CampaignsService,
+    ArticlesService,
+    CreativesService,
+    PinterestService,
+    PinPublisherService,
+    PublishingService,
+    AnalyticsService,
+    GoogleAuthService,
+    GoogleAnalyticsService,
+    AdSenseService,
     AuthGuard,
   ],
 })

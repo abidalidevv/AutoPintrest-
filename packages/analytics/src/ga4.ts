@@ -23,7 +23,7 @@ export class GA4Client {
    * Fetches or simulates GA4 Data API runReport response filtered by Pinterest traffic.
    */
   async getPinterestTrafficReport(options: GA4QueryOptions): Promise<GA4ReportRow[]> {
-    if (!this.accessToken) {
+    if (!this.accessToken || this.accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test') {
       // In sandbox/testing mode, return mock verified data structure
       return this.getMockTrafficData(options);
     }

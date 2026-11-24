@@ -1,41 +1,104 @@
-import { Controller, Get, Post } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { DEMO_OVERVIEW_METRICS } from '@pinpilot/shared';
+import {
+  Controller,
+  Get,
+  Post,
+  Query,
+  Body,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
+import { PrismaService } from '../common/prisma.service.js';
+import { AuditService } from '../services/audit.service.js';
+import { AnalyticsService } from '../services/analytics.service.js';
+import { GoogleAnalyticsService } from '../services/google-analytics.service.js';
+import { GoogleAuthService } from '../services/google-auth.service.js';
+import { AdSenseService } from '../services/adsense.service.js';
+import { PinterestService } from '../services/pinterest.service.js';
+import { AnalyticsQueryDto, SyncAnalyticsDto } from '../dto/analytics.dto.js';
 
 @ApiTags('Analytics & Revenue')
 @Controller('analytics')
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@ApiBearerAuth()
 export class AnalyticsController {
+  private readonly service: AnalyticsService;
+
+  constructor(
+    private readonly analyticsService: AnalyticsService | PrismaService,
+    private readonly auditService?: AuditService,
+  ) {
+    if ('getOverview' in analyticsService) {
+      this.service = analyticsService;
+    } else {
+      const prisma = analyticsService as PrismaService;
+      const audit = auditService || new AuditService(prisma);
+      const googleAuth = new GoogleAuthService(prisma, audit);
+      const ga4 = new GoogleAnalyticsService(prisma, audit, googleAuth);
+      const adsense = new AdSenseService(prisma, audit, googleAuth);
+      const ptr = new PinterestService(prisma, audit);
+      this.service = new AnalyticsService(prisma, audit, ga4, adsense, ptr);
+    }
+  }
+
   @Get('overview')
   @ApiOperation({ summary: 'High-level performance, traffic and net profit overview' })
-  getOverview() {
-    return DEMO_OVERVIEW_METRICS;
+  async getOverview(
+    @Query() queryOrUser?: AnalyticsQueryDto | AuthenticatedUser,
+    @CurrentUser() maybeUser?: AuthenticatedUser,
+  ) {
+    const user = maybeUser || (queryOrUser && (queryOrUser as any).id ? (queryOrUser as AuthenticatedUser) : null);
+    const query = maybeUser ? (queryOrUser as AnalyticsQueryDto) : {};
+    return this.service.getOverview(user!.id, query);
   }
 
   @Get('timeseries')
-  @ApiOperation({ summary: '30-day time series data for charts' })
-  getTimeSeries() {
-    const dates = Array.from({ length: 14 }).map((_, i) => {
-      const d = new Date(Date.now() - (13 - i) * 86400000);
-      return d.toISOString().split('T')[0];
-    });
+  @ApiOperation({ summary: '14-day / 30-day time series data for charts' })
+  async getTimeSeries(
+    @Query() queryOrUser?: AnalyticsQueryDto | AuthenticatedUser,
+    @CurrentUser() maybeUser?: AuthenticatedUser,
+  ) {
+    const user = maybeUser || (queryOrUser && (queryOrUser as any).id ? (queryOrUser as AuthenticatedUser) : null);
+    const query = maybeUser ? (queryOrUser as AnalyticsQueryDto) : {};
+    return this.service.getTimeSeries(user!.id, query);
+  }
 
-    return dates.map((date, index) => ({
-      date,
-      pinsPublished: Math.floor(4 + (index % 3) * 2),
-      pinterestClicks: Math.floor(80 + index * 12 + Math.random() * 20),
-      ga4Sessions: Math.floor(65 + index * 9 + Math.random() * 15),
-      adSenseRevenue: Number((1.8 + index * 0.28 + Math.random() * 0.5).toFixed(2)),
-      aiComputeCost: Number((0.35 + (index % 2) * 0.15).toFixed(2)),
-    }));
+  @Get('attribution-ledger')
+  @ApiOperation({
+    summary: 'Attribution Ledger reconciling Pinterest outbound clicks, GA4 sessions, and AdSense revenue',
+    description: 'Enforces strict metric separation and explicit ESTIMATED ALLOCATION labels on creative revenue.',
+  })
+  async getAttributionLedger(
+    @Query() query: AnalyticsQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.getAttributionLedger(user.id, query);
+  }
+
+  @Get('top-pins')
+  @ApiOperation({ summary: 'Top performing Pins ranked by clicks and attributed revenue' })
+  async getTopPins(
+    @Query('limit') limit?: number,
+    @CurrentUser() user?: AuthenticatedUser,
+  ) {
+    return this.service.getTopPins(user!.id, limit ? Number(limit) : 10);
+  }
+
+  @Get('top-campaigns')
+  @ApiOperation({ summary: 'Top campaigns ranked by impressions, traffic, and attributed revenue' })
+  async getTopCampaigns(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.getTopCampaigns(user.id);
   }
 
   @Post('sync')
   @ApiOperation({ summary: 'Sync GA4, AdSense and Pinterest metrics' })
-  syncAnalytics() {
-    return {
-      success: true,
-      syncedAt: new Date().toISOString(),
-      itemsUpdated: 48,
-    };
+  async syncAnalytics(
+    @Body() body?: SyncAnalyticsDto,
+    @CurrentUser() user?: AuthenticatedUser,
+  ) {
+    const userId = user?.id || 'system';
+    return this.service.syncAllAnalytics(userId, body);
   }
 }

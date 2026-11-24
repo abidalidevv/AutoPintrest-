@@ -45,6 +45,8 @@ enum PinStatus {
   GENERATED
   EVALUATING
   NEEDS_REVIEW
+  REVIEWED
+  SELECTED
   AUTO_APPROVED
   APPROVED
   SCHEDULED
@@ -59,6 +61,16 @@ enum PinStatus {
   RATE_LIMITED
   CANCELLED
   NEEDS_ATTENTION
+  ARCHIVED
+}
+
+enum BatchStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  PARTIALLY_FAILED
+  FAILED
+  CANCELLED
 }
 
 enum JobStatus {
@@ -87,9 +99,29 @@ model User {
   niches            Niche[]
   campaigns         Campaign[]
   pinterestAccounts PinterestAccount[]
+  googleAccounts    GoogleAccount[]
   auditLogs         AuditLog[]
+  sessions          Session[]
+  generationBatches GenerationBatch[]
 
   @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  tokenHash String   @unique @map("token_hash")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([tokenHash])
+  @@index([expiresAt])
+  @@map("sessions")
 }
 
 model AuditLog {
@@ -131,6 +163,8 @@ model Website {
   isActive           Boolean      @default(true) @map("is_active")
   lastSyncAt         DateTime?    @map("last_sync_at")
   lastSyncError      String?      @map("last_sync_error")
+  ga4PropertyId      String?      @map("ga4_property_id")
+  adsenseAccountId   String?      @map("adsense_account_id")
   createdAt          DateTime     @default(now()) @map("created_at")
   updatedAt          DateTime     @updatedAt @map("updated_at")
 
@@ -261,6 +295,14 @@ model Campaign {
   qualityThreshold Int          @default(80) @map("quality_threshold")
   dailyPinCap      Int          @default(5) @map("daily_pin_cap")
   creativeCount    Int          @default(5) @map("creative_count")
+  topicBrief       String?      @db.Text @map("topic_brief")
+  targetKeywords   String[]     @default([]) @map("target_keywords")
+  destinationUrl   String?      @map("destination_url")
+  brandColors      String[]     @default([]) @map("brand_colors")
+  brandLogoUrl     String?      @map("brand_logo_url")
+  visualStyle      String?      @map("visual_style")
+  audienceInstructions String?  @db.Text @map("audience_instructions")
+  targetCountry    String       @default("US") @map("target_country")
   utmTemplate      String?      @map("utm_template")
   isActive         Boolean      @default(true) @map("is_active")
   createdAt        DateTime     @default(now()) @map("created_at")
@@ -271,6 +313,7 @@ model Campaign {
   niche           Niche            @relation(fields: [nicheId], references: [id], onDelete: Cascade)
   boardMappings   BoardMapping[]
   creatives       PinCreative[]
+  batches         GenerationBatch[]
   automationRules AutomationRule[]
 
   @@index([userId])
@@ -408,8 +451,9 @@ model PinConcept {
 
 model PinCreative {
   id              String    @id @default(uuid())
-  articleId       String    @map("article_id")
+  articleId       String?   @map("article_id")
   campaignId      String    @map("campaign_id")
+  batchId         String?   @map("batch_id")
   conceptId       String?   @map("concept_id")
   title           String
   description     String    @db.Text
@@ -424,17 +468,51 @@ model PinCreative {
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
-  article      Article        @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  article      Article?       @relation(fields: [articleId], references: [id], onDelete: Cascade)
   campaign     Campaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  batch        GenerationBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
   concept      PinConcept?    @relation(fields: [conceptId], references: [id], onDelete: SetNull)
   qualityCheck QualityCheck?
   mediaAssets  MediaAsset[]
   pins         Pin[]
+  attributions PinAttributionDaily[]
 
   @@index([articleId])
   @@index([campaignId])
+  @@index([batchId])
   @@index([status])
+  @@index([createdAt])
+  @@index([qualityScore])
   @@map("pin_creatives")
+}
+
+model GenerationBatch {
+  id             String      @id @default(uuid())
+  campaignId     String      @map("campaign_id")
+  userId         String      @map("user_id")
+  topicBrief     String      @db.Text @map("topic_brief")
+  targetKeywords String[]    @default([]) @map("target_keywords")
+  destinationUrl String      @map("destination_url")
+  requestedCount Int         @map("requested_count")
+  generatedCount Int         @default(0) @map("generated_count")
+  failedCount    Int         @default(0) @map("failed_count")
+  status         BatchStatus @default(QUEUED)
+  provider       String      @default("openai")
+  model          String      @default("gpt-4o-mini")
+  tokenCostUsd   Float       @default(0.0) @map("token_cost_usd")
+  imageCostUsd   Float       @default(0.0) @map("image_cost_usd")
+  errorDetails   String?     @map("error_details")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  campaign       Campaign    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creatives      PinCreative[]
+
+  @@index([campaignId])
+  @@index([userId])
+  @@index([status])
+  @@map("generation_batches")
 }
 
 model MediaAsset {
@@ -503,6 +581,7 @@ model Pin {
   scheduledJob ScheduledJob?
   publishLogs  PublishLog[]
   analytics    PinterestAnalyticsDaily[]
+  attributions PinAttributionDaily[]
 
   @@index([accountId, status])
   @@index([scheduledFor])
@@ -712,4 +791,82 @@ model ApiHealthEvent {
 
   @@index([provider, createdAt])
   @@map("api_health_events")
+}
+
+// ---------------------------------------------------------
+// GOOGLE INTEGRATIONS (GA4 & ADSENSE)
+// ---------------------------------------------------------
+
+model GoogleAccount {
+  id                 String    @id @default(uuid())
+  userId             String    @map("user_id")
+  googleEmail        String    @map("google_email")
+  displayName        String?   @map("display_name")
+  avatarUrl          String?   @map("avatar_url")
+  grantedScopes      String[]  @default([]) @map("granted_scopes")
+  isActive           Boolean   @default(true) @map("is_active")
+  ga4PropertyId      String?   @map("ga4_property_id")
+  ga4PropertyName    String?   @map("ga4_property_name")
+  adsenseAccountId   String?   @map("adsense_account_id")
+  adsenseAccountName String?   @map("adsense_account_name")
+  lastSyncAt         DateTime? @map("last_sync_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  user  User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token EncryptedGoogleToken?
+
+  @@unique([userId, googleEmail])
+  @@index([userId])
+  @@map("google_accounts")
+}
+
+model EncryptedGoogleToken {
+  id                    String    @id @default(uuid())
+  googleAccountId       String    @unique @map("google_account_id")
+  encryptedAccessToken  String    @map("encrypted_access_token") @db.Text
+  encryptedRefreshToken String?   @map("encrypted_refresh_token") @db.Text
+  iv                    String
+  tag                   String
+  keyVersion            Int       @default(1) @map("key_version")
+  expiresAt             DateTime? @map("expires_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  account GoogleAccount @relation(fields: [googleAccountId], references: [id], onDelete: Cascade)
+
+  @@map("encrypted_google_tokens")
+}
+
+model PinAttributionDaily {
+  id                           String   @id @default(uuid())
+  pinId                        String   @map("pin_id")
+  creativeId                   String   @map("creative_id")
+  date                         DateTime @db.Date
+  
+  // Upstream Pinterest metrics
+  pinterestImpressions         Int      @default(0) @map("pinterest_impressions")
+  pinterestOutboundClicks      Int      @default(0) @map("pinterest_outbound_clicks")
+  
+  // Downstream GA4 metrics
+  ga4Sessions                  Int      @default(0) @map("ga4_sessions")
+  ga4EngagedSessions           Int      @default(0) @map("ga4_engaged_sessions")
+  ga4Pageviews                 Int      @default(0) @map("ga4_pageviews")
+  
+  // Revenue & Attribution (Strictly labeled ESTIMATED ALLOCATION)
+  sessionShareRatio            Decimal  @default(0) @map("session_share_ratio") @db.Decimal(8, 6)
+  estimatedAllocatedRevenueUsd Decimal  @default(0) @map("estimated_allocated_revenue_usd") @db.Decimal(10, 4)
+  revenueAttributionType       String   @default("ESTIMATED_ALLOCATION") @map("revenue_attribution_type")
+  
+  // Costs & Profit
+  aiCostUsd                    Decimal  @default(0) @map("ai_cost_usd") @db.Decimal(10, 6)
+  estimatedNetProfitUsd        Decimal  @default(0) @map("estimated_net_profit_usd") @db.Decimal(10, 4)
+  
+  syncedAt                     DateTime @default(now()) @map("synced_at")
+
+  pin      Pin         @relation(fields: [pinId], references: [id], onDelete: Cascade)
+  creative PinCreative @relation(fields: [creativeId], references: [id], onDelete: Cascade)
+
+  @@unique([pinId, date])
+  @@index([creativeId, date])
+  @@map("pin_attributions_daily")
 }

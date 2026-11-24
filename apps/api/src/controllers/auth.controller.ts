@@ -1,41 +1,106 @@
-import { Controller, Post, Get, Body, Res, Req, HttpStatus } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { Controller, Post, Get, Body, Res, Req, UseGuards, HttpStatus, HttpCode, ForbiddenException } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import type { Response, Request } from 'express';
-import { DEMO_USER } from '@pinpilot/shared';
+import { AuthService } from '../services/auth.service.js';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { LoginDto, RegisterUserDto } from '../dto/auth.dto.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
 
 @ApiTags('Authentication')
 @Controller('auth')
 export class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
   @Post('login')
-  @ApiOperation({ summary: 'Owner authentication' })
-  login(@Body() body: any, @Res({ passthrough: true }) res: Response) {
-    // In M1, accepts credentials or demo mode and sets secure cookie
-    res.cookie('pinpilot_session', 'demo_session_token_12345', {
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Authenticate user with email and password' })
+  @ApiResponse({ status: 200, description: 'Authentication successful' })
+  @ApiResponse({ status: 401, description: 'Invalid credentials or disabled account' })
+  async login(
+    @Body() body: LoginDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const ipAddress = (req.headers['x-forwarded-for'] as string) || req.socket.remoteAddress;
+    const userAgent = req.headers['user-agent'] as string;
+
+    const { token, user } = await this.authService.login(
+      body.email,
+      body.password,
+      ipAddress,
+      userAgent,
+    );
+
+    res.cookie('pinpilot_session', token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
     });
 
+    // Do not expose raw session token in JSON response body (HttpOnly cookie is set)
     return {
       success: true,
-      user: DEMO_USER,
+      user,
     };
   }
 
   @Post('logout')
-  @ApiOperation({ summary: 'End session' })
-  logout(@Res({ passthrough: true }) res: Response) {
-    res.clearCookie('pinpilot_session');
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthGuard)
+  @ApiCookieAuth()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Invalidate current session' })
+  async logout(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const token =
+      req.cookies?.pinpilot_session ||
+      req.headers?.authorization?.replace(/^Bearer\s+/i, '');
+
+    if (token) {
+      await this.authService.revokeSession(token, user?.id);
+    }
+
+    res.clearCookie('pinpilot_session', { path: '/' });
     return { success: true, message: 'Logged out successfully.' };
   }
 
   @Get('me')
-  @ApiOperation({ summary: 'Current user profile' })
-  getMe(@Req() req: Request) {
+  @UseGuards(AuthGuard)
+  @ApiCookieAuth()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Get profile of authenticated user' })
+  async getMe(@CurrentUser() user: AuthenticatedUser) {
+    const profile = await this.authService.getUserById(user.id);
     return {
-      user: DEMO_USER,
+      user: profile,
+    };
+  }
+
+  @Post('register')
+  @UseGuards(AuthGuard)
+  @ApiCookieAuth()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Register a new operator or editor account (Owner only)' })
+  async register(
+    @Body() body: RegisterUserDto,
+    @CurrentUser() currentUser: AuthenticatedUser,
+  ) {
+    if (currentUser.role !== 'OWNER') {
+      throw new ForbiddenException('Only system owners may register new accounts.');
+    }
+    const user = await this.authService.registerUser(
+      body.email,
+      body.password,
+      body.fullName,
+    );
+    return {
+      success: true,
+      user,
     };
   }
 }

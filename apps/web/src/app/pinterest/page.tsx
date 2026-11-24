@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
-import Link from 'next/link';
+import React, { useState, useEffect } from 'react';
 import {
   Share2,
   RefreshCw,
@@ -11,169 +10,332 @@ import {
   Lock,
   Layers,
   CheckCircle2,
-  FileSpreadsheet,
+  Trash2,
+  PlusCircle,
+  Radio,
+  Clock,
 } from 'lucide-react';
 import {
-  DEMO_PINTEREST_ACCOUNT,
-  DEMO_BOARDS,
-  BoardDto,
-} from '@pinpilot/shared';
+  usePinterestStatus,
+  usePinterestAccounts,
+  useSyncPinterestBoards,
+  useDisconnectPinterestAccount,
+  usePinterestCallback,
+} from '@/hooks';
+import { LoadingState, ErrorState } from '@/components/StatusStates';
+import { pinterestApi } from '@/lib/api';
 
 export default function PinterestPage() {
-  const [account] = useState(DEMO_PINTEREST_ACCOUNT);
-  const [boards, setBoards] = useState<BoardDto[]>(DEMO_BOARDS);
-  const [isSyncing, setIsSyncing] = useState(false);
+  const { data: statusRes, isLoading: isStatusLoading, error: statusError, refetch } = usePinterestStatus();
+  const { data: accountsRes, isLoading: isAccountsLoading, refetch: refetchAccounts } = usePinterestAccounts();
+  const syncBoardsMutation = useSyncPinterestBoards();
+  const disconnectMutation = useDisconnectPinterestAccount();
+  const callbackMutation = usePinterestCallback();
 
-  const handleSyncBoards = () => {
-    setIsSyncing(true);
-    setTimeout(() => {
-      setIsSyncing(false);
-      alert('Boards synchronized successfully via official Pinterest API v5.');
-    }, 1000);
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [activeSyncingAccountId, setActiveSyncingAccountId] = useState<string | null>(null);
+
+  // Check URL query parameters for OAuth callback (?code=...&state=...)
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('code');
+      const state = params.get('state');
+
+      if (code && state) {
+        callbackMutation.mutate(
+          { code, state },
+          {
+            onSuccess: (res) => {
+              setFeedbackMessage(`Successfully connected Pinterest account @${res.account.username || 'user'}!`);
+              // Clear search params from URL
+              window.history.replaceState({}, document.title, window.location.pathname);
+              refetch();
+              refetchAccounts();
+            },
+            onError: (err: any) => {
+              setErrorMessage(`OAuth authorization failed: ${err.message || 'Token exchange error'}`);
+              window.history.replaceState({}, document.title, window.location.pathname);
+            },
+          },
+        );
+      }
+    }
+  }, []);
+
+  const accounts = accountsRes?.data || statusRes?.accounts || (statusRes?.account ? [statusRes.account] : []);
+  const isConnected = accounts.length > 0;
+  const isTrialSandbox = statusRes?.isTrialSandbox ?? true;
+  const rateLimits = statusRes?.rateLimits;
+
+  const handleSyncBoards = async (accountId?: string) => {
+    try {
+      if (accountId) setActiveSyncingAccountId(accountId);
+      const res = await syncBoardsMutation.mutateAsync(accountId);
+      setFeedbackMessage(`Synchronized ${res.boardsSynced} Pinterest board(s) successfully.`);
+      refetch();
+      refetchAccounts();
+      setTimeout(() => setFeedbackMessage(null), 5000);
+    } catch (err: any) {
+      setErrorMessage(`Board sync failed: ${err?.message || 'Network error'}`);
+    } finally {
+      setActiveSyncingAccountId(null);
+    }
   };
+
+  const handleDisconnect = async (accountId: string, username: string) => {
+    if (!confirm(`Are you sure you want to disconnect Pinterest account @${username}? Stored encrypted credentials will be purged.`)) {
+      return;
+    }
+    try {
+      await disconnectMutation.mutateAsync(accountId);
+      setFeedbackMessage(`Account @${username} disconnected.`);
+      refetch();
+      refetchAccounts();
+      setTimeout(() => setFeedbackMessage(null), 4000);
+    } catch (err: any) {
+      setErrorMessage(`Disconnect failed: ${err.message}`);
+    }
+  };
+
+  const handleConnect = async () => {
+    try {
+      const { authorizationUrl } = await pinterestApi.getConnectUrl();
+      if (authorizationUrl) {
+        window.location.href = authorizationUrl;
+      }
+    } catch (err: any) {
+      setErrorMessage(`Connect initialization failed: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  if (isStatusLoading || isAccountsLoading) {
+    return <LoadingState message="Checking Pinterest API v5 integration health from database..." />;
+  }
+
+  if (statusError) {
+    return (
+      <ErrorState
+        message={statusError instanceof Error ? statusError.message : 'Failed to load Pinterest integration status.'}
+        onRetry={refetch}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto">
+      {/* Toast Feedback */}
+      {feedbackMessage && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs dark:bg-blue-950/40 dark:border-blue-900 dark:text-blue-300">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-blue-600" />
+          <span>{feedbackMessage}</span>
+        </div>
+      )}
+
+      {/* Error Feedback */}
+      {errorMessage && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs dark:bg-rose-950/40 dark:border-rose-900 dark:text-rose-300">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+          <span>{errorMessage}</span>
+          <button onClick={() => setErrorMessage(null)} className="ml-auto text-xs underline">Dismiss</button>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            Pinterest Accounts & Board Manager
-            <span className="text-xs bg-blue-100 text-blue-700 font-semibold px-2 py-0.5 rounded-full dark:bg-blue-950 dark:text-blue-400">
-              DEMO
+            Pinterest Accounts &amp; Board Manager
+            <span
+              className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                isConnected
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+              }`}
+            >
+              {isConnected ? `${accounts.length} Connected` : 'Setup Required'}
             </span>
           </h1>
           <p className="text-xs text-slate-500">
-            Connected authorized accounts via official Pinterest API v5. Scopes, token health, and board mappings.
+            Multi-account management via official Pinterest API v5. Single-use OAuth states, token auto-refresh, and board synchronization.
           </p>
         </div>
 
         <button
-          onClick={handleSyncBoards}
-          disabled={isSyncing}
-          className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white transition shadow-sm"
+          onClick={handleConnect}
+          className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-semibold text-white transition shadow-sm cursor-pointer"
         >
-          <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
-          {isSyncing ? 'Syncing...' : 'Sync Boards from API'}
+          <Share2 className="h-4 w-4" />
+          Connect New Pinterest Account
         </button>
       </div>
 
       {/* Access Tier Notice Banner */}
-      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs dark:border-amber-900/60 dark:bg-amber-950/30">
+      <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs dark:border-blue-900/60 dark:bg-blue-950/30">
         <div className="flex items-start gap-3">
-          <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+          <ShieldCheck className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <h3 className="font-bold text-amber-900 dark:text-amber-300 flex items-center gap-2">
-              Active Access Tier: TRIAL SANDBOX
-              <span className="text-[10px] bg-amber-200 text-amber-900 px-2 py-0.2 rounded font-bold uppercase">
-                Notice
+            <h3 className="font-bold text-blue-900 dark:text-blue-300 flex items-center gap-2">
+              Official Pinterest API v5 Integration Status
+              <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
+                isTrialSandbox ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+              }`}>
+                {isTrialSandbox ? 'Trial Sandbox Tier' : 'Standard Approved Tier'}
               </span>
             </h3>
-            <p className="text-amber-800 dark:text-amber-400">
-              In Trial tier, created Pins are sandbox entities visible strictly to the authorized account owner. Public organic distribution requires Pinterest &quot;Standard Access&quot; approval. Use the built-in <strong>Export Pack</strong> to schedule publicly while awaiting review.
+            <p className="text-blue-800 dark:text-blue-400">
+              {isTrialSandbox ? (
+                <>
+                  In <strong>Trial Sandbox</strong> access tier, Pinterest API dispatches are created in sandbox test mode and are visible only to the app developer and registered creator test accounts. Once approved by Pinterest for Standard access, created pins will be publicly visible to all Pinterest users.
+                </>
+              ) : (
+                <>
+                  <strong>Standard Approved</strong> access tier active. All scheduled pins are published publicly on Pinterest.
+                </>
+              )}
             </p>
-            <div className="pt-2">
-              <Link
-                href="/settings"
-                className="inline-flex items-center gap-1 font-bold text-amber-900 hover:underline dark:text-amber-300"
-              >
-                Open Standard Access Application Checklist &rarr;
-              </Link>
-            </div>
           </div>
         </div>
       </div>
 
-      {/* Account Profile Card */}
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <img
-              src={account.avatarUrl || ''}
-              alt={account.displayName || ''}
-              className="h-14 w-14 rounded-full object-cover border-2 border-slate-200 dark:border-slate-700"
-            />
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-bold text-base text-slate-900 dark:text-white">{account.displayName}</h3>
-                <span className="text-xs text-slate-400">@{account.username}</span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  CONNECTED
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Authorized via OAuth 2.0 • Tokens encrypted with AES-256-GCM
-              </p>
-            </div>
+      {/* Accounts List */}
+      {!isConnected ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900 space-y-3">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600 dark:bg-red-950/40 mx-auto">
+            <Share2 className="h-6 w-6" />
           </div>
-
-          <div className="flex items-center gap-3">
-            <div className="text-right">
-              <span className="text-[11px] text-slate-400 block">Total Boards</span>
-              <strong className="text-sm text-slate-800 dark:text-slate-200">{boards.length} Boards</strong>
-            </div>
-          </div>
-        </div>
-
-        {/* Scopes & Rate Limit Stats */}
-        <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-          <div>
-            <span className="text-slate-400 font-medium block mb-1">Granted Scopes:</span>
-            <div className="flex flex-wrap gap-1">
-              {account.grantedScopes.map((scope) => (
-                <span key={scope} className="font-mono text-[10px] bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-slate-600 dark:text-slate-300">
-                  {scope}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <span className="text-slate-400 font-medium block mb-1">Last API Handshake:</span>
-            <span className="font-semibold text-slate-800 dark:text-slate-200">
-              {new Date(account.lastApiCheckAt || '').toLocaleTimeString()} (HTTP 200 OK)
-            </span>
-          </div>
-
-          <div>
-            <span className="text-slate-400 font-medium block mb-1">Security Architecture:</span>
-            <span className="font-semibold text-emerald-600 flex items-center gap-1">
-              <Lock className="h-3.5 w-3.5" /> Tokens Encrypted at Rest
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Boards Section */}
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">Synchronized Boards</h2>
-            <p className="text-xs text-slate-500">Boards discovered from this Pinterest account available for campaign mapping</p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {boards.map((board) => (
-            <div
-              key={board.id}
-              className="p-4 rounded-lg border border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/40 space-y-2"
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">No Pinterest Account Linked</h3>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Authorize your Pinterest Business account using OAuth 2.0 to sync boards, schedule approved creatives, and manage automated dispatches.
+          </p>
+          <div className="pt-2">
+            <button
+              onClick={handleConnect}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
             >
-              <div className="flex items-start justify-between">
-                <h4 className="font-bold text-xs text-slate-900 dark:text-white line-clamp-1">{board.name}</h4>
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                  {board.privacy}
-                </span>
+              <Share2 className="h-4 w-4" />
+              Connect with Pinterest OAuth
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {accounts.map((acc) => (
+            <div
+              key={acc.id}
+              className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-6"
+            >
+              {/* Account Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="h-14 w-14 rounded-full bg-red-600 text-white flex items-center justify-center font-bold text-lg overflow-hidden shrink-0">
+                    {acc.avatarUrl ? (
+                      <img src={acc.avatarUrl} alt={acc.username} className="h-full w-full object-cover" />
+                    ) : (
+                      acc.username.slice(0, 2).toUpperCase()
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                        {acc.displayName || acc.username}
+                      </h3>
+                      <span className="text-xs text-slate-400">@{acc.username}</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        ACTIVE
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1 flex items-center gap-3">
+                      <span>Access Tier: <strong>{acc.accessTier}</strong></span>
+                      <span>•</span>
+                      <span>Published Pins: <strong>{acc.totalPinsPublished ?? 0}</strong></span>
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleSyncBoards(acc.id)}
+                    disabled={activeSyncingAccountId === acc.id}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-800 dark:text-slate-200 shadow-sm transition cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${activeSyncingAccountId === acc.id ? 'animate-spin' : ''}`} />
+                    {activeSyncingAccountId === acc.id ? 'Syncing...' : 'Sync Boards'}
+                  </button>
+
+                  <button
+                    onClick={() => handleDisconnect(acc.id, acc.username)}
+                    disabled={disconnectMutation.isPending}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 shadow-sm transition cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Disconnect
+                  </button>
+                </div>
               </div>
-              <p className="text-[11px] text-slate-500 line-clamp-2">{board.description || 'No description'}</p>
-              <div className="pt-2 flex justify-between items-center text-[11px] text-slate-400 border-t border-slate-100 dark:border-slate-800">
-                <span>ID: {board.externalBoardId}</span>
-                <strong className="text-slate-700 dark:text-slate-300">{board.pinCount} Pins</strong>
+
+              {/* Rate Limits & Security */}
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <div>
+                  <span className="text-slate-400 font-medium block mb-1">API Quota:</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    {rateLimits?.callsRemaining ?? 1000} / {rateLimits?.quotaTotal ?? 1000} calls/hr
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium block mb-1">Credentials At Rest:</span>
+                  <span className="font-semibold text-emerald-600 flex items-center gap-1">
+                    <Lock className="h-3.5 w-3.5" /> AES-256-GCM Encrypted
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium block mb-1">Last Publish Dispatch:</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    {acc.lastPublishAt ? new Date(acc.lastPublishAt).toLocaleString() : 'No dispatches yet'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Synchronized Boards */}
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex items-center justify-between mb-3">
+                  <h4 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                    Synchronized Boards ({acc.boards?.length ?? 0})
+                  </h4>
+                </div>
+
+                {!acc.boards || acc.boards.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic py-2">
+                    No boards found for this account. Click &quot;Sync Boards&quot; to fetch boards from Pinterest API v5.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {acc.boards.map((b) => (
+                      <div
+                        key={b.id}
+                        className="p-3 rounded-lg border border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/40 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-xs text-slate-900 dark:text-white truncate">{b.name}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-medium">
+                            {b.privacy}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 line-clamp-1">{b.description || 'No description'}</p>
+                        <div className="text-[10px] text-slate-400 flex items-center justify-between pt-1">
+                          <span>{b.pinCount} Pins</span>
+                          <span className="font-mono">ID: {b.externalBoardId.slice(0, 8)}...</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           ))}
         </div>
-      </div>
+      )}
     </div>
   );
 }

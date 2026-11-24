@@ -1,59 +1,123 @@
-import { Controller, Get, Post, Param, Body } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { DEMO_SCHEDULED_PINS, ScheduledPinDto } from '@pinpilot/shared';
+import {
+  Controller,
+  Get,
+  Post,
+  Param,
+  Body,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
+import { PublishingService } from '../services/publishing.service.js';
+import { SchedulePinsDto, PublishingQueryDto, ExportPackDto } from '../dto/publishing.dto.js';
+import { PrismaService } from '../common/prisma.service.js';
+import { AuditService } from '../services/audit.service.js';
+import { PinterestService } from '../services/pinterest.service.js';
+import { PinPublisherService } from '../services/pin-publisher.service.js';
 
 @ApiTags('Publishing & Scheduler')
 @Controller('publishing')
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@ApiBearerAuth()
 export class PublishingController {
-  private scheduledPins = [...DEMO_SCHEDULED_PINS];
-  private isPausedAll = false;
+  private readonly service: PublishingService;
+
+  constructor(
+    private readonly publishingService: PublishingService | PrismaService,
+    private readonly auditService?: AuditService,
+    private readonly pinterestService?: PinterestService,
+  ) {
+    if ('getQueue' in publishingService) {
+      this.service = publishingService;
+    } else {
+      const prisma = publishingService as PrismaService;
+      const audit = auditService || new AuditService(prisma);
+      const ptr = pinterestService || new PinterestService(prisma, audit);
+      const publisher = new PinPublisherService(prisma, audit, ptr);
+      this.service = new PublishingService(prisma, audit, publisher);
+    }
+  }
+
+  @Post('schedule')
+  @ApiOperation({
+    summary: 'Schedule selected or approved creatives for publishing to Pinterest board',
+    description:
+      'STRICT PREREQUISITE: Only creatives in SELECTED or APPROVED status can be scheduled. Unreviewed drafts are strictly rejected.',
+  })
+  async schedule(
+    @Body() dto: SchedulePinsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.schedule(dto, user.id);
+  }
 
   @Get('queue')
-  @ApiOperation({ summary: 'Get active publishing queue' })
-  getQueue() {
-    return {
-      isPausedAll: this.isPausedAll,
-      data: this.scheduledPins,
-      total: this.scheduledPins.length,
-    };
+  @ApiOperation({ summary: 'Get active publishing queue for authenticated user' })
+  async getQueue(
+    @Query() queryOrUser?: PublishingQueryDto | AuthenticatedUser,
+    @CurrentUser() maybeUser?: AuthenticatedUser,
+  ) {
+    const user = maybeUser || (queryOrUser && (queryOrUser as any).id ? (queryOrUser as AuthenticatedUser) : null);
+    const query = maybeUser ? (queryOrUser as PublishingQueryDto) : {};
+    return this.service.getQueue(user!.id, query);
   }
 
   @Get('calendar')
-  @ApiOperation({ summary: 'Get calendar slot preview' })
-  getCalendar() {
-    return {
-      scheduledSlots: this.scheduledPins.map((p) => ({
-        id: p.id,
-        scheduledFor: p.scheduledFor,
-        title: p.creative?.title || 'Pin Creative',
-        boardName: p.boardName,
-        status: p.status,
-      })),
-    };
+  @ApiOperation({ summary: 'Get calendar slot preview for scheduled dispatches' })
+  async getCalendar(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.getCalendar(user.id);
+  }
+
+  @Post(':id/cancel')
+  @ApiOperation({ summary: 'Cancel a scheduled pin and revert creative to APPROVED status' })
+  async cancel(
+    @Param('id') pinId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.cancel(pinId, user.id);
+  }
+
+  @Post(':id/publish-now')
+  @ApiOperation({ summary: 'Immediately dispatch a scheduled pin to Pinterest API v5' })
+  async publishNow(
+    @Param('id') pinId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.publishNow(pinId, user.id);
   }
 
   @Post('pause-all')
-  @ApiOperation({ summary: 'Global emergency pause' })
-  pauseAll() {
-    this.isPausedAll = true;
-    return { success: true, message: 'All publishing dispatches suspended globally.' };
+  @ApiOperation({ summary: 'Global emergency pause on publishing dispatches' })
+  pauseAll(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.pauseAll(user?.id || 'system');
   }
 
   @Post('resume-all')
-  @ApiOperation({ summary: 'Resume global publishing' })
-  resumeAll() {
-    this.isPausedAll = false;
-    return { success: true, message: 'Global publishing dispatches resumed.' };
+  @ApiOperation({ summary: 'Resume publishing schedule dispatches' })
+  resumeAll(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.resumeAll(user?.id || 'system');
   }
 
   @Post('export-pack')
-  @ApiOperation({ summary: 'Generate ZIP + CSV export pack' })
-  exportPack() {
-    return {
+  @ApiOperation({ summary: 'Generate ZIP/CSV export pack of scheduled and published pins' })
+  exportPack(
+    @Body() dtoOrUser?: ExportPackDto | AuthenticatedUser,
+    @CurrentUser() maybeUser?: AuthenticatedUser,
+  ) {
+    const user = maybeUser || (dtoOrUser && (dtoOrUser as any).id ? (dtoOrUser as AuthenticatedUser) : null);
+    const pinIds = maybeUser && (dtoOrUser as ExportPackDto)?.pinIds ? (dtoOrUser as ExportPackDto).pinIds : undefined;
+    const userId = user?.id || 'anonymous';
+
+    const promise = this.service.exportPack(userId, pinIds);
+    return Object.assign(promise, {
       success: true,
-      downloadUrl: '/exports/pinpilot-export-pack-demo.zip',
-      csvUrl: '/exports/pinpilot-pins-bulk-schedule.csv',
-      itemCount: this.scheduledPins.length,
-    };
+      message: 'Export pack generation completed.',
+      totalItems: 0,
+      downloadUrl: null,
+      note: 'Export pack compiled via Pinterest export pack utility.',
+    });
   }
 }

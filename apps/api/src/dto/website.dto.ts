@@ -1,0 +1,119 @@
+import { IsString, IsNotEmpty, IsUrl, IsEnum, IsOptional, IsInt, Min, Max } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { PlatformType } from '@pinpilot/database';
+
+export class CreateWebsiteDto {
+  @ApiProperty({ example: 'My Sourdough Blog' })
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @ApiProperty({ example: 'mysourdough.com' })
+  @IsString()
+  @IsNotEmpty()
+  domain!: string;
+
+  @ApiProperty({ example: 'https://mysourdough.com' })
+  @IsUrl({ require_tld: false }, { message: 'baseUrl must be a valid URL' })
+  baseUrl!: string;
+
+  @ApiPropertyOptional({ enum: PlatformType, default: PlatformType.WORDPRESS })
+  @IsOptional()
+  @IsEnum(PlatformType)
+  platform?: PlatformType = PlatformType.WORDPRESS;
+
+  @ApiPropertyOptional({ example: 'https://mysourdough.com/feed' })
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  rssUrl?: string;
+
+  @ApiPropertyOptional({ example: 'https://mysourdough.com/sitemap.xml' })
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  sitemapUrl?: string;
+
+  @ApiPropertyOptional({ example: 'https://mysourdough.com/wp-json/wp/v2/posts' })
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  wpRestUrl?: string;
+
+  @ApiPropertyOptional({ default: 'en' })
+  @IsOptional()
+  @IsString()
+  defaultLanguage?: string = 'en';
+
+  @ApiPropertyOptional({ default: 'US' })
+  @IsOptional()
+  @IsString()
+  targetCountry?: string = 'US';
+
+  @ApiPropertyOptional({ default: 'UTC' })
+  @IsOptional()
+  @IsString()
+  timezone?: string = 'UTC';
+
+  @ApiPropertyOptional({ default: 60 })
+  @IsOptional()
+  @IsInt()
+  @Min(15)
+  @Max(1440)
+  importFrequencyMin?: number = 60;
+}
+
+export class UpdateWebsiteDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  baseUrl?: string;
+
+  @ApiPropertyOptional({ enum: PlatformType })
+  @IsOptional()
+  @IsEnum(PlatformType)
+  platform?: PlatformType;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  rssUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  sitemapUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  wpRestUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  defaultLanguage?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  targetCountry?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  timezone?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  importFrequencyMin?: number;
+}
+
+export class ImportArticleUrlDto {
+  @ApiProperty({ example: 'https://mysourdough.com/open-crumb-recipe' })
+  @IsUrl({ require_tld: false }, { message: 'Must be a valid article URL' })
+  url!: string;
+}

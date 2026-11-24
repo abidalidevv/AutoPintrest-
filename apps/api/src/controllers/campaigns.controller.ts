@@ -1,53 +1,107 @@
-import { Controller, Get, Post, Patch, Body, Param } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { DEMO_CAMPAIGNS, CampaignDto } from '@pinpilot/shared';
+import { Controller, Get, Post, Patch, Delete, Body, Param, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
+import { CampaignsService } from '../services/campaigns.service.js';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
+import { CreateCampaignDto, UpdateCampaignDto, GenerateBatchDto } from '../dto/campaign.dto.js';
 
 @ApiTags('Campaigns')
 @Controller('campaigns')
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@ApiBearerAuth()
 export class CampaignsController {
-  private campaigns = [...DEMO_CAMPAIGNS];
+  constructor(private readonly campaignsService: CampaignsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List all campaigns' })
-  findAll() {
-    return { data: this.campaigns, total: this.campaigns.length };
+  @ApiOperation({ summary: 'List all campaigns owned by authenticated user' })
+  async findAll(@CurrentUser() user: AuthenticatedUser) {
+    const campaigns = await this.campaignsService.findByUser(user.id);
+    return { data: campaigns, total: campaigns.length };
   }
 
   @Post()
   @ApiOperation({ summary: 'Create a new campaign' })
-  create(@Body() body: any) {
-    const newCamp: CampaignDto = {
-      id: `camp_demo_${Date.now()}`,
-      websiteId: body.websiteId,
-      nicheId: body.nicheId,
-      name: body.name || 'New Campaign',
-      approvalMode: body.approvalMode || 'MANUAL_REVIEW',
-      qualityThreshold: body.qualityThreshold || 80,
-      dailyPinCap: body.dailyPinCap || 5,
-      creativeCount: body.creativeCount || 5,
-      utmTemplate: body.utmTemplate,
-      isActive: true,
-      websiteName: 'Demo Site',
-      nicheName: 'Demo Niche',
-      scheduledPinsCount: 0,
-    };
-    this.campaigns.push(newCamp);
-    return newCamp;
+  async create(
+    @Body() body: CreateCampaignDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.create(body, user.id);
+  }
+
+  @Get(':id')
+  @ApiOperation({ summary: 'Get campaign details by ID' })
+  async findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.findById(id, user.id);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update campaign settings' })
+  async update(
+    @Param('id') id: string,
+    @Body() body: UpdateCampaignDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.update(id, body, user.id);
   }
 
   @Post(':id/pause')
-  @ApiOperation({ summary: 'Pause campaign' })
-  pause(@Param('id') id: string) {
-    const camp = this.campaigns.find((c) => c.id === id);
-    if (camp) camp.isActive = false;
-    return { success: true, campaign: camp };
+  @ApiOperation({ summary: 'Pause campaign publishing schedule' })
+  async pause(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.togglePause(id, user.id);
   }
 
   @Post(':id/resume')
-  @ApiOperation({ summary: 'Resume campaign' })
-  resume(@Param('id') id: string) {
-    const camp = this.campaigns.find((c) => c.id === id);
-    if (camp) camp.isActive = true;
-    return { success: true, campaign: camp };
+  @ApiOperation({ summary: 'Resume campaign publishing schedule' })
+  async resume(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.togglePause(id, user.id);
+  }
+
+  @Post(':id/generate')
+  @ApiOperation({ summary: 'Asynchronously enqueue bulk AI creative generation for campaign' })
+  async generate(
+    @Param('id') id: string,
+    @Body() body: GenerateBatchDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.generateBatch(id, body, user.id);
+  }
+
+  @Get(':id/batches')
+  @ApiOperation({ summary: 'List all generation batches for a campaign' })
+  async listBatches(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.listBatches(id, user.id);
+  }
+
+  @Get(':id/batches/:batchId')
+  @ApiOperation({ summary: 'Get status and telemetry of a specific generation batch' })
+  async getBatch(
+    @Param('id') id: string,
+    @Param('batchId') batchId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.getBatch(id, batchId, user.id);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete campaign' })
+  async remove(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.campaignsService.delete(id, user.id);
   }
 }

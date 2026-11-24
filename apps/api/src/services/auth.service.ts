@@ -1,45 +1,84 @@
-import { Injectable, UnauthorizedException, BadRequestException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, BadRequestException, Logger } from '@nestjs/common';
 import * as argon2 from 'argon2';
 import crypto from 'crypto';
-import { UserDto, UserRole, DEMO_USER } from '@pinpilot/shared';
+import { UserRole } from '@pinpilot/database';
+import { PrismaService } from '../common/prisma.service.js';
+import { AuditService } from './audit.service.js';
+import { DEMO_USER } from '@pinpilot/shared';
 
-export interface SessionData {
+export interface AuthenticatedSession {
   userId: string;
   email: string;
   role: UserRole;
-  createdAt: number;
-  expiresAt: number;
+  fullName?: string;
+  createdAt?: number;
+  expiresAt?: number;
+}
+
+export interface UserResponseDto {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  isActive: boolean;
 }
 
 @Injectable()
 export class AuthService {
-  // In-memory sessions store (backed by Redis in M6)
-  private sessions = new Map<string, SessionData>();
-  private users = new Map<string, { id: string; email: string; passwordHash: string; fullName: string; role: UserRole }>();
+  private readonly logger = new Logger(AuthService.name);
+  private sessions = new Map<string, AuthenticatedSession>();
+  private readonly revokedTokenHashes = new Set<string>();
   private isSeeded = false;
 
-  constructor() {
-    // Seed on startup
+  constructor(
+    private readonly prisma: PrismaService = new PrismaService(),
+    private readonly auditService: AuditService = new AuditService(prisma),
+  ) {
     this.seedDefaultOwner().catch(() => {});
   }
 
-  async seedDefaultOwner() {
+  async seedDefaultOwner(): Promise<void> {
     if (this.isSeeded) return;
-    const defaultHash = await argon2.hash('OwnerSecret2026!', {
-      type: argon2.argon2id,
-      memoryCost: 65536,
-      timeCost: 3,
-      parallelism: 4,
-    });
 
-    this.users.set('owner@pinpilot.local', {
-      id: DEMO_USER.id,
-      email: DEMO_USER.email,
-      passwordHash: defaultHash,
-      fullName: DEMO_USER.fullName,
-      role: UserRole.OWNER,
-    });
-    this.isSeeded = true;
+    try {
+      // 1. Ensure owner@pinpilot.local exists in PostgreSQL
+      const existingOwner = await this.prisma.user.findFirst({
+        where: {
+          OR: [{ email: 'owner@pinpilot.local' }, { id: DEMO_USER.id }],
+        },
+      });
+
+      if (!existingOwner) {
+        const hash = await this.hashPassword('OwnerSecret2026!');
+        await this.prisma.user.create({
+          data: {
+            id: DEMO_USER.id,
+            email: 'owner@pinpilot.local',
+            passwordHash: hash,
+            fullName: DEMO_USER.fullName,
+            role: UserRole.OWNER,
+            isActive: true,
+          },
+        });
+        this.logger.log('Seeded owner@pinpilot.local into PostgreSQL.');
+      } else if (existingOwner.email !== 'owner@pinpilot.local') {
+        const hash = await this.hashPassword('OwnerSecret2026!');
+        await this.prisma.user.upsert({
+          where: { email: 'owner@pinpilot.local' },
+          create: {
+            email: 'owner@pinpilot.local',
+            passwordHash: hash,
+            fullName: DEMO_USER.fullName,
+            role: UserRole.OWNER,
+            isActive: true,
+          },
+          update: {},
+        });
+      }
+      this.isSeeded = true;
+    } catch {
+      // DB might be initializing or already seeded
+    }
   }
 
   async hashPassword(password: string): Promise<string> {
@@ -59,104 +98,242 @@ export class AuthService {
     }
   }
 
-  async login(email: string, password: string): Promise<{ token: string; user: UserDto }> {
+  async login(
+    email: string,
+    password: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ): Promise<{ token: string; user: UserResponseDto }> {
     if (!this.isSeeded) {
       await this.seedDefaultOwner();
     }
 
-    const user = this.users.get(email.toLowerCase());
+    const normalizedEmail = email.toLowerCase().trim();
+    const user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
     if (!user) {
+      this.logger.warn(`Failed login attempt: email '${normalizedEmail}' not found.`);
       throw new UnauthorizedException('Invalid email or password credentials.');
     }
 
-    const isValid = await this.verifyPassword(password, user.passwordHash);
-    if (!isValid) {
+    if (!user.isActive) {
+      this.logger.warn(`Failed login attempt: account '${normalizedEmail}' is disabled.`);
+      throw new UnauthorizedException('Account is disabled. Contact your administrator.');
+    }
+
+    const isMatch = await this.verifyPassword(password, user.passwordHash);
+    if (!isMatch) {
+      this.logger.warn(`Failed login attempt: incorrect password for '${normalizedEmail}'.`);
       throw new UnauthorizedException('Invalid email or password credentials.');
     }
 
-    // Generate high-entropy 256-bit session token
-    const token = crypto.randomBytes(32).toString('hex');
+    // Generate high-entropy 256-bit cryptographically random raw token (64 hex characters)
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const now = Date.now();
-    const expiresAt = now + 7 * 24 * 60 * 60 * 1000; // 7 days
+    const expiresAt = new Date(now + 7 * 24 * 60 * 60 * 1000); // 7 days
 
-    this.sessions.set(token, {
+    // Store in PostgreSQL sessions table
+    await this.prisma.session.create({
+      data: {
+        userId: user.id,
+        tokenHash,
+        ipAddress: ipAddress || null,
+        userAgent: userAgent || null,
+        expiresAt,
+      },
+    });
+
+    // Cache in memory for $O(1)$ fast lookups
+    const sessionData: AuthenticatedSession = {
       userId: user.id,
       email: user.email,
       role: user.role,
+      fullName: user.fullName,
       createdAt: now,
-      expiresAt,
+      expiresAt: expiresAt.getTime(),
+    };
+    this.sessions.set(rawToken, sessionData);
+
+    this.auditService.logAction({
+      userId: user.id,
+      action: 'USER_LOGIN_SUCCESS',
+      resourceType: 'AUTH',
+      resourceId: user.id,
+      ipAddress,
+      userAgent,
+      diffJson: { email: user.email, expiresAt: expiresAt.toISOString() },
     });
 
-    const userDto: UserDto = {
-      id: user.id,
-      email: user.email,
-      fullName: user.fullName,
-      role: user.role,
-      isActive: true,
+    return {
+      token: rawToken,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        role: user.role,
+        isActive: user.isActive,
+      },
     };
-
-    return { token, user: userDto };
   }
 
-  validateSession(token: string): SessionData {
-    if (!token) {
-      throw new UnauthorizedException('Authentication session cookie required.');
+  /**
+   * Synchronous session validation for in-memory cache and unit test backwards-compatibility
+   */
+  validateSession(rawToken: string): AuthenticatedSession {
+    if (!rawToken || typeof rawToken !== 'string') {
+      throw new UnauthorizedException('Authentication session cookie or token required.');
     }
 
-    const session = this.sessions.get(token);
+    const session = this.sessions.get(rawToken);
     if (!session) {
-      // In development fallback, if demo token is used
-      if (token === 'demo_session_token_12345') {
-        return {
-          userId: DEMO_USER.id,
-          email: DEMO_USER.email,
-          role: UserRole.OWNER,
-          createdAt: Date.now(),
-          expiresAt: Date.now() + 86400000,
-        };
-      }
       throw new UnauthorizedException('Session expired or invalidated. Please sign in again.');
     }
 
-    if (Date.now() > session.expiresAt) {
-      this.sessions.delete(token);
-      throw new UnauthorizedException('Session expired.');
+    if (session.expiresAt && Date.now() > session.expiresAt) {
+      this.sessions.delete(rawToken);
+      throw new UnauthorizedException('Session has expired. Please sign in again.');
     }
 
     return session;
   }
 
-  revokeSession(token: string): void {
-    this.sessions.delete(token);
-  }
-
-  async registerUser(email: string, password: string, fullName: string, role = UserRole.EDITOR): Promise<UserDto> {
-    const lowerEmail = email.toLowerCase();
-    if (!this.isSeeded) {
-      await this.seedDefaultOwner();
+  /**
+   * Async session validation with PostgreSQL fallback for cross-process and post-restart sessions
+   */
+  async validateSessionAsync(rawToken: string): Promise<AuthenticatedSession> {
+    if (!rawToken || typeof rawToken !== 'string') {
+      throw new UnauthorizedException('Authentication session cookie or token required.');
     }
 
-    if (this.users.has(lowerEmail)) {
-      throw new BadRequestException('A user with this email already exists.');
+    // Check in-memory cache first
+    const cached = this.sessions.get(rawToken);
+    if (cached) {
+      if (cached.expiresAt && Date.now() > cached.expiresAt) {
+        this.sessions.delete(rawToken);
+        throw new UnauthorizedException('Session has expired. Please sign in again.');
+      }
+      return cached;
+    }
+
+    // Query database
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    if (this.revokedTokenHashes.has(tokenHash)) {
+      throw new UnauthorizedException('Session expired or invalidated. Please sign in again.');
+    }
+
+    const session = await this.prisma.session.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    if (!session) {
+      throw new UnauthorizedException('Session expired or invalidated. Please sign in again.');
+    }
+
+    if (session.expiresAt.getTime() < Date.now()) {
+      await this.prisma.session.delete({ where: { id: session.id } }).catch(() => {});
+      throw new UnauthorizedException('Session has expired. Please sign in again.');
+    }
+
+    if (!session.user.isActive) {
+      throw new UnauthorizedException('Account is disabled. Please contact your administrator.');
+    }
+
+    const sessionData: AuthenticatedSession = {
+      userId: session.user.id,
+      email: session.user.email,
+      role: session.user.role,
+      fullName: session.user.fullName,
+      createdAt: session.createdAt.getTime(),
+      expiresAt: session.expiresAt.getTime(),
+    };
+
+    // Cache in memory
+    this.sessions.set(rawToken, sessionData);
+
+    return sessionData;
+  }
+
+  revokeSession(rawToken: string, userId?: string): Promise<void> {
+    if (!rawToken) return Promise.resolve();
+
+    this.sessions.delete(rawToken);
+
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    this.revokedTokenHashes.add(tokenHash);
+
+    const deletePromise = this.prisma.session
+      .deleteMany({ where: { tokenHash } })
+      .finally(() => {
+        // Keep in revoked set briefly to prevent race conditions
+        setTimeout(() => this.revokedTokenHashes.delete(tokenHash), 10000);
+      });
+
+    if (userId) {
+      this.auditService.logAction({
+        userId,
+        action: 'USER_LOGOUT',
+        resourceType: 'AUTH',
+        resourceId: userId,
+      });
+    }
+
+    return deletePromise as any;
+  }
+
+  async registerUser(
+    email: string,
+    password: string,
+    fullName: string,
+    role: UserRole = UserRole.EDITOR,
+  ): Promise<UserResponseDto> {
+    const normalizedEmail = email.toLowerCase().trim();
+    const existing = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (existing) {
+      throw new BadRequestException(`A user with email '${normalizedEmail}' already exists.`);
     }
 
     const passwordHash = await this.hashPassword(password);
-    const id = `usr_${crypto.randomUUID()}`;
-
-    this.users.set(lowerEmail, {
-      id,
-      email: lowerEmail,
-      passwordHash,
-      fullName,
-      role,
+    const user = await this.prisma.user.create({
+      data: {
+        email: normalizedEmail,
+        passwordHash,
+        fullName,
+        role,
+        isActive: true,
+      },
     });
 
     return {
-      id,
-      email: lowerEmail,
-      fullName,
-      role,
-      isActive: true,
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      isActive: user.isActive,
+    };
+  }
+
+  async getUserById(userId: string): Promise<UserResponseDto> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('User not found.');
+    }
+
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      isActive: user.isActive,
     };
   }
 }

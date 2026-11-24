@@ -4,6 +4,7 @@ import { AuthService } from '../apps/api/src/services/auth.service.js';
 import { WebsitesService } from '../apps/api/src/services/websites.service.js';
 import { CampaignsService } from '../apps/api/src/services/campaigns.service.js';
 import { AuditService } from '../apps/api/src/services/audit.service.js';
+import { PrismaService } from '../apps/api/src/common/prisma.service.js';
 import { ForbiddenException, BadRequestException, NotFoundException } from '@nestjs/common';
 
 describe('Milestone M2: Authentication, Token Encryption & Ownership Isolation', () => {
@@ -11,12 +12,17 @@ describe('Milestone M2: Authentication, Token Encryption & Ownership Isolation',
   let websitesService: WebsitesService;
   let campaignsService: CampaignsService;
   let auditService: AuditService;
+  let prisma: PrismaService;
 
-  beforeEach(() => {
-    authService = new AuthService();
-    websitesService = new WebsitesService();
-    campaignsService = new CampaignsService();
-    auditService = new AuditService();
+  beforeEach(async () => {
+    prisma = new PrismaService();
+    await prisma.website.deleteMany({
+      where: { domain: { in: ['alicesbakery.com', 'unique-bakery.com'] } },
+    });
+    auditService = new AuditService(prisma);
+    authService = new AuthService(prisma, auditService);
+    websitesService = new WebsitesService(prisma, auditService);
+    campaignsService = new CampaignsService(prisma, auditService);
   });
 
   describe('AES-256-GCM Token Encryption at Rest', () => {

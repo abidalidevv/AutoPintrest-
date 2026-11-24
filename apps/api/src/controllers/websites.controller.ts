@@ -1,64 +1,91 @@
-import { Controller, Get, Post, Patch, Delete, Param, Body } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { DEMO_WEBSITES, WebsiteDto } from '@pinpilot/shared';
+import { Controller, Get, Post, Patch, Delete, Param, Body, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
+import { WebsitesService } from '../services/websites.service.js';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
+import { CreateWebsiteDto, UpdateWebsiteDto, ImportArticleUrlDto } from '../dto/website.dto.js';
 
 @ApiTags('Websites')
 @Controller('websites')
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@ApiBearerAuth()
 export class WebsitesController {
-  private websites = [...DEMO_WEBSITES];
+  constructor(private readonly websitesService: WebsitesService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List all registered websites' })
-  findAll() {
-    return { data: this.websites, total: this.websites.length };
+  @ApiOperation({ summary: 'List all websites owned by authenticated user' })
+  async findAll(@CurrentUser() user: AuthenticatedUser) {
+    const websites = await this.websitesService.findByUser(user.id);
+    return { data: websites, total: websites.length };
   }
 
   @Post()
   @ApiOperation({ summary: 'Register a new website' })
-  create(@Body() body: any) {
-    const newWebsite: WebsiteDto = {
-      id: `web_demo_${Date.now()}`,
-      name: body.name || 'New Website',
-      domain: body.domain || 'example.com',
-      baseUrl: body.baseUrl || 'https://example.com',
-      platform: body.platform || 'WORDPRESS',
-      rssUrl: body.rssUrl,
-      defaultLanguage: body.defaultLanguage || 'en',
-      targetCountry: body.targetCountry || 'US',
-      timezone: body.timezone || 'UTC',
-      importFrequencyMin: body.importFrequencyMin || 60,
-      isActive: true,
-      articlesCount: 0,
-      lastSyncAt: null,
-    };
-    this.websites.unshift(newWebsite);
-    return newWebsite;
+  async create(
+    @Body() body: CreateWebsiteDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.websitesService.create(body, user.id);
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get website by ID' })
-  findOne(@Param('id') id: string) {
-    const site = this.websites.find((w) => w.id === id) || this.websites[0];
-    return site;
+  @ApiOperation({ summary: 'Get website by ID (with ownership check)' })
+  async findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.websitesService.findById(id, user.id);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update website settings' })
+  async update(
+    @Param('id') id: string,
+    @Body() body: UpdateWebsiteDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.websitesService.update(id, body, user.id);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete website' })
+  async remove(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.websitesService.delete(id, user.id);
   }
 
   @Post(':id/sync')
   @ApiOperation({ summary: 'Trigger feed synchronization' })
-  sync(@Param('id') id: string) {
+  async sync(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    // Validate ownership before queuing sync
+    await this.websitesService.findById(id, user.id);
     return {
       success: true,
       jobId: `sync_${id}_${Date.now()}`,
-      message: 'Background feed discovery initiated.',
+      message: 'Background feed discovery initiated for verified website.',
     };
   }
 
   @Post(':id/import-url')
   @ApiOperation({ summary: 'Import individual article URL' })
-  importUrl(@Param('id') id: string, @Body() body: { url: string }) {
+  async importUrl(
+    @Param('id') id: string,
+    @Body() body: ImportArticleUrlDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    // Validate ownership before queuing import
+    await this.websitesService.findById(id, user.id);
     return {
       success: true,
       message: `Article at ${body.url} queued for extraction and health check.`,
-      articleId: `art_demo_${Date.now()}`,
+      articleId: `art_${Date.now()}`,
     };
   }
 }

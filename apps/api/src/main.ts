@@ -1,21 +1,55 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
+import express from 'express';
+import path from 'node:path';
 import { AppModule } from './app.module.js';
 import { ProblemDetailsFilter } from './filters/http-exception.filter.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+  // 1. Security Headers Middleware
+  app.use((_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-XSS-Protection', '1; mode=block');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    next();
+  });
+
+  // 2. Serve static generated 1000x1500 PNG creatives safely
+  app.use(
+    '/uploads',
+    express.static(path.resolve(process.cwd(), 'apps/api/public/uploads'), {
+      dotfiles: 'ignore',
+      index: false,
+      maxAge: '1d',
+    }),
+  );
+
   app.setGlobalPrefix('api/v1');
   app.useGlobalFilters(new ProblemDetailsFilter());
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+    }),
+  );
 
   app.use(cookieParser());
+  const allowedOrigins = process.env.CORS_ALLOWED_ORIGINS
+    ? process.env.CORS_ALLOWED_ORIGINS.split(',').map((s) => s.trim())
+    : [process.env.APP_URL || 'http://localhost:3000', 'http://127.0.0.1:3000'];
+
   app.use(
     cors({
-      origin: [process.env.APP_URL || 'http://localhost:3000', 'http://127.0.0.1:3000'],
+      origin: allowedOrigins,
       credentials: true,
     }),
   );

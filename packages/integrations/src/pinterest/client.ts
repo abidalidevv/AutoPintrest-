@@ -25,10 +25,40 @@ export interface PinterestPinResponse {
   link: string;
   board_id: string;
   created_at: string;
+  alt_text?: string;
+}
+
+export interface OAuthTokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number; // e.g. 2592000 (30 days)
+  scope: string;
+  refresh_token?: string;
+  refresh_token_expires_in?: number; // e.g. 31536000 (365 days)
+}
+
+export interface RateLimitInfo {
+  limit: number;
+  remaining: number;
+  resetSeconds: number;
+}
+
+export class PinterestApiError extends Error {
+  constructor(
+    message: string,
+    public statusCode: number,
+    public retryAfterMs?: number,
+    public rateLimit?: RateLimitInfo,
+    public rawBody?: string
+  ) {
+    super(message);
+    this.name = 'PinterestApiError';
+  }
 }
 
 export class PinterestClient {
   private baseUrl = 'https://api.pinterest.com/v5';
+  private lastRateLimit?: RateLimitInfo;
 
   constructor(private accessToken?: string) {}
 
@@ -36,9 +66,27 @@ export class PinterestClient {
     this.accessToken = token;
   }
 
+  getRateLimitInfo(): RateLimitInfo | undefined {
+    return this.lastRateLimit;
+  }
+
+  private parseRateLimits(headers: Headers): void {
+    const limit = headers.get('x-ratelimit-limit');
+    const remaining = headers.get('x-ratelimit-remaining');
+    const reset = headers.get('x-ratelimit-reset');
+
+    if (limit && remaining) {
+      this.lastRateLimit = {
+        limit: parseInt(limit, 10),
+        remaining: parseInt(remaining, 10),
+        resetSeconds: reset ? parseInt(reset, 10) : 3600,
+      };
+    }
+  }
+
   private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     if (!this.accessToken) {
-      throw new Error('Pinterest access token is required.');
+      throw new PinterestApiError('Pinterest access token is required.', 401);
     }
 
     const response = await fetch(`${this.baseUrl}${endpoint}`, {
@@ -50,9 +98,29 @@ export class PinterestClient {
       },
     });
 
+    this.parseRateLimits(response.headers);
+
     if (!response.ok) {
       const errorText = await response.text();
-      throw new Error(`Pinterest API Error (${response.status}): ${errorText}`);
+      let retryAfterMs: number | undefined;
+
+      const retryAfterHeader = response.headers.get('retry-after');
+      if (retryAfterHeader) {
+        const seconds = parseInt(retryAfterHeader, 10);
+        if (!Number.isNaN(seconds)) {
+          retryAfterMs = seconds * 1000;
+        }
+      } else if (response.status === 429) {
+        retryAfterMs = 60000; // default 1 min on 429 if no header
+      }
+
+      throw new PinterestApiError(
+        `Pinterest API Error (${response.status}): ${errorText}`,
+        response.status,
+        retryAfterMs,
+        this.lastRateLimit,
+        errorText
+      );
     }
 
     return response.json() as Promise<T>;
@@ -73,8 +141,16 @@ export class PinterestClient {
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Static OAuth 2.0 Utilities
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Generates authorization URL with minimum required scopes.
+   * Scopes: boards:read, pins:read, pins:write, user_accounts:read
+   */
   static buildOAuthUrl(clientId: string, redirectUri: string, state: string): string {
-    const scopes = ['boards:read', 'boards:write', 'pins:read', 'pins:write', 'user_accounts:read'].join(',');
+    const scopes = ['boards:read', 'pins:read', 'pins:write', 'user_accounts:read'].join(',');
     const params = new URLSearchParams({
       client_id: clientId,
       redirect_uri: redirectUri,
@@ -83,5 +159,69 @@ export class PinterestClient {
       state,
     });
     return `https://www.pinterest.com/oauth/?${params.toString()}`;
+  }
+
+  /**
+   * Exchanges authorization code for OAuth 2.0 access & refresh tokens.
+   */
+  static async exchangeCodeForTokens(
+    clientId: string,
+    clientSecret: string,
+    code: string,
+    redirectUri: string
+  ): Promise<OAuthTokenResponse> {
+    const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const body = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+    });
+
+    const response = await fetch('https://api.pinterest.com/v5/oauth/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: `Basic ${basicAuth}`,
+      },
+      body: body.toString(),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new PinterestApiError(`Pinterest OAuth Token Exchange Failed (${response.status}): ${errorText}`, response.status);
+    }
+
+    return response.json() as Promise<OAuthTokenResponse>;
+  }
+
+  /**
+   * Refreshes expired access token using the stored refresh token.
+   */
+  static async refreshAccessToken(
+    clientId: string,
+    clientSecret: string,
+    refreshToken: string
+  ): Promise<OAuthTokenResponse> {
+    const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    });
+
+    const response = await fetch('https://api.pinterest.com/v5/oauth/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: `Basic ${basicAuth}`,
+      },
+      body: body.toString(),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new PinterestApiError(`Pinterest OAuth Token Refresh Failed (${response.status}): ${errorText}`, response.status);
+    }
+
+    return response.json() as Promise<OAuthTokenResponse>;
   }
 }

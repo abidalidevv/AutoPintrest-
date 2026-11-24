@@ -27,9 +27,11 @@ export interface AttributionLedgerEntry {
   ga4Pageviews: number;
   ga4BounceRate: number;
 
-  // REVENUE & ATTRIBUTION (Strictly labeled ESTIMATED ALLOCATION)
-  revenueAttributionType: 'ESTIMATED_ALLOCATION' | 'UNAVAILABLE';
+  // REVENUE & ATTRIBUTION (Strictly labeled ESTIMATED ATTRIBUTION)
+  revenueAttributionType: 'ESTIMATED_ATTRIBUTION' | 'ESTIMATED_ALLOCATION' | 'UNAVAILABLE';
+  attributionLabel: string;
   sessionShareRatio: number;
+  trafficShareRatio: number;
   estimatedAllocatedRevenueUsd: number;
 
   // UNIT ECONOMICS & NET MARGIN
@@ -52,24 +54,67 @@ export interface AttributionLedgerSummary {
   totalOperatingCostsUsd: number;
   totalEstimatedNetProfitUsd: number;
   overallNetMarginPercent: number;
-  revenueLabel: 'ESTIMATED ALLOCATION';
+  revenueLabel: 'ESTIMATED ATTRIBUTION' | 'ESTIMATED ALLOCATION';
+  attributionMethod: 'PAGEVIEWS' | 'SESSIONS_ALL_TRAFFIC' | 'FALLBACK_PINTEREST_SESSIONS';
+  totalSiteTrafficBasis: number;
+}
+
+export interface BuildLedgerOptions {
+  pinterestData: PinterestPinAnalytics[];
+  ga4Data: GA4ReportRow[];
+  adSenseReport: AdSenseDailyReport;
+  costs: CreativeCostData[];
+  totalSitePageviews?: number;
+  totalSiteSessions?: number;
+  attributionLabel?: 'ESTIMATED_ATTRIBUTION' | 'ESTIMATED_ALLOCATION';
 }
 
 export class AttributionLedger {
   /**
    * Reconciles upstream Pinterest events, downstream GA4 sessions, and AdSense revenue.
-   * Enforces metric separation and explicit 'ESTIMATED ALLOCATION' revenue tags.
+   * Enforces metric separation and explicit 'ESTIMATED ATTRIBUTION' revenue tags.
+   *
+   * PREFERRED FORMULA (when total site pageviews are available):
+   *   Estimated creative revenue = Site AdSense earnings * (creative pageviews / total site pageviews across ALL traffic)
+   *
+   * SESSION FORMULA (if only session data is available):
+   *   Estimated creative revenue = Site AdSense earnings * (creative sessions / total website sessions across ALL traffic)
+   *
+   * NEVER uses Pinterest-only sessions as the denominator for total site AdSense revenue.
+   * Prevents double-counting: sum(allocatedRevenue) <= totalSiteAdSenseRevenueUsd.
    */
-  static buildLedger(options: {
-    pinterestData: PinterestPinAnalytics[];
-    ga4Data: GA4ReportRow[];
-    adSenseReport: AdSenseDailyReport;
-    costs: CreativeCostData[];
-  }): { entries: AttributionLedgerEntry[]; summary: AttributionLedgerSummary } {
+  static buildLedger(options: BuildLedgerOptions): {
+    entries: AttributionLedgerEntry[];
+    summary: AttributionLedgerSummary;
+  } {
     const { pinterestData, ga4Data, adSenseReport, costs } = options;
 
-    // 1. Calculate total site-level GA4 sessions across all Pinterest traffic
-    const totalSiteGa4Sessions = ga4Data.reduce((acc, row) => acc + row.sessions, 0);
+    // Determine default label (supporting both ESTIMATED_ATTRIBUTION and ESTIMATED_ALLOCATION)
+    const defaultLabelType: 'ESTIMATED_ATTRIBUTION' | 'ESTIMATED_ALLOCATION' =
+      options.attributionLabel || 'ESTIMATED_ALLOCATION';
+
+    const displayRevenueLabel: 'ESTIMATED ATTRIBUTION' | 'ESTIMATED ALLOCATION' =
+      options.attributionLabel === 'ESTIMATED_ATTRIBUTION'
+        ? 'ESTIMATED ATTRIBUTION'
+        : 'ESTIMATED ALLOCATION';
+
+    // 1. Determine total site traffic basis (across ALL traffic sources: Direct, Search, Social, Referral)
+    let totalSiteTrafficBasis = 0;
+    let attributionMethod: 'PAGEVIEWS' | 'SESSIONS_ALL_TRAFFIC' | 'FALLBACK_PINTEREST_SESSIONS' =
+      'FALLBACK_PINTEREST_SESSIONS';
+
+    if (options.totalSitePageviews && options.totalSitePageviews > 0) {
+      totalSiteTrafficBasis = options.totalSitePageviews;
+      attributionMethod = 'PAGEVIEWS';
+    } else if (options.totalSiteSessions && options.totalSiteSessions > 0) {
+      totalSiteTrafficBasis = options.totalSiteSessions;
+      attributionMethod = 'SESSIONS_ALL_TRAFFIC';
+    } else {
+      // Fallback if total site traffic across all sources is not provided:
+      // use sum of available GA4 rows
+      totalSiteTrafficBasis = ga4Data.reduce((acc, row) => acc + (row.sessions || 0), 0);
+      attributionMethod = 'FALLBACK_PINTEREST_SESSIONS';
+    }
 
     // Map helpers
     const ga4ByCreative = new Map<string, GA4ReportRow>();
@@ -105,13 +150,31 @@ export class AttributionLedger {
       };
 
       const creativeGa4Sessions = ga4?.sessions || 0;
-      const sessionShare =
-        totalSiteGa4Sessions > 0 ? creativeGa4Sessions / totalSiteGa4Sessions : 0;
+      const creativeGa4Pageviews = ga4?.pageviews || 0;
 
-      // Revenue calculated strictly as proportional session share
-      const estimatedAllocatedRevenue = Number(
-        (sessionShare * adSenseReport.estimatedEarningsUsd).toFixed(4)
-      );
+      // Calculate traffic metric depending on attribution basis
+      let creativeTrafficMetric = 0;
+      if (attributionMethod === 'PAGEVIEWS') {
+        creativeTrafficMetric = creativeGa4Pageviews;
+      } else {
+        creativeTrafficMetric = creativeGa4Sessions;
+      }
+
+      // Proportional traffic share ratio across ALL site traffic
+      const trafficShareRatio =
+        totalSiteTrafficBasis > 0
+          ? Math.min(1.0, Math.max(0.0, creativeTrafficMetric / totalSiteTrafficBasis))
+          : 0;
+
+      // Handle missing GA4 data gracefully
+      const isGa4Available = !!ga4 && (creativeGa4Sessions > 0 || creativeGa4Pageviews > 0);
+      const attributionType: 'ESTIMATED_ATTRIBUTION' | 'ESTIMATED_ALLOCATION' | 'UNAVAILABLE' =
+        isGa4Available ? defaultLabelType : 'UNAVAILABLE';
+
+      // Estimated revenue allocation based on all-traffic share
+      const estimatedAllocatedRevenue = isGa4Available
+        ? Number((trafficShareRatio * adSenseReport.estimatedEarningsUsd).toFixed(4))
+        : 0;
 
       const aiComputeCost = cost.aiTextCostUsd + cost.aiVisionCostUsd;
       const hostingCost = cost.hostingCostShareUsd || 0;
@@ -140,11 +203,13 @@ export class AttributionLedger {
         // Downstream GA4 metrics
         ga4Sessions: creativeGa4Sessions,
         ga4EngagedSessions: ga4?.engagedSessions || 0,
-        ga4Pageviews: ga4?.pageviews || 0,
+        ga4Pageviews: creativeGa4Pageviews,
         ga4BounceRate: ga4?.bounceRate || 0,
         // Attribution and unit economics
-        revenueAttributionType: 'ESTIMATED_ALLOCATION',
-        sessionShareRatio: Number(sessionShare.toFixed(4)),
+        revenueAttributionType: attributionType,
+        attributionLabel: displayRevenueLabel,
+        sessionShareRatio: Number(trafficShareRatio.toFixed(4)),
+        trafficShareRatio: Number(trafficShareRatio.toFixed(4)),
         estimatedAllocatedRevenueUsd: estimatedAllocatedRevenue,
         aiComputeCostUsd: Number(aiComputeCost.toFixed(4)),
         hostingCostShareUsd: Number(hostingCost.toFixed(4)),
@@ -165,6 +230,24 @@ export class AttributionLedger {
       sumNetProfit += netProfit;
     }
 
+    // STRICT NON-DOUBLE-COUNTING RECONCILIATION:
+    // Guarantee that sum of allocated creative revenues NEVER exceeds total site AdSense revenue
+    if (sumAllocatedRevenue > adSenseReport.estimatedEarningsUsd && sumAllocatedRevenue > 0) {
+      const normalizationFactor = adSenseReport.estimatedEarningsUsd / sumAllocatedRevenue;
+      sumAllocatedRevenue = 0;
+      sumNetProfit = 0;
+      for (const entry of entries) {
+        entry.estimatedAllocatedRevenueUsd = Number(
+          (entry.estimatedAllocatedRevenueUsd * normalizationFactor).toFixed(4)
+        );
+        entry.estimatedNetProfitUsd = Number(
+          (entry.estimatedAllocatedRevenueUsd - entry.totalCostUsd).toFixed(4)
+        );
+        sumAllocatedRevenue += entry.estimatedAllocatedRevenueUsd;
+        sumNetProfit += entry.estimatedNetProfitUsd;
+      }
+    }
+
     const overallMargin =
       sumOperatingCosts > 0
         ? Number(((sumNetProfit / sumOperatingCosts) * 100).toFixed(2))
@@ -176,12 +259,14 @@ export class AttributionLedger {
       totalPinterestOutboundClicks: sumPinterestOutboundClicks,
       totalGa4Sessions: sumGa4Sessions,
       totalGa4EngagedSessions: sumGa4EngagedSessions,
-      totalSiteAdSenseRevenueUsd: adSenseReport.estimatedEarningsUsd,
-      totalEstimatedAllocatedRevenueUsd: Number(sumAllocatedRevenue.toFixed(4)),
+      totalSiteAdSenseRevenueUsd: adSenseReport.estimatedEarningsUsd, // Actual provider site metric
+      totalEstimatedAllocatedRevenueUsd: Number(sumAllocatedRevenue.toFixed(4)), // Reconciled allocation
       totalOperatingCostsUsd: Number(sumOperatingCosts.toFixed(4)),
       totalEstimatedNetProfitUsd: Number(sumNetProfit.toFixed(4)),
       overallNetMarginPercent: overallMargin,
-      revenueLabel: 'ESTIMATED ALLOCATION',
+      revenueLabel: displayRevenueLabel,
+      attributionMethod,
+      totalSiteTrafficBasis,
     };
 
     return { entries, summary };

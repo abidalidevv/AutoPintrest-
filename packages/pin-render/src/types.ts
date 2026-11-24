@@ -19,11 +19,16 @@ export interface RenderPinInput {
   domain: string;
   imageUrl?: string;
   brandName?: string;
+  brandColors?: string[];
+  brandLogoUrl?: string;
+  format?: 'png' | 'jpeg' | 'svg';
+  quality?: number;
 }
 
 export interface RenderResult {
   svg: string;
+  pngBuffer?: Buffer;
   width: number;
   height: number;
-  mimeType: 'image/svg+xml' | 'image/png';
+  mimeType: 'image/svg+xml' | 'image/png' | 'image/jpeg';
 }

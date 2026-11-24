@@ -37,3 +37,12 @@ coverage/
 
 # Prisma generated
 packages/database/generated/
+
+# Uploads and temporary media assets
+uploads/*
+!uploads/.gitkeep
+!uploads/creatives/.gitkeep
+
+# TypeScript build info
+*.tsbuildinfo
+

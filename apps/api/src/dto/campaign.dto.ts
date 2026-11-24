@@ -1,0 +1,175 @@
+import { IsString, IsNotEmpty, IsUUID, IsEnum, IsOptional, IsInt, Min, Max, IsArray } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApprovalMode } from '@pinpilot/database';
+
+export class CreateCampaignDto {
+  @ApiPropertyOptional({ example: '3a1a1f3c-8436-4c4f-b302-311fec224f80' })
+  @IsOptional()
+  @IsString()
+  websiteId?: string;
+
+  @ApiProperty({ example: '8b2b2f4d-9547-5d5f-c413-422gfd335g91' })
+  @IsString()
+  @IsNotEmpty()
+  nicheId!: string;
+
+  @ApiProperty({ example: 'Sourdough Mastery Campaign' })
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @ApiPropertyOptional({ example: '5 Easy Sourdough Scoring Techniques for Open Crumb' })
+  @IsOptional()
+  @IsString()
+  topicBrief?: string;
+
+  @ApiPropertyOptional({ example: ['sourdough scoring', 'open crumb', 'dutch oven'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  targetKeywords?: string[];
+
+  @ApiPropertyOptional({ example: 'https://mybakery.com/sourdough-guide' })
+  @IsOptional()
+  @IsString()
+  destinationUrl?: string;
+
+  @ApiPropertyOptional({ example: ['#2563eb', '#f59e0b'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  brandColors?: string[];
+
+  @ApiPropertyOptional({ example: 'https://mybakery.com/logo.png' })
+  @IsOptional()
+  @IsString()
+  brandLogoUrl?: string;
+
+  @ApiPropertyOptional({ example: 'Warm rustic natural lighting with bold serif typography' })
+  @IsOptional()
+  @IsString()
+  visualStyle?: string;
+
+  @ApiPropertyOptional({ example: 'Passionate home bakers seeking open crumb perfection' })
+  @IsOptional()
+  @IsString()
+  audienceInstructions?: string;
+
+  @ApiPropertyOptional({ default: 'US' })
+  @IsOptional()
+  @IsString()
+  targetCountry?: string;
+
+  @ApiPropertyOptional({ enum: ApprovalMode, default: ApprovalMode.MANUAL_REVIEW })
+  @IsOptional()
+  @IsEnum(ApprovalMode)
+  approvalMode?: ApprovalMode = ApprovalMode.MANUAL_REVIEW;
+
+  @ApiPropertyOptional({ default: 80 })
+  @IsOptional()
+  @IsInt()
+  @Min(50)
+  @Max(100)
+  qualityThreshold?: number = 80;
+
+  @ApiPropertyOptional({ default: 5 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  dailyPinCap?: number = 5;
+
+  @ApiPropertyOptional({ default: 25 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  creativeCount?: number = 25;
+
+  @ApiPropertyOptional({ example: 'utm_source=pinterest&utm_medium=organic&utm_campaign={campaign_name}' })
+  @IsOptional()
+  @IsString()
+  utmTemplate?: string;
+}
+
+export class GenerateBatchDto {
+  @ApiProperty({ example: 25, description: 'Number of creative concepts to generate (supports 1 to 1,000+)' })
+  @IsInt()
+  @Min(1)
+  count!: number;
+
+  @ApiPropertyOptional({ example: '5 Easy Sourdough Scoring Techniques for Beginners' })
+  @IsOptional()
+  @IsString()
+  topicBrief?: string;
+
+  @ApiPropertyOptional({ example: ['sourdough scoring', 'open crumb', 'dutch oven'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  targetKeywords?: string[];
+
+  @ApiPropertyOptional({ example: 'https://mybakery.com/sourdough-guide' })
+  @IsOptional()
+  @IsString()
+  destinationUrl?: string;
+
+  @ApiPropertyOptional({ example: 'openai', enum: ['openai', 'gemini'] })
+  @IsOptional()
+  @IsString()
+  provider?: 'openai' | 'gemini';
+
+  @ApiPropertyOptional({ example: 3 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  concurrency?: number;
+
+  @ApiPropertyOptional({ example: 80 })
+  @IsOptional()
+  @IsInt()
+  @Min(50)
+  @Max(100)
+  qualityThreshold?: number;
+}
+
+export class UpdateCampaignDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @ApiPropertyOptional({ enum: ApprovalMode })
+  @IsOptional()
+  @IsEnum(ApprovalMode)
+  approvalMode?: ApprovalMode;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(50)
+  @Max(100)
+  qualityThreshold?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  dailyPinCap?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(15)
+  creativeCount?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  utmTemplate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  isActive?: boolean;
+}

@@ -24,6 +24,9 @@ import {
   Layers,
 } from 'lucide-react';
 
+import { useQuery } from '@tanstack/react-query';
+import { creativesApi } from '@/lib/api';
+
 const NAV_ITEMS = [
   { name: 'Overview', href: '/', icon: LayoutDashboard },
   { name: 'Websites', href: '/websites', icon: Globe },
@@ -33,7 +36,7 @@ const NAV_ITEMS = [
   { name: 'Pinterest & Boards', href: '/pinterest', icon: Share2 },
   { name: 'AI Content Studio', href: '/studio', icon: Sparkles },
   { name: 'Creative Library', href: '/creatives', icon: Images },
-  { name: 'Review Queue', href: '/review', icon: CheckCircle2, badge: '7' },
+  { name: 'Review Queue', href: '/review', icon: CheckCircle2, showReviewBadge: true },
   { name: 'Publishing Calendar', href: '/calendar', icon: Calendar },
   { name: 'Publishing Queue', href: '/queue', icon: Clock },
   { name: 'Automation Rules', href: '/automation', icon: Cpu },
@@ -45,6 +48,14 @@ const NAV_ITEMS = [
 export function Sidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
+
+  const { data: pendingCreatives } = useQuery({
+    queryKey: ['creatives', 'pending-count'],
+    queryFn: () => creativesApi.list({ status: 'DRAFT' }),
+    staleTime: 30000,
+  });
+
+  const pendingCount = pendingCreatives?.total ?? 0;
 
   return (
     <aside
@@ -96,9 +107,9 @@ export function Sidebar() {
             >
               <Icon className={`h-5 w-5 shrink-0 ${isActive ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'}`} />
               {!collapsed && <span className="truncate">{item.name}</span>}
-              {!collapsed && item.badge && (
+              {!collapsed && item.showReviewBadge && pendingCount > 0 && (
                 <span className="ml-auto flex h-5 w-5 items-center justify-center rounded-full bg-blue-600 text-[11px] font-bold text-white">
-                  {item.badge}
+                  {pendingCount}
                 </span>
               )}
             </Link>

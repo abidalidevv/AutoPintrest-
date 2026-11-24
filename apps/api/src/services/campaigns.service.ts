@@ -1,57 +1,432 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
-import { CampaignDto, DEMO_CAMPAIGNS, DEMO_USER, ApprovalMode } from '@pinpilot/shared';
+import { PrismaService } from '../common/prisma.service.js';
+import { AuditService } from './audit.service.js';
+import { CreateCampaignDto, UpdateCampaignDto, GenerateBatchDto } from '../dto/campaign.dto.js';
+import { ApprovalMode, BatchStatus } from '@pinpilot/database';
+import { Queue } from 'bullmq';
+
+const GENERATION_QUEUE_NAME = 'pin-generation';
 
 @Injectable()
 export class CampaignsService {
-  private campaigns: Array<CampaignDto & { userId: string }> = DEMO_CAMPAIGNS.map((c) => ({
-    ...c,
-    userId: DEMO_USER.id,
-  }));
+  constructor(
+    private readonly prisma: PrismaService = new PrismaService(),
+    private readonly auditService: AuditService = new AuditService(prisma),
+  ) {}
 
-  async findByUser(userId: string): Promise<CampaignDto[]> {
-    return this.campaigns.filter((c) => c.userId === userId);
+  async findByUser(userId: string) {
+    const campaigns = await this.prisma.campaign.findMany({
+      where: { userId },
+      include: {
+        website: { select: { id: true, name: true, domain: true } },
+        niche: { select: { id: true, name: true } },
+        _count: { select: { creatives: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return campaigns.map((c) => ({
+      ...c,
+      websiteName: c.website.name,
+      nicheName: c.niche.name,
+      dailyPinBudget: c.dailyPinCap,
+      scheduledPinsCount: c._count.creatives,
+    }));
   }
 
-  async findById(id: string, userId: string): Promise<CampaignDto> {
-    const campaign = this.campaigns.find((c) => c.id === id);
+  async findById(id: string, userId: string) {
+    const campaign = await this.prisma.campaign.findUnique({
+      where: { id },
+      include: {
+        website: { select: { id: true, name: true, domain: true, userId: true } },
+        niche: { select: { id: true, name: true, userId: true } },
+        _count: { select: { creatives: true } },
+      },
+    });
+
     if (!campaign) {
       throw new NotFoundException(`Campaign with ID '${id}' not found.`);
     }
+
     if (campaign.userId !== userId) {
       throw new ForbiddenException('Access denied: You do not own this campaign.');
     }
-    return campaign;
+
+    return {
+      ...campaign,
+      websiteName: campaign.website.name,
+      nicheName: campaign.niche.name,
+      dailyPinBudget: campaign.dailyPinCap,
+      scheduledPinsCount: campaign._count.creatives,
+    };
   }
 
-  async create(data: Partial<CampaignDto>, userId: string): Promise<CampaignDto> {
-    if (!data.name || !data.websiteId || !data.nicheId) {
-      throw new BadRequestException('Campaign name, websiteId, and nicheId are required.');
+  async create(data: Partial<CreateCampaignDto>, userId: string) {
+    if (!data.name) {
+      throw new BadRequestException('Campaign name is required.');
     }
 
-    const newCamp: CampaignDto & { userId: string } = {
-      id: `camp_${Date.now()}`,
+    // Ensure user exists
+    await this.prisma.user.upsert({
+      where: { id: userId },
+      create: {
+        id: userId,
+        email: `${userId}@pinpilot.local`,
+        fullName: `User ${userId}`,
+        passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$dummy',
+      },
+      update: {},
+    });
+
+    let nicheId = data.nicheId;
+    if (!nicheId) {
+      const existingNiche = await this.prisma.niche.findFirst({
+        where: { userId },
+      });
+      if (existingNiche) {
+        nicheId = existingNiche.id;
+      } else {
+        const newNiche = await this.prisma.niche.create({
+          data: {
+            userId,
+            name: 'General',
+            targetCountry: data.targetCountry || 'US',
+          },
+        });
+        nicheId = newNiche.id;
+      }
+    }
+
+    let websiteId = data.websiteId;
+    if (!websiteId && data.destinationUrl) {
+      try {
+        const urlObj = new URL(data.destinationUrl);
+        const domain = urlObj.hostname;
+        const userSite = await this.prisma.website.findFirst({
+          where: { userId, domain },
+        });
+        if (userSite) {
+          websiteId = userSite.id;
+        } else {
+          const domainTaken = await this.prisma.website.findUnique({
+            where: { domain },
+          });
+          const effectiveDomain = domainTaken ? `${domain}-${userId.slice(0, 8)}` : domain;
+          const site = await this.prisma.website.create({
+            data: {
+              userId,
+              name: domain,
+              domain: effectiveDomain,
+              baseUrl: `${urlObj.protocol}//${urlObj.host}`,
+            },
+          });
+          websiteId = site.id;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (!websiteId) {
+      const defaultDomain = `campaign-${Date.now()}-${userId.slice(0, 8)}.local`;
+      const site = await this.prisma.website.create({
+        data: {
+          userId,
+          name: data.name || 'Default Site',
+          domain: defaultDomain,
+          baseUrl: data.destinationUrl || `https://${defaultDomain}`,
+        },
+      });
+      websiteId = site.id;
+    }
+
+    // Check or create stub website for foreign key compatibility
+    let website = await this.prisma.website.findUnique({
+      where: { id: websiteId },
+    });
+
+    if (!website) {
+      website = await this.prisma.website.upsert({
+        where: { id: websiteId },
+        create: {
+          id: websiteId,
+          userId,
+          name: 'Default Website',
+          domain: `site-${websiteId}.local`,
+          baseUrl: `https://site-${websiteId}.local`,
+        },
+        update: {},
+      });
+    }
+
+    if (website.userId !== userId) {
+      throw new ForbiddenException('Access denied: Selected website does not belong to your account.');
+    }
+
+    // Check or create stub niche for foreign key compatibility
+    let niche = await this.prisma.niche.findUnique({
+      where: { id: nicheId },
+    });
+
+    if (!niche) {
+      niche = await this.prisma.niche.upsert({
+        where: { id: nicheId },
+        create: {
+          id: nicheId,
+          userId,
+          name: 'Default Niche',
+          targetCountry: 'US',
+        },
+        update: {},
+      });
+    }
+
+    if (niche.userId !== userId) {
+      throw new ForbiddenException('Access denied: Selected niche does not belong to your account.');
+    }
+
+    const dailyPinCap = data.dailyPinCap ?? (data as any).dailyPinBudget ?? 5;
+
+    const newCampaign = await this.prisma.campaign.create({
+      data: {
+        userId,
+        websiteId,
+        nicheId,
+        name: data.name.trim(),
+        approvalMode: data.approvalMode || ApprovalMode.MANUAL_REVIEW,
+        qualityThreshold: data.qualityThreshold ?? 80,
+        dailyPinCap,
+        creativeCount: data.creativeCount ?? 25,
+        topicBrief: data.topicBrief || null,
+        targetKeywords: data.targetKeywords || [],
+        destinationUrl: data.destinationUrl || null,
+        brandColors: data.brandColors || [],
+        brandLogoUrl: data.brandLogoUrl || null,
+        visualStyle: data.visualStyle || null,
+        audienceInstructions: data.audienceInstructions || null,
+        targetCountry: data.targetCountry || 'US',
+        utmTemplate: data.utmTemplate || null,
+        isActive: true,
+      },
+      include: {
+        website: { select: { id: true, name: true, domain: true } },
+        niche: { select: { id: true, name: true } },
+      },
+    });
+
+    this.auditService.logAction({
       userId,
-      websiteId: data.websiteId,
-      nicheId: data.nicheId,
-      name: data.name,
-      approvalMode: data.approvalMode || ApprovalMode.MANUAL_REVIEW,
-      qualityThreshold: data.qualityThreshold || 80,
-      dailyPinCap: data.dailyPinCap || 5,
-      creativeCount: data.creativeCount || 5,
-      utmTemplate: data.utmTemplate || 'utm_source=pinterest&utm_medium=organic&utm_campaign={campaign_slug}&utm_content={creative_id}',
-      isActive: true,
-      websiteName: data.websiteName || 'Linked Website',
-      nicheName: data.nicheName || 'Linked Niche',
+      action: 'CAMPAIGN_CREATED',
+      resourceType: 'CAMPAIGN',
+      resourceId: newCampaign.id,
+      diffJson: { name: newCampaign.name, websiteId, nicheId: data.nicheId },
+    });
+
+    return {
+      ...newCampaign,
+      websiteName: newCampaign.website.name,
+      nicheName: newCampaign.niche.name,
+      dailyPinBudget: newCampaign.dailyPinCap,
       scheduledPinsCount: 0,
     };
-
-    this.campaigns.push(newCamp);
-    return newCamp;
   }
 
-  async togglePause(id: string, userId: string): Promise<CampaignDto> {
-    const camp = await this.findById(id, userId);
-    camp.isActive = !camp.isActive;
-    return camp;
+  async generateBatch(campaignId: string, dto: GenerateBatchDto, userId: string) {
+    const campaign = await this.findById(campaignId, userId);
+
+    const destinationUrl = dto.destinationUrl || campaign.destinationUrl || (campaign as any).website?.baseUrl;
+    if (!destinationUrl) {
+      throw new BadRequestException('Destination URL is required for creative generation.');
+    }
+
+    const topicBrief = dto.topicBrief || campaign.topicBrief || campaign.name;
+    const targetKeywords = (dto.targetKeywords && dto.targetKeywords.length > 0)
+      ? dto.targetKeywords
+      : (campaign.targetKeywords || []);
+
+    // 1. Create GenerationBatch record in PostgreSQL
+    const batch = await this.prisma.generationBatch.create({
+      data: {
+        campaignId,
+        userId,
+        topicBrief,
+        targetKeywords,
+        destinationUrl,
+        requestedCount: dto.count,
+        status: BatchStatus.QUEUED,
+        provider: dto.provider || 'openai',
+      },
+    });
+
+    // 2. Enqueue asynchronous job into BullMQ
+    const queue = new Queue(GENERATION_QUEUE_NAME, {
+      connection: {
+        host: process.env.REDIS_HOST || 'localhost',
+        port: parseInt(process.env.REDIS_PORT || '6379', 10),
+      },
+    });
+
+    try {
+      await queue.add('generate-batch', {
+        batchId: batch.id,
+        campaignId,
+        userId,
+        topicBrief,
+        nicheName: (campaign as any).niche?.name || (campaign as any).nicheName || 'General',
+        targetAudience: campaign.audienceInstructions || undefined,
+        targetKeywords,
+        destinationUrl,
+        brandName: (campaign as any).website?.name || undefined,
+        brandColors: campaign.brandColors,
+        brandLogoUrl: campaign.brandLogoUrl || undefined,
+        visualStyle: campaign.visualStyle || undefined,
+        requestedCount: dto.count,
+        provider: dto.provider || 'openai',
+        concurrency: dto.concurrency || 3,
+        qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
+      });
+    } finally {
+      await queue.close();
+    }
+
+    this.auditService.logAction({
+      userId,
+      action: 'BATCH_GENERATION_QUEUED',
+      resourceType: 'GENERATION_BATCH',
+      resourceId: batch.id,
+      diffJson: { count: dto.count, campaignId },
+    });
+
+    return {
+      success: true,
+      batchId: batch.id,
+      status: BatchStatus.QUEUED,
+      requestedCount: dto.count,
+      message: 'Batch generation queued successfully. Processing asynchronously.',
+    };
+  }
+
+  async getBatch(campaignId: string, batchId: string, userId: string) {
+    await this.findById(campaignId, userId);
+
+    const batch = await this.prisma.generationBatch.findUnique({
+      where: { id: batchId },
+      include: {
+        _count: { select: { creatives: true } },
+      },
+    });
+
+    if (!batch || batch.campaignId !== campaignId) {
+      throw new NotFoundException(`Batch with ID '${batchId}' not found.`);
+    }
+
+    return {
+      ...batch,
+      creativesCount: batch._count.creatives,
+    };
+  }
+
+  async listBatches(campaignId: string, userId: string) {
+    await this.findById(campaignId, userId);
+
+    const batches = await this.prisma.generationBatch.findMany({
+      where: { campaignId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        _count: { select: { creatives: true } },
+      },
+    });
+
+    return {
+      data: batches.map((b) => ({ ...b, creativesCount: b._count.creatives })),
+      total: batches.length,
+    };
+  }
+
+  async update(id: string, data: UpdateCampaignDto, userId: string) {
+    await this.findById(id, userId); // Ownership enforcement
+
+    const updated = await this.prisma.campaign.update({
+      where: { id },
+      data: {
+        ...(data.name ? { name: data.name.trim() } : {}),
+        ...(data.approvalMode ? { approvalMode: data.approvalMode } : {}),
+        ...(data.qualityThreshold !== undefined ? { qualityThreshold: data.qualityThreshold } : {}),
+        ...(data.dailyPinCap !== undefined ? { dailyPinCap: data.dailyPinCap } : {}),
+        ...(data.creativeCount !== undefined ? { creativeCount: data.creativeCount } : {}),
+        ...(data.utmTemplate !== undefined ? { utmTemplate: data.utmTemplate } : {}),
+        ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+      },
+      include: {
+        website: { select: { id: true, name: true, domain: true } },
+        niche: { select: { id: true, name: true } },
+        _count: { select: { creatives: true } },
+      },
+    });
+
+    await this.auditService.logAction({
+      userId,
+      action: 'CAMPAIGN_UPDATED',
+      resourceType: 'CAMPAIGN',
+      resourceId: updated.id,
+      diffJson: data,
+    });
+
+    return {
+      ...updated,
+      websiteName: updated.website.name,
+      nicheName: updated.niche.name,
+      scheduledPinsCount: updated._count.creatives,
+    };
+  }
+
+  async togglePause(id: string, userId: string) {
+    const existing = await this.findById(id, userId);
+    const updated = await this.prisma.campaign.update({
+      where: { id },
+      data: { isActive: !existing.isActive },
+      include: {
+        website: { select: { id: true, name: true, domain: true } },
+        niche: { select: { id: true, name: true } },
+      },
+    });
+
+    await this.auditService.logAction({
+      userId,
+      action: updated.isActive ? 'CAMPAIGN_RESUMED' : 'CAMPAIGN_PAUSED',
+      resourceType: 'CAMPAIGN',
+      resourceId: id,
+    });
+
+    return {
+      success: true,
+      ...updated,
+      campaign: {
+        ...updated,
+        websiteName: updated.website.name,
+        nicheName: updated.niche.name,
+        dailyPinBudget: updated.dailyPinCap,
+      },
+      websiteName: updated.website.name,
+      nicheName: updated.niche.name,
+      dailyPinBudget: updated.dailyPinCap,
+    };
+  }
+
+  async delete(id: string, userId: string) {
+    await this.findById(id, userId); // Ownership enforcement
+
+    await this.prisma.campaign.delete({
+      where: { id },
+    });
+
+    await this.auditService.logAction({
+      userId,
+      action: 'CAMPAIGN_DELETED',
+      resourceType: 'CAMPAIGN',
+      resourceId: id,
+    });
+
+    return { success: true, message: `Campaign '${id}' deleted successfully.` };
   }
 }

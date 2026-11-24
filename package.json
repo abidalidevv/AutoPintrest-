@@ -17,6 +17,8 @@
     "format": "prettier --write \"**/*.{ts,tsx,md,json}\"",
     "db:generate": "pnpm --filter @pinpilot/database generate",
     "db:push": "pnpm --filter @pinpilot/database push",
+    "db:migrate": "pnpm --filter @pinpilot/database migrate",
+    "db:seed": "pnpm --filter @pinpilot/database seed",
     "db:studio": "pnpm --filter @pinpilot/database studio"
   },
   "devDependencies": {

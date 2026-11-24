@@ -22,7 +22,7 @@ export class AdSenseClient {
    * Fetches or simulates Google AdSense Management API v2 reports.
    */
   async getDailyReport(options: AdSenseQueryOptions): Promise<AdSenseDailyReport[]> {
-    if (!this.accessToken) {
+    if (!this.accessToken || this.accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test') {
       return this.getMockAdSenseData(options);
     }
 

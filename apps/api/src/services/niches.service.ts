@@ -1,47 +1,152 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
-import { NicheDto, DEMO_NICHES, DEMO_USER } from '@pinpilot/shared';
+import { PrismaService } from '../common/prisma.service.js';
+import { AuditService } from './audit.service.js';
+import { CreateNicheDto, UpdateNicheDto } from '../dto/niche.dto.js';
 
 @Injectable()
 export class NichesService {
-  private niches: Array<NicheDto & { userId: string }> = DEMO_NICHES.map((n) => ({
-    ...n,
-    userId: DEMO_USER.id,
-  }));
+  constructor(
+    private readonly prisma: PrismaService = new PrismaService(),
+    private readonly auditService: AuditService = new AuditService(prisma),
+  ) {}
 
-  async findByUser(userId: string): Promise<NicheDto[]> {
-    return this.niches.filter((n) => n.userId === userId);
+  async findByUser(userId: string) {
+    const niches = await this.prisma.niche.findMany({
+      where: { userId },
+      include: {
+        _count: {
+          select: { campaigns: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return niches.map((n) => ({
+      ...n,
+      keywords: n.keywordSeeds,
+      campaignsCount: n._count.campaigns,
+    }));
   }
 
-  async findById(id: string, userId: string): Promise<NicheDto> {
-    const niche = this.niches.find((n) => n.id === id);
+  async findById(id: string, userId: string) {
+    const niche = await this.prisma.niche.findUnique({
+      where: { id },
+      include: {
+        _count: {
+          select: { campaigns: true },
+        },
+      },
+    });
+
     if (!niche) {
       throw new NotFoundException(`Niche with ID '${id}' not found.`);
     }
+
     if (niche.userId !== userId) {
       throw new ForbiddenException('Access denied: You do not own this niche.');
     }
-    return niche;
+
+    return {
+      ...niche,
+      keywords: niche.keywordSeeds,
+      campaignsCount: niche._count.campaigns,
+    };
   }
 
-  async create(data: Partial<NicheDto>, userId: string): Promise<NicheDto> {
-    if (!data.name) {
+  async create(data: Partial<CreateNicheDto>, userId: string) {
+    if (!data.name || data.name.trim() === '') {
       throw new BadRequestException('Niche name is required.');
     }
 
-    const newNiche: NicheDto & { userId: string } = {
-      id: `niche_${Date.now()}`,
-      userId,
-      name: data.name,
-      description: data.description,
-      audienceProfile: data.audienceProfile,
-      targetCountry: data.targetCountry || 'US',
-      language: data.language || 'en',
-      keywordSeeds: data.keywordSeeds || [],
-      brandVoice: data.brandVoice,
-      visualStyle: data.visualStyle,
-    };
+    // Ensure user exists
+    await this.prisma.user.upsert({
+      where: { id: userId },
+      create: {
+        id: userId,
+        email: `${userId}@pinpilot.local`,
+        fullName: `User ${userId}`,
+        passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$dummy',
+      },
+      update: {},
+    });
 
-    this.niches.push(newNiche);
-    return newNiche;
+    const keywords = (data.keywordSeeds && data.keywordSeeds.length > 0)
+      ? data.keywordSeeds
+      : ((data as any).keywords || []);
+
+    const newNiche = await this.prisma.niche.create({
+      data: {
+        userId,
+        name: data.name.trim(),
+        description: data.description || null,
+        audienceProfile: data.audienceProfile || (data as any).targetAudience || null,
+        targetCountry: data.targetCountry || 'US',
+        language: data.language || 'en',
+        keywordSeeds: keywords,
+        brandVoice: data.brandVoice || (data as any).toneOfVoice || null,
+        visualStyle: data.visualStyle || null,
+        contentExclusions: data.contentExclusions || [],
+      },
+    });
+
+    this.auditService.logAction({
+      userId,
+      action: 'NICHE_CREATED',
+      resourceType: 'NICHE',
+      resourceId: newNiche.id,
+      diffJson: { name: newNiche.name },
+    });
+
+    return {
+      ...newNiche,
+      keywords: newNiche.keywordSeeds,
+      campaignsCount: 0,
+    };
+  }
+
+  async update(id: string, data: UpdateNicheDto, userId: string) {
+    await this.findById(id, userId); // Ownership enforcement
+
+    const updated = await this.prisma.niche.update({
+      where: { id },
+      data: {
+        ...(data.name ? { name: data.name.trim() } : {}),
+        ...(data.description !== undefined ? { description: data.description } : {}),
+        ...(data.audienceProfile !== undefined ? { audienceProfile: data.audienceProfile } : {}),
+        ...(data.targetCountry ? { targetCountry: data.targetCountry } : {}),
+        ...(data.language ? { language: data.language } : {}),
+        ...(data.keywordSeeds ? { keywordSeeds: data.keywordSeeds } : {}),
+        ...(data.brandVoice !== undefined ? { brandVoice: data.brandVoice } : {}),
+        ...(data.visualStyle !== undefined ? { visualStyle: data.visualStyle } : {}),
+        ...(data.contentExclusions ? { contentExclusions: data.contentExclusions } : {}),
+      },
+    });
+
+    await this.auditService.logAction({
+      userId,
+      action: 'NICHE_UPDATED',
+      resourceType: 'NICHE',
+      resourceId: updated.id,
+      diffJson: data,
+    });
+
+    return updated;
+  }
+
+  async delete(id: string, userId: string) {
+    await this.findById(id, userId); // Ownership enforcement
+
+    await this.prisma.niche.delete({
+      where: { id },
+    });
+
+    await this.auditService.logAction({
+      userId,
+      action: 'NICHE_DELETED',
+      resourceType: 'NICHE',
+      resourceId: id,
+    });
+
+    return { success: true, message: `Niche '${id}' deleted successfully.` };
   }
 }

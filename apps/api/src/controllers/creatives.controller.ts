@@ -1,59 +1,123 @@
-import { Controller, Get, Post, Patch, Param, Body, Query } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { DEMO_CREATIVES, PinCreativeDto, PinStatus } from '@pinpilot/shared';
+import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
+import { CreativesService } from '../services/creatives.service.js';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
+import {
+  CreateCreativeDto,
+  UpdateCreativeDto,
+  RejectCreativeDto,
+  BulkActionDto,
+  CreativeQueryDto,
+} from '../dto/creative.dto.js';
 
 @ApiTags('Creatives & Review')
 @Controller('creatives')
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@ApiBearerAuth()
 export class CreativesController {
-  private creatives = [...DEMO_CREATIVES];
+  constructor(private readonly creativesService: CreativesService) { }
 
   @Get()
-  @ApiOperation({ summary: 'List creatives with status filter' })
-  findAll(@Query('status') status?: string) {
-    let result = this.creatives;
-    if (status) {
-      result = result.filter((c) => c.status === status);
-    }
-    return { data: result, total: result.length };
+  @ApiOperation({ summary: 'List and search creatives with pagination, filtering, and sorting' })
+  async findAll(
+    @Query() query: CreativeQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.findByUser(user.id, query);
+  }
+
+  @Post('bulk-select')
+  @ApiOperation({ summary: 'Bulk select creatives for publishing' })
+  async bulkSelect(
+    @Body() body: { ids: string[] } | string[],
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const ids = Array.isArray(body) ? body : (body?.ids ?? []);
+    return this.creativesService.bulkSelect(ids, user.id);
+  }
+
+  @Post('bulk-action')
+  @ApiOperation({ summary: 'Bulk approve, reject, review, select, archive, or regenerate creatives' })
+  async bulkAction(
+    @Body() body: BulkActionDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.bulkAction(body.ids, body.action, user.id, body.reason);
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get creative by ID' })
-  findOne(@Param('id') id: string) {
-    return this.creatives.find((c) => c.id === id) || this.creatives[0];
+  @ApiOperation({ summary: 'Get creative by ID with relations and ownership validation' })
+  async findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.findById(id, user.id);
+  }
+
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update creative metadata (title, description, destinationUrl, altText)' })
+  async update(
+    @Param('id') id: string,
+    @Body() body: UpdateCreativeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.update(id, body, user.id);
+  }
+
+  @Post(':id/review')
+  @ApiOperation({ summary: 'Mark creative as reviewed' })
+  async review(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.review(id, user.id);
+  }
+
+  @Post(':id/select')
+  @ApiOperation({ summary: 'Select creative for publishing' })
+  async select(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.select(id, user.id);
   }
 
   @Post(':id/approve')
   @ApiOperation({ summary: 'Approve creative for scheduling' })
-  approve(@Param('id') id: string) {
-    const creative = this.creatives.find((c) => c.id === id);
-    if (creative) {
-      creative.status = PinStatus.APPROVED;
-    }
-    return { success: true, creative };
+  async approve(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.approve(id, user.id);
   }
 
   @Post(':id/reject')
-  @ApiOperation({ summary: 'Reject creative' })
-  reject(@Param('id') id: string, @Body() body: { reason?: string }) {
-    const creative = this.creatives.find((c) => c.id === id);
-    if (creative) {
-      creative.status = PinStatus.REJECTED;
-      creative.rejectionReason = body.reason || 'Operator rejected';
-    }
-    return { success: true, creative };
+  @ApiOperation({ summary: 'Reject creative with reason' })
+  async reject(
+    @Param('id') id: string,
+    @Body() body: RejectCreativeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.reject(id, body?.reason, user.id);
   }
 
-  @Post('bulk-action')
-  @ApiOperation({ summary: 'Bulk approve or reject' })
-  bulkAction(@Body() body: { action: 'APPROVE' | 'REJECT'; ids: string[] }) {
-    for (const id of body.ids) {
-      const creative = this.creatives.find((c) => c.id === id);
-      if (creative) {
-        if (body.action === 'APPROVE') creative.status = PinStatus.APPROVED;
-        if (body.action === 'REJECT') creative.status = PinStatus.REJECTED;
-      }
-    }
-    return { success: true, updatedCount: body.ids.length };
+  @Post(':id/archive')
+  @ApiOperation({ summary: 'Archive unwanted creative' })
+  async archive(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.archive(id, user.id);
+  }
+
+  @Post(':id/regenerate')
+  @ApiOperation({ summary: 'Request regeneration for creative' })
+  async regenerate(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.regenerate(id, user.id);
   }
 }

@@ -1,45 +1,49 @@
-import { Controller, Get, Post, Param, Body, Query } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-import { DEMO_ARTICLES } from '@pinpilot/shared';
+import { Controller, Get, Post, Param, Query, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
+import { ArticlesService } from '../services/articles.service.js';
+import { AuthGuard } from '../guards/auth.guard.js';
+import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
 
 @ApiTags('Articles')
 @Controller('articles')
+@UseGuards(AuthGuard)
+@ApiCookieAuth()
+@ApiBearerAuth()
 export class ArticlesController {
-  private articles = [...DEMO_ARTICLES];
+  constructor(private readonly articlesService: ArticlesService) {}
 
   @Get()
-  @ApiOperation({ summary: 'List articles with filters' })
-  findAll(@Query('websiteId') websiteId?: string) {
-    let result = this.articles;
-    if (websiteId) {
-      result = result.filter((a) => a.websiteId === websiteId);
-    }
-    return { data: result, total: result.length };
+  @ApiOperation({ summary: 'List articles with filters (scoped to authenticated user)' })
+  async findAll(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('websiteId') websiteId?: string,
+    @Query('limit') limit?: number,
+    @Query('offset') offset?: number,
+  ) {
+    return this.articlesService.findByUser(user.id, websiteId, limit, offset);
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get article details' })
-  findOne(@Param('id') id: string) {
-    const article = this.articles.find((a) => a.id === id) || this.articles[0];
-    return article;
+  @ApiOperation({ summary: 'Get article details by ID (with ownership check)' })
+  async findOne(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.articlesService.findById(id, user.id);
   }
 
   @Post(':id/analyze')
   @ApiOperation({ summary: 'Trigger AI article semantic analysis' })
-  analyze(@Param('id') id: string) {
+  async analyze(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const article = await this.articlesService.findById(id, user.id);
     return {
       success: true,
       articleId: id,
-      analysis: {
-        main_topic: 'Open Crumb Sourdough Technique',
-        search_intent: 'Informational & Recipe How-To',
-        primary_keywords: ['sourdough open crumb', 'bread hydration', 'artisan baking tips'],
-        content_angles: [
-          { angle: 'Listicle', headline: '5 Sourdough Hydration Secrets' },
-          { angle: 'Troubleshooting', headline: 'Why Your Sourdough Is Dense' },
-          { angle: 'Step-by-Step', headline: 'The Step-by-Step Open Crumb Guide' },
-        ],
-      },
+      title: article.title,
+      message: 'Article semantic analysis queued.',
     };
   }
 }

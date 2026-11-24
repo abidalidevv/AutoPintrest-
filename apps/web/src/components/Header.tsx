@@ -9,13 +9,18 @@ import {
   Moon,
   Sun,
   ShieldCheck,
-  AlertTriangle,
+  LogOut,
+  User,
 } from 'lucide-react';
-import { DEMO_USER } from '@pinpilot/shared';
+import { useAuth } from '@/lib/auth-context';
+import { publishingApi } from '@/lib/api';
 
 export function Header() {
+  const { user, logout } = useAuth();
   const [isPaused, setIsPaused] = useState(false);
+  const [isTogglingPause, setIsTogglingPause] = useState(false);
   const [isDark, setIsDark] = useState(false);
+  const [showUserMenu, setShowUserMenu] = useState(false);
 
   const toggleDarkMode = () => {
     setIsDark(!isDark);
@@ -25,6 +30,34 @@ export function Header() {
       document.documentElement.classList.remove('dark');
     }
   };
+
+  const handleTogglePause = async () => {
+    setIsTogglingPause(true);
+    try {
+      if (isPaused) {
+        await publishingApi.resumeAll();
+        setIsPaused(false);
+      } else {
+        await publishingApi.pauseAll();
+        setIsPaused(true);
+      }
+    } catch (err) {
+      console.error('Failed to toggle publishing state', err);
+    } finally {
+      setIsTogglingPause(false);
+    }
+  };
+
+  const initials = user?.fullName
+    ? user.fullName
+        .split(' ')
+        .map((n) => n[0])
+        .slice(0, 2)
+        .join('')
+        .toUpperCase()
+    : user?.email
+    ? user.email.slice(0, 2).toUpperCase()
+    : 'PP';
 
   return (
     <header className="flex h-16 w-full items-center justify-between border-b border-slate-200 bg-white px-6 dark:border-slate-800 dark:bg-slate-900">
@@ -42,15 +75,16 @@ export function Header() {
 
       {/* Controls & User Profile */}
       <div className="flex items-center gap-3">
-        {/* Demo Mode Badge */}
-        <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-700 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-900">
-          <ShieldCheck className="h-3.5 w-3.5" />
-          <span>DEMO DATA</span>
+        {/* System Status Badge */}
+        <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-900">
+          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+          <span>LIVE ENGINE</span>
         </div>
 
         {/* Global Pause Switch */}
         <button
-          onClick={() => setIsPaused(!isPaused)}
+          onClick={handleTogglePause}
+          disabled={isTogglingPause}
           className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition shadow-sm ${
             isPaused
               ? 'bg-amber-500 hover:bg-amber-600 text-white animate-pulse'
@@ -89,17 +123,46 @@ export function Header() {
         {/* Divider */}
         <div className="h-6 w-px bg-slate-200 dark:bg-slate-800" />
 
-        {/* User Card */}
-        <div className="flex items-center gap-3 pl-1">
-          <div className="h-8 w-8 rounded-full bg-slate-800 text-white flex items-center justify-center font-bold text-xs">
-            AV
-          </div>
-          <div className="hidden sm:flex flex-col text-left">
-            <span className="text-xs font-semibold text-slate-900 dark:text-white leading-tight">
-              {DEMO_USER.fullName}
-            </span>
-            <span className="text-[10px] text-slate-500 font-medium">Single Owner</span>
-          </div>
+        {/* User Card & Dropdown */}
+        <div className="relative">
+          <button
+            onClick={() => setShowUserMenu(!showUserMenu)}
+            className="flex items-center gap-3 pl-1 text-left rounded-lg p-1 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition"
+          >
+            <div className="h-8 w-8 rounded-full bg-slate-800 text-white flex items-center justify-center font-bold text-xs">
+              {initials}
+            </div>
+            <div className="hidden sm:flex flex-col text-left">
+              <span className="text-xs font-semibold text-slate-900 dark:text-white leading-tight">
+                {user?.fullName || user?.email || 'Owner'}
+              </span>
+              <span className="text-[10px] text-slate-500 font-medium">
+                {user?.role || 'Admin'}
+              </span>
+            </div>
+          </button>
+
+          {showUserMenu && (
+            <div className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-800 dark:bg-slate-900 z-50">
+              <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 mb-1">
+                <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {user?.fullName || 'System Owner'}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">{user?.email}</p>
+              </div>
+
+              <button
+                onClick={() => {
+                  setShowUserMenu(false);
+                  logout();
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </header>

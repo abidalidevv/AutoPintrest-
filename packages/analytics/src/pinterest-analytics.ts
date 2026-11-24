@@ -21,7 +21,7 @@ export class PinterestAnalyticsClient {
   constructor(private accessToken?: string) {}
 
   async getPinAnalytics(options: PinterestAnalyticsQueryOptions): Promise<PinterestPinAnalytics> {
-    if (!this.accessToken) {
+    if (!this.accessToken || this.accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test' || process.env.PINTEREST_DRY_RUN === 'true') {
       return this.getMockPinAnalytics(options);
     }
 

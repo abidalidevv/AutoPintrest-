@@ -1,0 +1,86 @@
+import { IsString, IsNotEmpty, IsUUID, IsOptional, IsArray, IsInt, Min, Max, IsBoolean } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+export class SchedulePinsDto {
+  @ApiProperty({ description: 'Array of selected or approved creative UUIDs to schedule' })
+  @IsArray()
+  @IsNotEmpty({ each: true })
+  @IsUUID(undefined, { each: true, message: 'Each creativeId must be a valid UUID' })
+  creativeIds!: string[];
+
+  @ApiProperty({ description: 'Target authorized Pinterest account ID' })
+  @IsUUID(undefined, { message: 'accountId must be a valid UUID' })
+  @IsNotEmpty()
+  accountId!: string;
+
+  @ApiProperty({ description: 'Target Pinterest board ID' })
+  @IsUUID(undefined, { message: 'boardId must be a valid UUID' })
+  @IsNotEmpty()
+  boardId!: string;
+
+  @ApiPropertyOptional({ description: 'Starting scheduled timestamp in ISO format' })
+  @IsOptional()
+  @IsString()
+  scheduledFor?: string;
+
+  @ApiPropertyOptional({ description: 'Interval in minutes between consecutive pins', default: 60 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10080)
+  @Type(() => Number)
+  intervalMinutes?: number;
+
+  @ApiPropertyOptional({ description: 'Immediately dispatch the first or selected pin', default: false })
+  @IsOptional()
+  @IsBoolean()
+  publishNow?: boolean;
+}
+
+export class PinterestCallbackDto {
+  @ApiProperty({ description: 'OAuth 2.0 authorization code from Pinterest' })
+  @IsString()
+  @IsNotEmpty()
+  code!: string;
+
+  @ApiProperty({ description: 'Cryptographic single-use OAuth state token' })
+  @IsString()
+  @IsNotEmpty()
+  state!: string;
+}
+
+export class PublishingQueryDto {
+  @ApiPropertyOptional({ description: 'Filter by pin status' })
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by Pinterest account ID' })
+  @IsOptional()
+  @IsUUID()
+  accountId?: string;
+
+  @ApiPropertyOptional({ description: 'Page number', default: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ description: 'Page limit', default: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+export class ExportPackDto {
+  @ApiPropertyOptional({ description: 'Optional array of pin UUIDs to export. If empty, exports all scheduled and published pins.' })
+  @IsOptional()
+  @IsArray()
+  @IsUUID(undefined, { each: true })
+  pinIds?: string[];
+}

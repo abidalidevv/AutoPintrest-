@@ -99,9 +99,14 @@ describe('Milestone M9: Security Audit & Hardening Verification', () => {
     let campaignsService: CampaignsService;
 
     it('enforces strict ownership isolation between distinct owners', async () => {
-      authService = new AuthService();
-      websitesService = new WebsitesService();
-      campaignsService = new CampaignsService();
+      const { PrismaService } = await import('../apps/api/src/common/prisma.service.js');
+      const prisma = new PrismaService();
+      await prisma.user.deleteMany({
+        where: { email: { in: ['owner1@pinpilot.local', 'owner2@pinpilot.local'] } },
+      });
+      authService = new AuthService(prisma);
+      websitesService = new WebsitesService(prisma);
+      campaignsService = new CampaignsService(prisma);
 
       // Register two distinct owners
       const owner1 = await authService.registerUser('owner1@pinpilot.local', 'SecretPassword123!', 'Owner One');
