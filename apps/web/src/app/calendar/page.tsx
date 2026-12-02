@@ -26,7 +26,18 @@ export default function CalendarPage() {
   const handleExportPack = async () => {
     try {
       const res = await exportPackMutation.mutateAsync();
-      setFeedbackMessage(res.message || 'Export pack generated successfully.');
+      if (res.csvContent) {
+        const blob = new Blob([res.csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `pinpilot-calendar-export-${Date.now()}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+      setFeedbackMessage(res.message || `Exported ${res.totalItems} scheduled pins to CSV.`);
       setTimeout(() => setFeedbackMessage(null), 5000);
     } catch (err: any) {
       alert(`Export failed: ${err?.message || 'Unknown error'}`);
@@ -119,8 +130,13 @@ export default function CalendarPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-7 divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
             {daysOfWeek.map((day, idx) => {
-              // Group slots roughly into days for visualization
-              const daySlots = scheduledSlots.filter((_, i) => i % 7 === idx);
+              // Group slots by real scheduled day-of-week (Monday=0 ... Sunday=6)
+              const daySlots = scheduledSlots.filter((slot) => {
+                if (!slot.scheduledFor) return idx === 0;
+                const jsDay = new Date(slot.scheduledFor).getDay(); // 0=Sun, 1=Mon..6=Sat
+                const mondayIdx = (jsDay + 6) % 7;
+                return mondayIdx === idx;
+              });
 
               return (
                 <div key={day} className="min-h-[380px] p-3 space-y-2 bg-slate-50/30 dark:bg-slate-950/20">

@@ -59,33 +59,21 @@ export class WebsitesController {
   }
 
   @Post(':id/sync')
-  @ApiOperation({ summary: 'Trigger feed synchronization' })
+  @ApiOperation({ summary: 'Synchronize RSS/WordPress feed articles for website' })
   async sync(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // Validate ownership before queuing sync
-    await this.websitesService.findById(id, user.id);
-    return {
-      success: true,
-      jobId: `sync_${id}_${Date.now()}`,
-      message: 'Background feed discovery initiated for verified website.',
-    };
+    return this.websitesService.syncWebsite(id, user.id);
   }
 
   @Post(':id/import-url')
-  @ApiOperation({ summary: 'Import individual article URL' })
+  @ApiOperation({ summary: 'Import individual article URL with SSRF protection' })
   async importUrl(
     @Param('id') id: string,
     @Body() body: ImportArticleUrlDto,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    // Validate ownership before queuing import
-    await this.websitesService.findById(id, user.id);
-    return {
-      success: true,
-      message: `Article at ${body.url} queued for extraction and health check.`,
-      articleId: `art_${Date.now()}`,
-    };
+    return this.websitesService.importUrl(id, body.url, user.id);
   }
 }

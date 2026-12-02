@@ -24,6 +24,7 @@ import {
   usePinterestStatus,
 } from '@/hooks';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
+import { resolveAssetUrl } from '@/lib/api-client';
 
 export default function OverviewPage() {
   const { data: analytics, isLoading: isAnalyticsLoading, error: analyticsError, refetch: refetchAnalytics } = useAnalyticsOverview();
@@ -63,6 +64,7 @@ export default function OverviewPage() {
   const totalSessions = analytics?.totalSessions ?? 0;
   const netProfit = analytics?.netProfit ?? 0;
   const totalAdSenseRevenue = analytics?.totalAdSenseRevenue ?? 0;
+  const totalAICosts = analytics?.totalAICosts ?? 0;
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto">
@@ -175,7 +177,7 @@ export default function OverviewPage() {
           </div>
           <div className="mt-2 text-[11px] text-slate-500 flex justify-between">
             <span>AdSense: ${totalAdSenseRevenue.toFixed(2)}</span>
-            <span>AI Cost: $0.00</span>
+            <span>AI Cost: ${totalAICosts.toFixed(2)}</span>
           </div>
         </div>
       </div>
@@ -270,7 +272,7 @@ export default function OverviewPage() {
                 <p className="text-[11px] text-slate-500">
                   {pinterestStatus?.connected
                     ? `Connected as @${pinterestStatus.account?.username}`
-                    : 'OAuth connection available in Milestone M5. Dry-run export active.'}
+                    : 'Connect Pinterest in Pinterest & Boards, or use CSV Export Pack.'}
                 </p>
               </div>
 
@@ -351,7 +353,7 @@ export default function OverviewPage() {
                     <td className="py-3">
                       <div className="h-16 w-11 rounded-md overflow-hidden bg-slate-100 shrink-0 border border-slate-200 dark:border-slate-700">
                         {c.imageUrl ? (
-                          <img src={c.imageUrl} alt={c.title} className="h-full w-full object-cover" />
+                          <img src={resolveAssetUrl(c.imageUrl)} alt={c.title} className="h-full w-full object-cover" />
                         ) : (
                           <div className="h-full w-full flex items-center justify-center text-[9px] text-slate-400 font-bold">
                             2:3 PIN

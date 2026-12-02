@@ -6,6 +6,17 @@
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
+export const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
+
+export function resolveAssetUrl(rawUrl?: string | null): string {
+  if (!rawUrl) return '';
+  if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://') || rawUrl.startsWith('data:')) {
+    return rawUrl;
+  }
+  const normalized = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
+  return API_ORIGIN.startsWith('http') ? `${API_ORIGIN}${normalized}` : normalized;
+}
+
 export class ApiError extends Error {
   public statusCode: number;
   public details?: any;

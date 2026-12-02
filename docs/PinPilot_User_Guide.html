@@ -424,19 +424,19 @@
         </li>
 
         <li class="step-item">
-          <div class="step-title">1-Click Launch with `START_PINPILOT.bat`</div>
+          <div class="step-title">1-Click Launch with `START_PINPILOT.bat` or `run.bat`</div>
           <p>Double-click <strong><code>START_PINPILOT.bat</code></strong> (or <code>run.bat</code>) inside the folder. The script will automatically:</p>
           <ul>
-            <li>Start Docker containers (PostgreSQL on port 5432 & Redis on port 6379).</li>
-            <li>Verify database schema with Prisma.</li>
+            <li>Auto-start Docker Desktop if needed and boot containers (PostgreSQL on port 5432 &amp; Redis on port 6379).</li>
+            <li>Wait for PostgreSQL &amp; Redis ports, generate Prisma client, push schema, and seed default accounts.</li>
             <li>Launch the NestJS API server on <code>http://localhost:4000/api/v1</code>.</li>
             <li>Launch the Next.js Web Dashboard on <code>http://localhost:3000</code>.</li>
             <li>Start background worker daemons for creative generation and publishing.</li>
-            <li>Automatically open your default browser to <code>http://localhost:3000</code>.</li>
+            <li>Wait for API and Web health checks before automatically opening <code>http://localhost:3000/login</code>.</li>
           </ul>
           <div class="urdu-box">
             <span class="urdu-tag">URDU GUIDE</span><br>
-            Folder me <strong><code>START_PINPILOT.bat</code></strong> par double click karein. Green terminal window open hogi, Docker start hoga, aur 6 second ke andar aapka dashboard browser me khud open ho jayega!
+            Folder me <strong><code>START_PINPILOT.bat</code></strong> par double click karein. Green terminal window open hogi, Docker khud start hoga, DB sync aur seed hogi, aur API + Web ready hotay hi dashboard browser me khud open ho jayega!
           </div>
         </li>
 
@@ -444,9 +444,9 @@
           <div class="step-title">Log in to the Dashboard</div>
           <p>Use the pre-configured administrator credentials:</p>
           <div style="background:var(--code-bg); padding:16px; border-radius:8px; border:1px solid var(--border); margin-top:8px;">
-            <p style="margin:0;"><strong>Login URL:</strong> <code>http://localhost:3000</code></p>
-            <p style="margin:4px 0 0 0;"><strong>Email:</strong> <code>owner@pinpilot.local</code></p>
-            <p style="margin:4px 0 0 0;"><strong>Password:</strong> <code>PinPilot2026!</code></p>
+            <p style="margin:0;"><strong>Login URL:</strong> <code>http://localhost:3000/login</code></p>
+            <p style="margin:4px 0 0 0;"><strong>Operator Email:</strong> <code>owner@pinpilot.local</code> &nbsp;|&nbsp; <strong>Password:</strong> <code>OwnerSecret2026!</code></p>
+            <p style="margin:4px 0 0 0;"><strong>Admin Email:</strong> <code>admin@pinpilot.ai</code> &nbsp;|&nbsp; <strong>Password:</strong> <code>PinPilotAdmin2026!</code></p>
           </div>
         </li>
       </ol>
@@ -686,7 +686,7 @@
             <td><code>5432</code></td>
             <td>PostgreSQL 16 Database</td>
             <td><code>localhost:5432</code></td>
-            <td>Relational database (25 normalized Prisma tables)</td>
+            <td>Relational database (36 normalized Prisma tables)</td>
           </tr>
           <tr>
             <td><code>6379</code></td>
@@ -750,7 +750,7 @@ PARALLEL_STOCK_SEARCH=true</code></pre>
     <!-- Footer -->
     <footer>
       <p><strong>PinPilot AI Monorepo v2.0</strong> — Built for high-speed, autonomous, compliant Pinterest growth.</p>
-      <p style="margin-top: 8px;">Documentation generated on November 24, 2026. Keep this manual alongside your portable folder.</p>
+      <p style="margin-top: 8px;">Updated December 2026 (M1–M8 E2E Verified). Keep this manual alongside your portable folder.</p>
     </footer>
 
   </div>

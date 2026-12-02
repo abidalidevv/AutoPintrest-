@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   BarChart3,
   DollarSign,
@@ -39,6 +39,7 @@ import {
   useSyncAnalytics,
   useGoogleAccounts,
   useConnectGoogle,
+  useGoogleCallback,
   useGa4Properties,
   useAdSenseAccounts,
   useAssociateGa4,
@@ -46,6 +47,7 @@ import {
   useDisconnectGoogle,
   useWebsites,
 } from '@/hooks';
+import { resolveAssetUrl } from '@/lib/api-client';
 import { LoadingState, ErrorState } from '@/components/StatusStates';
 
 export default function AnalyticsPage() {
@@ -82,9 +84,42 @@ export default function AnalyticsPage() {
   // Mutations
   const syncMutation = useSyncAnalytics();
   const connectGoogleMutation = useConnectGoogle();
+  const googleCallbackMutation = useGoogleCallback();
   const disconnectGoogleMutation = useDisconnectGoogle();
   const associateGa4Mutation = useAssociateGa4();
   const associateAdSenseMutation = useAssociateAdSense();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('googleCode') || params.get('code');
+    const state = params.get('googleState') || params.get('state');
+    const err = params.get('googleError');
+
+    if (err) {
+      setFeedbackMessage(`Google OAuth cancelled or denied: ${err}`);
+      window.history.replaceState({}, document.title, window.location.pathname);
+      return;
+    }
+
+    if (code && state) {
+      googleCallbackMutation.mutate(
+        { code, state },
+        {
+          onSuccess: () => {
+            setFeedbackMessage('Successfully connected Google account for GA4 & AdSense!');
+            setShowIntegrations(true);
+            window.history.replaceState({}, document.title, window.location.pathname);
+            refetchGoogleAccounts();
+          },
+          onError: (cbErr: any) => {
+            setFeedbackMessage(`Google OAuth failed: ${cbErr?.message || 'Token exchange error'}`);
+            window.history.replaceState({}, document.title, window.location.pathname);
+          },
+        },
+      );
+    }
+  }, []);
 
   const primaryGoogleAccount = googleAccounts && googleAccounts.length > 0 ? googleAccounts[0] : null;
   const { data: ga4Properties } = useGa4Properties(primaryGoogleAccount?.id);
@@ -616,7 +651,7 @@ export default function AnalyticsPage() {
                       <div className="flex items-center gap-2.5">
                         {row.imageUrl ? (
                           <img
-                            src={row.imageUrl}
+                            src={resolveAssetUrl(row.imageUrl)}
                             alt={row.title || 'Creative'}
                             className="h-9 w-6 object-cover rounded shadow-xs shrink-0"
                           />
@@ -719,7 +754,7 @@ export default function AnalyticsPage() {
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     {pin.imageUrl ? (
-                      <img src={pin.imageUrl} alt={pin.title} className="h-10 w-7 object-cover rounded shrink-0 shadow-2xs" />
+                      <img src={resolveAssetUrl(pin.imageUrl)} alt={pin.title} className="h-10 w-7 object-cover rounded shrink-0 shadow-2xs" />
                     ) : (
                       <div className="h-10 w-7 bg-slate-200 dark:bg-slate-800 rounded shrink-0" />
                     )}

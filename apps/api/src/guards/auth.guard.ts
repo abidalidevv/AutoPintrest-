@@ -15,7 +15,9 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Authentication required. Missing session cookie or Bearer token.');
     }
 
-    const session = await this.authService.validateSession(token);
+    const session = this.authService.validateSessionAsync
+      ? await this.authService.validateSessionAsync(token)
+      : await this.authService.validateSession(token);
     request.user = {
       id: session.userId,
       email: session.email,

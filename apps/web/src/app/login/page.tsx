@@ -103,8 +103,11 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
-          <p className="text-[11px] text-slate-400">
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-center space-y-1">
+          <p className="text-[11px] text-slate-500">
+            Default local operator: <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">owner@pinpilot.local</code>
+          </p>
+          <p className="text-[10px] text-slate-400">
             Self-hosted private deployment • Direct PostgreSQL persistence
           </p>
         </div>

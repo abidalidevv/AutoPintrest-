@@ -1,3 +1,4 @@
+import '@pinpilot/config';
 import { WorkerEngine } from './worker-engine.js';
 import { GenerationProcessor } from './generation-processor.js';
 import { PublishingProcessor } from './publishing-processor.js';

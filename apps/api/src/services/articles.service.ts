@@ -3,12 +3,13 @@ import crypto from 'crypto';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
 import { CreateArticleDto } from '../dto/article.dto.js';
+import { BulkTopicIdeator } from '@pinpilot/ai';
 
 @Injectable()
 export class ArticlesService {
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly auditService: AuditService,
+    private readonly prisma: PrismaService = new PrismaService(),
+    private readonly auditService: AuditService = new AuditService(prisma),
   ) {}
 
   async findByUser(userId: string, websiteId?: string, limit = 50, offset = 0) {
@@ -20,7 +21,7 @@ export class ArticlesService {
       },
       include: {
         website: { select: { id: true, name: true, domain: true } },
-        _count: { select: { creatives: true } },
+        _count: { select: { creatives: true, analyses: true } },
       },
       orderBy: { createdAt: 'desc' },
       take: Math.min(limit, 100),
@@ -39,6 +40,7 @@ export class ArticlesService {
       data: articles.map((a) => ({
         ...a,
         creativesCount: a._count.creatives,
+        analysesCount: a._count.analyses,
       })),
       total,
     };
@@ -116,5 +118,83 @@ export class ArticlesService {
     });
 
     return article;
+  }
+
+  /**
+   * Performs semantic analysis and generates distinct Pinterest Pin concepts persisted in PostgreSQL.
+   */
+  async analyzeArticle(id: string, userId: string) {
+    const article = await this.findById(id, userId);
+
+    const provider = (process.env.DEFAULT_TEXT_PROVIDER === 'openai' ? 'openai' : 'gemini') as 'openai' | 'gemini';
+    const ideator = new BulkTopicIdeator(provider);
+    const seedKeywords = [
+      ...(article.tags || []),
+      ...(article.categories || []),
+    ].slice(0, 6);
+
+    const ideation = await ideator.generateConcepts({
+      topicBrief: `${article.title}${article.excerpt ? ` — ${article.excerpt}` : ''}`,
+      nicheName: article.website?.name || 'Lifestyle',
+      targetKeywords: seedKeywords,
+      destinationUrl: article.canonicalUrl,
+      count: 5,
+      provider,
+      concurrency: 2,
+    });
+
+    const primaryKeywords = Array.from(
+      new Set([
+        ...seedKeywords,
+        ...ideation.concepts.flatMap((c) => c.keywords || []),
+      ]),
+    ).slice(0, 8);
+
+    const analysis = await this.prisma.articleAnalysis.create({
+      data: {
+        articleId: article.id,
+        mainTopic: article.title,
+        searchIntent: 'Inspirational & Informational Discovery',
+        audience: 'Pinterest visual planners and high-intent blog readers',
+        articleSummary: article.excerpt || article.content.slice(0, 320),
+        keyPoints: article.categories.length > 0 ? article.categories : ['Actionable Guide', 'Visual Tutorial'],
+        primaryKeywords,
+        secondaryKeywords: ideation.concepts.map((c) => c.angle).slice(0, 5),
+        contentAngles: ideation.concepts as any,
+        claimsToVerify: [],
+        recommendedBoard: article.categories[0] || article.website?.name || 'Featured Ideas',
+        rawJson: { provider, concepts: ideation.concepts, costUsd: ideation.totalTokenCostUsd } as any,
+        provider,
+        model: ideation.concepts[0]?.angle ? `${provider}-concept-engine` : 'semantic-fallback',
+        concepts: {
+          create: ideation.concepts.map((concept) => ({
+            angleType: concept.angle || 'listicle',
+            headline: concept.overlayHeadline || concept.title,
+            conceptHook: concept.description,
+            targetKeywords: concept.keywords || [],
+            visualSuggestion: concept.visualSuggestion || article.featuredImage || null,
+          })),
+        },
+      },
+      include: { concepts: true },
+    });
+
+    await this.auditService?.logAction({
+      userId,
+      action: 'ARTICLE_ANALYZED',
+      resourceType: 'ARTICLE',
+      resourceId: article.id,
+      diffJson: { analysisId: analysis.id, conceptsCount: analysis.concepts.length },
+    });
+
+    return {
+      success: true,
+      articleId: article.id,
+      title: article.title,
+      analysisId: analysis.id,
+      analysis,
+      concepts: analysis.concepts,
+      message: `Semantic analysis complete: ${analysis.concepts.length} distinct Pinterest Pin concepts created.`,
+    };
   }
 }

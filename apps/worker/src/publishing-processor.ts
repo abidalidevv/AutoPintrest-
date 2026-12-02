@@ -1,5 +1,6 @@
 import { Worker, Job } from 'bullmq';
 import crypto from 'node:crypto';
+import { Redis } from 'ioredis';
 import { prisma, PinStatus, JobStatus, AccessTier } from '@pinpilot/database';
 import { EncryptionService } from '@pinpilot/shared';
 import { PinterestClient, PinterestApiError, globalCircuitBreaker } from '@pinpilot/integrations';
@@ -7,6 +8,7 @@ import { buildTrackedUrl } from '@pinpilot/analytics';
 import { getRedisConnection } from './generation-processor.js';
 
 export const PUBLISHING_QUEUE_NAME = 'pin-publishing';
+const PUBLISHING_PAUSED_REDIS_KEY = 'pinpilot:publishing_paused';
 
 export interface PublishingJobData {
   pinId: string;
@@ -87,9 +89,28 @@ export class PublishingProcessor {
     }
   }
 
+  private async isGloballyPaused(): Promise<boolean> {
+    if (process.env.NODE_ENV === 'test') return false;
+    let redis: Redis | undefined;
+    try {
+      redis = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 800 });
+      await redis.connect();
+      return (await redis.get(PUBLISHING_PAUSED_REDIS_KEY)) === 'true';
+    } catch {
+      return false;
+    } finally {
+      if (redis) await redis.quit().catch(() => {});
+    }
+  }
+
   private async processPublishJob(job: Job<PublishingJobData>) {
     const { pinId, userId, accountId } = job.data;
     const startTime = Date.now();
+
+    if (await this.isGloballyPaused()) {
+      console.warn(`[PublishingWorker] Global publishing PAUSED — delaying job for Pin ${pinId}.`);
+      throw new Error('Global publishing paused by operator');
+    }
 
     const pin = await prisma.pin.findUnique({
       where: { id: pinId },

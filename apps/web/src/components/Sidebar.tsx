@@ -26,6 +26,7 @@ import {
 
 import { useQuery } from '@tanstack/react-query';
 import { creativesApi } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
 
 const NAV_ITEMS = [
   { name: 'Overview', href: '/', icon: LayoutDashboard },
@@ -48,10 +49,12 @@ const NAV_ITEMS = [
 export function Sidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
+  const { isAuthenticated } = useAuth();
 
   const { data: pendingCreatives } = useQuery({
     queryKey: ['creatives', 'pending-count'],
     queryFn: () => creativesApi.list({ status: 'DRAFT' }),
+    enabled: isAuthenticated,
     staleTime: 30000,
   });
 

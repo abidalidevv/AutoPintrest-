@@ -1,14 +1,20 @@
 import { Worker, Job, Queue } from 'bullmq';
 import { prisma, PinStatus, BatchStatus } from '@pinpilot/database';
 import { BulkTopicIdeator, evaluateQualityGate, GeneratedConcept, stockPhotoService } from '@pinpilot/ai';
+import { loadRootEnv, resolveUploadsDir } from '@pinpilot/config';
 import { renderPinToFile, PIN_TEMPLATES } from '@pinpilot/pin-render';
+import { Redis } from 'ioredis';
 import path from 'node:path';
 import crypto from 'node:crypto';
+
+loadRootEnv();
+const RUNTIME_SETTINGS_REDIS_KEY = 'pinpilot:runtime_settings';
 
 export interface GenerationJobData {
   batchId: string;
   campaignId: string;
   userId: string;
+  articleId?: string;
   topicBrief: string;
   nicheName: string;
   targetAudience?: string;
@@ -96,6 +102,41 @@ export class GenerationProcessor {
     });
 
     try {
+      // Reload runtime stock/render settings synced by API SettingsService if available
+      let runtimeImageSource: string = process.env.DEFAULT_IMAGE_SOURCE || 'auto';
+      let runtimeMaxRenders = parseInt(process.env.MAX_CONCURRENT_RENDERS || '3', 10);
+      if (process.env.NODE_ENV !== 'test') {
+        let redis: Redis | undefined;
+        try {
+          redis = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 800 });
+          await redis.connect();
+          const rawSettings = await redis.get(RUNTIME_SETTINGS_REDIS_KEY);
+          if (rawSettings) {
+            const parsed = JSON.parse(rawSettings);
+            stockPhotoService.updateCredentials({
+              pexelsApiKey: parsed.pexelsApiKey,
+              unsplashAccessKey: parsed.unsplashAccessKey,
+              pixabayApiKey: parsed.pixabayApiKey,
+              flickrApiKey: parsed.flickrApiKey,
+              freepikApiKey: parsed.freepikApiKey,
+              preferredProvider: parsed.preferredStockProvider,
+              parallelSearchEnabled: parsed.parallelStockSearch,
+              cacheTtlMinutes: parsed.stockCacheTtlMinutes,
+            });
+            if (typeof parsed.maxConcurrentRenders === 'number') {
+              runtimeMaxRenders = parsed.maxConcurrentRenders;
+            }
+            if (typeof parsed.defaultImageSource === 'string') {
+              runtimeImageSource = parsed.defaultImageSource;
+            }
+          }
+        } catch {
+          // Ignore Redis fallback errors so tests/offline runs proceed smoothly
+        } finally {
+          if (redis) await redis.quit().catch(() => {});
+        }
+      }
+
       // 2. Synthesize concepts using AI engine
       const ideator = new BulkTopicIdeator(data.provider || 'openai');
       const ideationResult = await ideator.generateConcepts({
@@ -114,10 +155,10 @@ export class GenerationProcessor {
       let generatedCount = 0;
       let failedCount = 0;
 
-      // Base public uploads path for 1000x1500 PNG storage
-      const storageDir = path.resolve(process.cwd(), 'apps/api/public/uploads/creatives', batchId);
+      // Base public uploads path for 1000x1500 PNG storage (canonical monorepo path)
+      const storageDir = path.join(resolveUploadsDir(), 'creatives', batchId);
       const usedPhotoUrls = new Set<string>();
-      const renderConcurrency = Math.min(Math.max(parseInt(process.env.MAX_CONCURRENT_RENDERS || '3', 10), 1), 6);
+      const renderConcurrency = Math.min(Math.max(runtimeMaxRenders || 3, 1), 6);
 
       // 3. Process concepts with controlled Sharp rendering concurrency and photo deduplication
       for (let i = 0; i < concepts.length; i += renderConcurrency) {
@@ -139,7 +180,7 @@ export class GenerationProcessor {
                 ? concept.visualSuggestion
                 : undefined;
 
-              if (!bgImageUrl) {
+              if (!bgImageUrl && runtimeImageSource !== 'ai') {
                 try {
                   const stock = await stockPhotoService.getBestPortraitPhoto(
                     concept.keywords?.[0] || concept.title || data.topicBrief,
@@ -191,6 +232,7 @@ export class GenerationProcessor {
               await prisma.pinCreative.create({
                 data: {
                   id: creativeId,
+                  articleId: data.articleId || null,
                   campaignId,
                   batchId,
                   title: concept.title,

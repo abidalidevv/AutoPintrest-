@@ -17,6 +17,11 @@ export class CreateNicheDto {
   @IsString()
   audienceProfile?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  targetAudience?: string;
+
   @ApiPropertyOptional({ default: 'US' })
   @IsOptional()
   @IsString()
@@ -33,15 +38,31 @@ export class CreateNicheDto {
   @IsString({ each: true })
   keywordSeeds?: string[] = [];
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  keywords?: string[];
+
   @ApiPropertyOptional({ example: 'Warm, educational, encouraging' })
   @IsOptional()
   @IsString()
   brandVoice?: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  toneOfVoice?: string;
+
   @ApiPropertyOptional({ example: 'Rustic, high contrast, warm lighting' })
   @IsOptional()
   @IsString()
   visualStyle?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  suggestedBoardName?: string;
 
   @ApiPropertyOptional({ example: ['commercial yeast', 'store bought bread'] })
   @IsOptional()
@@ -69,6 +90,11 @@ export class UpdateNicheDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  targetAudience?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
   targetCountry?: string;
 
   @ApiPropertyOptional()
@@ -84,13 +110,29 @@ export class UpdateNicheDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  keywords?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
   brandVoice?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  toneOfVoice?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
   visualStyle?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  suggestedBoardName?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -5,11 +5,14 @@ import {
   Delete,
   Param,
   Body,
+  Query,
+  Res,
   UseGuards,
   BadRequestException,
   Inject,
   Optional,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { AuthGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
@@ -20,7 +23,6 @@ import { AuditService } from '../services/audit.service.js';
 
 @ApiTags('Pinterest Integration')
 @Controller('integrations/pinterest')
-@UseGuards(AuthGuard)
 @ApiCookieAuth()
 @ApiBearerAuth()
 export class PinterestController {
@@ -44,12 +46,14 @@ export class PinterestController {
   }
 
   @Get('status')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Get Pinterest integration health and tier status for authenticated user' })
   async getStatus(@CurrentUser() user: AuthenticatedUser) {
     return this.service.getStatus(user.id);
   }
 
   @Get('connect')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Generate OAuth 2.0 authorization URL with cryptographically secure state' })
   connect(@CurrentUser() user: AuthenticatedUser) {
     const { authorizationUrl, state, redirectUri } = this.service.generateOAuthUrl(user?.id || 'anonymous');
@@ -61,7 +65,24 @@ export class PinterestController {
     };
   }
 
+  @Get('callback')
+  @ApiOperation({ summary: 'Forward Pinterest OAuth browser GET redirect to web frontend handler' })
+  forwardOAuthRedirect(
+    @Res() res: Response,
+    @Query('code') code?: string,
+    @Query('state') state?: string,
+    @Query('error') error?: string,
+  ) {
+    const appUrl = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const params = new URLSearchParams();
+    if (code) params.set('code', code);
+    if (state) params.set('state', state);
+    if (error) params.set('error', error);
+    return res.redirect(`${appUrl}/pinterest${params.toString() ? `?${params.toString()}` : ''}`);
+  }
+
   @Post('callback')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Exchange Pinterest OAuth authorization code for encrypted tokens' })
   async handleCallback(
     @Body() body: PinterestCallbackDto,
@@ -71,6 +92,7 @@ export class PinterestController {
   }
 
   @Get('accounts')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'List all authorized Pinterest accounts for tenant' })
   async listAccounts(@CurrentUser() user: AuthenticatedUser) {
     const accounts = await this.service.listAccounts(user.id);
@@ -82,6 +104,7 @@ export class PinterestController {
   }
 
   @Post('accounts/:id/sync-boards')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Sync external Pinterest boards for a specific account' })
   async syncBoardsForAccount(
     @Param('id') accountId: string,
@@ -96,6 +119,7 @@ export class PinterestController {
   }
 
   @Post('sync-boards')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Sync external Pinterest boards for the primary account' })
   async syncBoards(@CurrentUser() user: AuthenticatedUser) {
     const accounts = await this.service.listAccounts(user.id);
@@ -111,6 +135,7 @@ export class PinterestController {
   }
 
   @Delete('accounts/:id')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Disconnect an authorized Pinterest account and wipe stored credentials' })
   async disconnectAccount(
     @Param('id') accountId: string,
@@ -120,6 +145,7 @@ export class PinterestController {
   }
 
   @Post('accounts/:id/disconnect')
+  @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Disconnect an authorized Pinterest account (POST alias)' })
   async disconnectAccountPost(
     @Param('id') accountId: string,

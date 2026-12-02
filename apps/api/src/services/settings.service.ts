@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { stockPhotoService, EngineTelemetry } from '@pinpilot/ai';
+import { loadRootEnv, resolveRootEnvPath } from '@pinpilot/config';
+import { Redis } from 'ioredis';
 import { UpdateSettingsDto, TestStockProviderDto } from '../dto/settings.dto.js';
 import fs from 'node:fs/promises';
-import path from 'node:path';
+
+export const RUNTIME_SETTINGS_REDIS_KEY = 'pinpilot:runtime_settings';
 
 export interface ProviderMeta {
   source: string;
@@ -45,6 +48,23 @@ export class SettingsService {
   };
 
   constructor() {
+    loadRootEnv();
+    this.runtimeConfig = {
+      dryRun: process.env.DRY_RUN_DEFAULT !== 'false',
+      monthlyBudget: parseFloat(process.env.MONTHLY_AI_BUDGET_USD || '50.00'),
+      defaultTextProvider: process.env.DEFAULT_TEXT_PROVIDER || 'gemini',
+      defaultImageSource: (process.env.DEFAULT_IMAGE_SOURCE as any) || 'auto',
+      preferredStockProvider: (process.env.STOCK_PHOTO_PROVIDER as any) || 'auto',
+      pexelsApiKey: process.env.PEXELS_API_KEY || '',
+      unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY || '',
+      pixabayApiKey: process.env.PIXABAY_API_KEY || '',
+      flickrApiKey: process.env.FLICKR_API_KEY || '',
+      freepikApiKey: process.env.FREEPIK_API_KEY || '',
+      maxConcurrentRenders: parseInt(process.env.MAX_CONCURRENT_RENDERS || '3', 10),
+      stockCacheTtlMinutes: parseInt(process.env.STOCK_CACHE_TTL_MINUTES || '720', 10),
+      parallelStockSearch: process.env.PARALLEL_STOCK_SEARCH !== 'false',
+    };
+
     // Sync credentials to stock photo service
     stockPhotoService.updateCredentials({
       pexelsApiKey: this.runtimeConfig.pexelsApiKey,
@@ -224,10 +244,33 @@ export class SettingsService {
       cacheTtlMinutes: this.runtimeConfig.stockCacheTtlMinutes,
     });
 
-    // Persist to .env if possible
+    // Persist to .env and sync to Redis for worker process if possible
     await this.persistToEnv();
+    await this.syncToRedis();
 
     return this.getSettings();
+  }
+
+  private async syncToRedis(): Promise<void> {
+    if (process.env.NODE_ENV === 'test') return;
+    let redis: Redis | undefined;
+    try {
+      redis = new Redis({
+        host: process.env.REDIS_HOST || 'localhost',
+        port: parseInt(process.env.REDIS_PORT || '6379', 10),
+        lazyConnect: true,
+        maxRetriesPerRequest: 1,
+        connectTimeout: 1000,
+      });
+      await redis.connect();
+      await redis.set(RUNTIME_SETTINGS_REDIS_KEY, JSON.stringify(this.runtimeConfig));
+    } catch {
+      // Redis optional in isolated unit tests
+    } finally {
+      if (redis) {
+        await redis.quit().catch(() => {});
+      }
+    }
   }
 
   async testStockProvider(dto: TestStockProviderDto) {
@@ -251,7 +294,7 @@ export class SettingsService {
 
   private async persistToEnv(): Promise<void> {
     try {
-      const envPath = path.resolve(process.cwd(), '.env');
+      const envPath = resolveRootEnvPath();
       let content = await fs.readFile(envPath, 'utf-8').catch(() => '');
       if (!content) return;
 

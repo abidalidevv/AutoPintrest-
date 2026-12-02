@@ -3,6 +3,14 @@ import { publishingApi, SchedulePinsPayload } from '@/lib/api/publishing.api';
 
 export const PUBLISHING_QUERY_KEY = ['publishing'];
 
+export function usePublishingStatus(enabled = true) {
+  return useQuery({
+    queryKey: [...PUBLISHING_QUERY_KEY, 'status'],
+    queryFn: () => publishingApi.getStatus(),
+    enabled,
+  });
+}
+
 export function usePublishingQueue(params?: { status?: string; page?: number; limit?: number }) {
   return useQuery({
     queryKey: [...PUBLISHING_QUERY_KEY, 'queue', params],

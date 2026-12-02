@@ -6,6 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
 import { PinPublisherService } from './pin-publisher.service.js';
@@ -14,6 +15,7 @@ import { PinStatus, JobStatus } from '@pinpilot/database';
 import { generateExportPack, ExportPinItem } from '@pinpilot/integrations';
 
 export const PUBLISHING_QUEUE_NAME = 'pin-publishing';
+export const PUBLISHING_PAUSED_REDIS_KEY = 'pinpilot:publishing_paused';
 
 export function getRedisConnection() {
   return {
@@ -37,6 +39,43 @@ export class PublishingService {
     return new Queue(PUBLISHING_QUEUE_NAME, {
       connection: getRedisConnection(),
     });
+  }
+
+  private async readPauseStateFromRedis(): Promise<boolean> {
+    if (process.env.NODE_ENV === 'test') return this.isPaused;
+    let redis: Redis | undefined;
+    try {
+      redis = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 800 });
+      await redis.connect();
+      const val = await redis.get(PUBLISHING_PAUSED_REDIS_KEY);
+      if (val !== null) {
+        this.isPaused = val === 'true';
+      }
+    } catch {
+      // Fallback to in-memory state if Redis unreachable
+    } finally {
+      if (redis) await redis.quit().catch(() => {});
+    }
+    return this.isPaused;
+  }
+
+  private async writePauseStateToRedis(paused: boolean): Promise<void> {
+    if (process.env.NODE_ENV === 'test') return;
+    let redis: Redis | undefined;
+    try {
+      redis = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 800 });
+      await redis.connect();
+      await redis.set(PUBLISHING_PAUSED_REDIS_KEY, paused ? 'true' : 'false');
+    } catch {
+      // Fallback safely
+    } finally {
+      if (redis) await redis.quit().catch(() => {});
+    }
+  }
+
+  async getPauseStatus() {
+    const isPausedAll = await this.readPauseStateFromRedis();
+    return { isPausedAll };
   }
 
   /**
@@ -290,8 +329,9 @@ export class PublishingService {
       this.prisma.pin.count({ where: whereClause }),
     ]);
 
+    const isPausedAll = await this.readPauseStateFromRedis();
     return {
-      isPausedAll: this.isPaused,
+      isPausedAll,
       data: pins.map((p) => ({
         id: p.id,
         status: p.status,
@@ -327,8 +367,9 @@ export class PublishingService {
       orderBy: { scheduledFor: 'asc' },
     });
 
+    const isPausedAll = await this.readPauseStateFromRedis();
     return {
-      isPausedAll: this.isPaused,
+      isPausedAll,
       scheduledSlots: pins.map((p) => ({
         id: p.id,
         scheduledFor: p.scheduledFor.toISOString(),
@@ -411,27 +452,33 @@ export class PublishingService {
    * Immediately publishes a scheduled pin.
    */
   async publishNow(pinId: string, userId: string) {
+    const isPausedAll = await this.readPauseStateFromRedis();
+    if (isPausedAll) {
+      throw new BadRequestException('Global publishing is currently paused. Resume publishing before dispatching.');
+    }
     return this.pinPublisherService.publishPin(pinId, userId);
   }
 
   pauseAll(userId: string) {
     this.isPaused = true;
+    void this.writePauseStateToRedis(true);
     this.auditService.logAction({
       userId,
       action: 'PUBLISHING_PAUSE_ALL',
       resourceType: 'PIN',
     });
-    return { success: true, message: 'All scheduled publishing dispatches suspended.' };
+    return { success: true, isPausedAll: true, message: 'All scheduled publishing dispatches suspended.' };
   }
 
   resumeAll(userId: string) {
     this.isPaused = false;
+    void this.writePauseStateToRedis(false);
     this.auditService.logAction({
       userId,
       action: 'PUBLISHING_RESUME_ALL',
       resourceType: 'PIN',
     });
-    return { success: true, message: 'Publishing schedule resumed.' };
+    return { success: true, isPausedAll: false, message: 'Publishing schedule resumed.' };
   }
 
   /**

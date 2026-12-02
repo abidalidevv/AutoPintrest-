@@ -234,15 +234,39 @@ export class CampaignsService {
   async generateBatch(campaignId: string, dto: GenerateBatchDto, userId: string) {
     const campaign = await this.findById(campaignId, userId);
 
-    const destinationUrl = dto.destinationUrl || campaign.destinationUrl || (campaign as any).website?.baseUrl;
+    const resolvedProvider = (dto.provider || process.env.DEFAULT_TEXT_PROVIDER || 'gemini') as 'openai' | 'gemini';
+    let articleContext: { id: string; title: string; canonicalUrl: string; tags: string[] } | null = null;
+    if (dto.articleId) {
+      const article = await this.prisma.article.findUnique({
+        where: { id: dto.articleId },
+        include: { website: { select: { userId: true } } },
+      });
+      if (!article || article.website.userId !== userId) {
+        throw new ForbiddenException('Access denied: Selected article does not belong to your account.');
+      }
+      articleContext = {
+        id: article.id,
+        title: article.title,
+        canonicalUrl: article.canonicalUrl,
+        tags: article.tags || [],
+      };
+    }
+
+    const destinationUrl =
+      dto.destinationUrl ||
+      articleContext?.canonicalUrl ||
+      campaign.destinationUrl ||
+      (campaign as any).website?.baseUrl;
     if (!destinationUrl) {
       throw new BadRequestException('Destination URL is required for creative generation.');
     }
 
-    const topicBrief = dto.topicBrief || campaign.topicBrief || campaign.name;
+    const topicBrief = dto.topicBrief || articleContext?.title || campaign.topicBrief || campaign.name;
     const targetKeywords = (dto.targetKeywords && dto.targetKeywords.length > 0)
       ? dto.targetKeywords
-      : (campaign.targetKeywords || []);
+      : articleContext?.tags?.length
+        ? articleContext.tags
+        : (campaign.targetKeywords || []);
 
     // 1. Create GenerationBatch record in PostgreSQL
     const batch = await this.prisma.generationBatch.create({
@@ -254,7 +278,7 @@ export class CampaignsService {
         destinationUrl,
         requestedCount: dto.count,
         status: BatchStatus.QUEUED,
-        provider: dto.provider || 'openai',
+        provider: resolvedProvider,
       },
     });
 
@@ -271,6 +295,7 @@ export class CampaignsService {
         batchId: batch.id,
         campaignId,
         userId,
+        articleId: articleContext?.id,
         topicBrief,
         nicheName: (campaign as any).niche?.name || (campaign as any).nicheName || 'General',
         targetAudience: campaign.audienceInstructions || undefined,
@@ -281,7 +306,7 @@ export class CampaignsService {
         brandLogoUrl: campaign.brandLogoUrl || undefined,
         visualStyle: campaign.visualStyle || undefined,
         requestedCount: dto.count,
-        provider: dto.provider || 'openai',
+        provider: resolvedProvider,
         concurrency: dto.concurrency || 3,
         qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
       });
@@ -346,13 +371,15 @@ export class CampaignsService {
   async update(id: string, data: UpdateCampaignDto, userId: string) {
     await this.findById(id, userId); // Ownership enforcement
 
+    const dailyPinCap = data.dailyPinCap ?? data.dailyPinBudget;
+
     const updated = await this.prisma.campaign.update({
       where: { id },
       data: {
         ...(data.name ? { name: data.name.trim() } : {}),
         ...(data.approvalMode ? { approvalMode: data.approvalMode } : {}),
         ...(data.qualityThreshold !== undefined ? { qualityThreshold: data.qualityThreshold } : {}),
-        ...(data.dailyPinCap !== undefined ? { dailyPinCap: data.dailyPinCap } : {}),
+        ...(dailyPinCap !== undefined ? { dailyPinCap } : {}),
         ...(data.creativeCount !== undefined ? { creativeCount: data.creativeCount } : {}),
         ...(data.utmTemplate !== undefined ? { utmTemplate: data.utmTemplate } : {}),
         ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),

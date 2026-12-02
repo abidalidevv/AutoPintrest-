@@ -19,14 +19,26 @@ import {
   useBulkActionCreatives,
 } from '@/hooks';
 import { LoadingState, ErrorState } from '@/components/StatusStates';
+import { resolveAssetUrl } from '@/lib/api-client';
 
 export default function ReviewQueuePage() {
   const {
-    data: creativesRes,
-    isLoading,
-    error,
-    refetch,
+    data: draftsRes,
+    isLoading: isDraftsLoading,
+    error: draftsError,
+    refetch: refetchDrafts,
   } = useCreatives({ status: 'DRAFT' });
+  const {
+    data: needsReviewRes,
+    isLoading: isNeedsReviewLoading,
+    refetch: refetchNeedsReview,
+  } = useCreatives({ status: 'NEEDS_REVIEW' });
+
+  const isLoading = isDraftsLoading || isNeedsReviewLoading;
+  const error = draftsError;
+  const refetch = async () => {
+    await Promise.all([refetchDrafts(), refetchNeedsReview()]);
+  };
 
   const approveMutation = useApproveCreative();
   const rejectMutation = useRejectCreative();
@@ -34,7 +46,12 @@ export default function ReviewQueuePage() {
 
   const [currentIndex, setCurrentIndex] = useState(0);
 
-  const pendingCreatives = creativesRes?.data ?? [];
+  const pendingCreatives = [
+    ...(draftsRes?.data ?? []),
+    ...(needsReviewRes?.data ?? []).filter(
+      (n) => !(draftsRes?.data ?? []).some((d) => d.id === n.id),
+    ),
+  ];
   const active = pendingCreatives[currentIndex] || pendingCreatives[0];
 
   const handleApprove = async (id: string) => {
@@ -190,7 +207,7 @@ export default function ReviewQueuePage() {
         <div className="md:col-span-5 flex flex-col items-center">
           <div className="relative aspect-[2/3] w-full max-w-sm rounded-xl overflow-hidden border border-slate-200 shadow-xl dark:border-slate-800 bg-slate-100 dark:bg-slate-800">
             {active.imageUrl ? (
-              <img src={active.imageUrl} alt={active.title} className="h-full w-full object-cover" />
+              <img src={resolveAssetUrl(active.imageUrl)} alt={active.title} className="h-full w-full object-cover" />
             ) : (
               <div className="h-full w-full flex items-center justify-center text-xs text-slate-400 font-bold">
                 2:3 PIN PREVIEW

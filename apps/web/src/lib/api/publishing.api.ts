@@ -68,6 +68,10 @@ export interface SchedulePinsPayload {
 }
 
 export const publishingApi = {
+  getStatus: async (): Promise<{ isPausedAll: boolean }> => {
+    return http.get<{ isPausedAll: boolean }>('/publishing/status');
+  },
+
   getQueue: async (params?: { status?: string; page?: number; limit?: number }): Promise<PublishingQueueResponse> => {
     return http.get<PublishingQueueResponse>('/publishing/queue', { params });
   },
@@ -110,12 +114,12 @@ export const publishingApi = {
     }>(`/publishing/${pinId}/publish-now`);
   },
 
-  pauseAll: async (): Promise<{ success: boolean; message: string }> => {
-    return http.post<{ success: boolean; message: string }>('/publishing/pause-all');
+  pauseAll: async (): Promise<{ success: boolean; isPausedAll?: boolean; message: string }> => {
+    return http.post<{ success: boolean; isPausedAll?: boolean; message: string }>('/publishing/pause-all');
   },
 
-  resumeAll: async (): Promise<{ success: boolean; message: string }> => {
-    return http.post<{ success: boolean; message: string }>('/publishing/resume-all');
+  resumeAll: async (): Promise<{ success: boolean; isPausedAll?: boolean; message: string }> => {
+    return http.post<{ success: boolean; isPausedAll?: boolean; message: string }>('/publishing/resume-all');
   },
 
   exportPack: async (pinIds?: string[]): Promise<{

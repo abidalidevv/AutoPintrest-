@@ -1,4 +1,5 @@
-import { IsString, IsNotEmpty, IsUrl, IsEnum, IsOptional, IsInt, Min, Max } from 'class-validator';
+import { IsString, IsNotEmpty, IsUrl, IsEnum, IsOptional, IsInt, Min, Max, IsBoolean } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PlatformType } from '@pinpilot/database';
 
@@ -8,10 +9,10 @@ export class CreateWebsiteDto {
   @IsNotEmpty()
   name!: string;
 
-  @ApiProperty({ example: 'mysourdough.com' })
+  @ApiPropertyOptional({ example: 'mysourdough.com' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  domain!: string;
+  domain?: string;
 
   @ApiProperty({ example: 'https://mysourdough.com' })
   @IsUrl({ require_tld: false }, { message: 'baseUrl must be a valid URL' })
@@ -26,6 +27,11 @@ export class CreateWebsiteDto {
   @IsOptional()
   @IsUrl({ require_tld: false })
   rssUrl?: string;
+
+  @ApiPropertyOptional({ example: 'https://mysourdough.com/feed' })
+  @IsOptional()
+  @IsUrl({ require_tld: false })
+  feedUrl?: string;
 
   @ApiPropertyOptional({ example: 'https://mysourdough.com/sitemap.xml' })
   @IsOptional()
@@ -54,10 +60,29 @@ export class CreateWebsiteDto {
 
   @ApiPropertyOptional({ default: 60 })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(15)
   @Max(1440)
   importFrequencyMin?: number = 60;
+
+  @ApiPropertyOptional({ default: 60 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(15)
+  @Max(1440)
+  scrapeFrequencyMinutes?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  trackingPrefix?: string;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }
 
 export class UpdateWebsiteDto {
@@ -108,8 +133,34 @@ export class UpdateWebsiteDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @IsUrl({ require_tld: false })
+  feedUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
   @IsInt()
+  @Min(15)
+  @Max(1440)
   importFrequencyMin?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(15)
+  @Max(1440)
+  scrapeFrequencyMinutes?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  trackingPrefix?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }
 
 export class ImportArticleUrlDto {

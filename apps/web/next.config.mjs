@@ -11,12 +11,15 @@ const nextConfig = {
     ],
   },
   async rewrites() {
+    const backendOrigin = (process.env.API_URL || 'http://localhost:4000').replace(/\/api\/v1\/?$/, '');
     return [
       {
+        source: '/uploads/:path*',
+        destination: `${backendOrigin}/uploads/:path*`,
+      },
+      {
         source: '/api/:path*',
-        destination: process.env.API_URL
-          ? `${process.env.API_URL}/:path*`
-          : 'http://localhost:4000/:path*',
+        destination: `${backendOrigin}/api/:path*`,
       },
     ];
   },

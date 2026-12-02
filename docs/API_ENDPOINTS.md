@@ -1,7 +1,7 @@
 # PinPilot AI — REST API Endpoints Specification
 
 **Version:** 2.0  
-**Status:** M0 Architectural Baseline  
+**Status:** Verified Live API Specification (M1–M8)  
 **Base URL:** `/api/v1`  
 **Authentication Scheme:** Secure Session Cookie (`pinpilot_session`, HTTP-Only, SameSite=Lax, Secure)  
 **Error Standard:** RFC 7807 Problem Details (`application/problem+json`)
@@ -53,7 +53,7 @@
   ```json
   {
     "email": "owner@pinpilot.local",
-    "password": "StrongPassword!2026"
+    "password": "OwnerSecret2026!"
   }
   ```
 - **Response (200 OK):**
@@ -268,8 +268,11 @@
 ### `POST /publishing/:id/publish-now`
 - **Description:** Bypasses scheduled time to execute an immediate publish attempt through the worker.
 
-### `POST /publishing/pause-all` | `POST /publishing/resume-all`
-- **Description:** Global circuit controls to halt or resume all worker publishing operations.
+### `GET /publishing/status` | `POST /publishing/pause-all` | `POST /publishing/resume-all`
+- **Description:** Reads or toggles the Redis-backed global pause switch synced across both API and Worker processes.
+
+### `GET /automation-rules` | `POST /automation-rules` | `POST /automation-rules/:id/toggle` | `POST /automation-rules/:id/run` | `DELETE /automation-rules/:id`
+- **Description:** Full automation rule management and manual rule evaluation against campaign creative quality scores.
 
 ### `POST /publishing/export-pack`
 - **Description:** Generates a downloadable ZIP containing high-resolution rendered PNGs and a matching Pinterest bulk-upload CSV for manual or trial-mode scheduling.

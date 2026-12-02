@@ -73,6 +73,7 @@ export interface CreateCampaignInput {
 
 export interface GenerateBatchInput {
   count: number;
+  articleId?: string;
   topicBrief?: string;
   targetKeywords?: string[];
   destinationUrl?: string;

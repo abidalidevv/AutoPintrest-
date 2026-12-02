@@ -25,6 +25,7 @@ import {
   ChevronRight,
   ExternalLink,
   SlidersHorizontal,
+  Calendar,
 } from 'lucide-react';
 import {
   useCreatives,
@@ -39,11 +40,12 @@ import {
   useBulkActionCreatives,
   useCampaigns,
   useNiches,
+  usePinterestAccounts,
+  useSchedulePins,
 } from '@/hooks';
+import { resolveAssetUrl } from '@/lib/api-client';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 import { PinStatus, PinCreative } from '@/lib/api/creatives.api';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
 export default function CreativesPage() {
   // Query & Filter State
@@ -85,9 +87,11 @@ export default function CreativesPage() {
 
   const { data: campaignsRes } = useCampaigns();
   const { data: nichesRes } = useNiches();
+  const { data: pinterestAccountsRes } = usePinterestAccounts();
 
   const campaigns = campaignsRes?.data ?? [];
   const niches = nichesRes?.data ?? [];
+  const pinterestAccounts = pinterestAccountsRes?.data ?? [];
 
   // Mutations
   const approveMutation = useApproveCreative();
@@ -99,6 +103,16 @@ export default function CreativesPage() {
   const updateMutation = useUpdateCreative();
   const bulkSelectMutation = useBulkSelectCreatives();
   const bulkActionMutation = useBulkActionCreatives();
+  const schedulePinsMutation = useSchedulePins();
+
+  // Schedule Modal State
+  const [scheduleCreativeIds, setScheduleCreativeIds] = useState<string[] | null>(null);
+  const [scheduleAccountId, setScheduleAccountId] = useState('');
+  const [scheduleBoardId, setScheduleBoardId] = useState('');
+  const [scheduleDateTime, setScheduleDateTime] = useState('');
+  const [scheduleIntervalMin, setScheduleIntervalMin] = useState(60);
+  const [schedulePublishNow, setSchedulePublishNow] = useState(false);
+  const [scheduleFeedback, setScheduleFeedback] = useState<string | null>(null);
 
   const creatives = creativesRes?.data ?? [];
   const total = creativesRes?.total ?? 0;
@@ -183,13 +197,62 @@ export default function CreativesPage() {
   };
 
   const getFullImageUrl = (url?: string | null) => {
-    if (!url) return null;
-    if (url.startsWith('http://') || url.startsWith('https://')) return url;
-    return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
+    const resolved = resolveAssetUrl(url);
+    return resolved || null;
+  };
+
+  const openScheduleModal = (ids: string[]) => {
+    const defaultAcc = pinterestAccounts[0];
+    setScheduleAccountId(defaultAcc?.id || '');
+    setScheduleBoardId(defaultAcc?.boards?.[0]?.id || '');
+    const inFiveMins = new Date(Date.now() + 5 * 60 * 1000);
+    const localIso = new Date(inFiveMins.getTime() - inFiveMins.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+    setScheduleDateTime(localIso);
+    setScheduleIntervalMin(60);
+    setSchedulePublishNow(false);
+    setScheduleCreativeIds(ids);
+  };
+
+  const handleScheduleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scheduleCreativeIds || scheduleCreativeIds.length === 0) return;
+    if (!scheduleAccountId || !scheduleBoardId) {
+      alert('Please select a connected Pinterest account and destination board first.');
+      return;
+    }
+    try {
+      const res = await schedulePinsMutation.mutateAsync({
+        creativeIds: scheduleCreativeIds,
+        accountId: scheduleAccountId,
+        boardId: scheduleBoardId,
+        scheduledFor: schedulePublishNow ? undefined : new Date(scheduleDateTime).toISOString(),
+        intervalMinutes: Number(scheduleIntervalMin),
+        publishNow: schedulePublishNow,
+      });
+      setScheduleCreativeIds(null);
+      setSelectedIds([]);
+      setScheduleFeedback(res.message || `Scheduled ${res.count} Pin(s) into Publishing Queue!`);
+      setTimeout(() => setScheduleFeedback(null), 6000);
+    } catch (err: any) {
+      alert(`Scheduling failed: ${err?.message || 'Only SELECTED or APPROVED creatives can be scheduled.'}`);
+    }
   };
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
+      {scheduleFeedback && (
+        <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs dark:bg-emerald-950/40 dark:border-emerald-900 dark:text-emerald-300">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{scheduleFeedback}</span>
+          </div>
+          <Link href="/queue" className="font-bold underline hover:text-emerald-900">
+            Open Publishing Queue &rarr;
+          </Link>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -401,6 +464,13 @@ export default function CreativesPage() {
                 className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition"
               >
                 Approve
+              </button>
+              <button
+                onClick={() => openScheduleModal(selectedIds)}
+                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-600 text-white hover:bg-rose-700 transition shadow-sm flex items-center gap-1 cursor-pointer"
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                Schedule ({selectedIds.length})
               </button>
               <button
                 onClick={() => handleBulkAction('REGENERATE')}
@@ -828,6 +898,19 @@ export default function CreativesPage() {
                       />
                     </div>
 
+                    <div>
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                        Alt Text (Accessibility &amp; SEO)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Describe image composition for screen readers..."
+                        value={editAlt}
+                        onChange={(e) => setEditAlt(e.target.value)}
+                        className="w-full text-xs p-2 rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      />
+                    </div>
+
                     <button
                       onClick={handleSaveMetadata}
                       disabled={updateMutation.isPending}
@@ -962,9 +1045,155 @@ export default function CreativesPage() {
                       Archive
                     </button>
                   </div>
+                  {(inspectCreative.status === 'SELECTED' || inspectCreative.status === 'APPROVED') && (
+                    <button
+                      onClick={() => {
+                        const targetId = inspectCreative.id;
+                        setInspectCreative(null);
+                        openScheduleModal([targetId]);
+                      }}
+                      className="w-full py-2 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                    >
+                      <Calendar className="h-4 w-4" />
+                      Schedule Pin to Pinterest Board
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* SCHEDULE TO PINTEREST MODAL */}
+      {scheduleCreativeIds && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Calendar className="h-5 w-5 text-rose-600" />
+                Schedule {scheduleCreativeIds.length} Pin(s) to Pinterest
+              </h3>
+              <button
+                onClick={() => setScheduleCreativeIds(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {pinterestAccounts.length === 0 ? (
+              <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs space-y-2">
+                <p className="font-semibold">No Pinterest Account Connected</p>
+                <p>Connect an authorized Pinterest account and sync boards before scheduling Pins.</p>
+                <Link
+                  href="/pinterest"
+                  className="inline-block px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold"
+                >
+                  Connect Pinterest Account
+                </Link>
+              </div>
+            ) : (
+              <form onSubmit={handleScheduleSubmit} className="space-y-4 text-xs">
+                <div>
+                  <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                    Pinterest Account *
+                  </label>
+                  <select
+                    required
+                    value={scheduleAccountId}
+                    onChange={(e) => {
+                      const accId = e.target.value;
+                      setScheduleAccountId(accId);
+                      const acc = pinterestAccounts.find((a) => a.id === accId);
+                      setScheduleBoardId(acc?.boards?.[0]?.id || '');
+                    }}
+                    className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    {pinterestAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        @{acc.username} ({acc.accessTier})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                    Destination Board *
+                  </label>
+                  <select
+                    required
+                    value={scheduleBoardId}
+                    onChange={(e) => setScheduleBoardId(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    {(pinterestAccounts.find((a) => a.id === scheduleAccountId)?.boards || []).map((board) => (
+                      <option key={board.id} value={board.id}>
+                        {board.name} ({board.privacy})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={schedulePublishNow}
+                    onChange={(e) => setSchedulePublishNow(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  Publish First Pin Immediately
+                </label>
+
+                {!schedulePublishNow && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                        Start Date &amp; Time
+                      </label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={scheduleDateTime}
+                        onChange={(e) => setScheduleDateTime(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                        Spacing (Minutes)
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={1440}
+                        value={scheduleIntervalMin}
+                        onChange={(e) => setScheduleIntervalMin(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleCreativeIds(null)}
+                    className="px-4 py-2 rounded-lg border border-slate-200 font-semibold text-slate-600 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={schedulePinsMutation.isPending || !scheduleBoardId}
+                    className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {schedulePinsMutation.isPending ? 'Scheduling...' : 'Queue for Publishing'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

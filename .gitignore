@@ -42,6 +42,8 @@ packages/database/generated/
 uploads/*
 !uploads/.gitkeep
 !uploads/creatives/.gitkeep
+apps/api/public/uploads/*
+!apps/api/public/uploads/.gitkeep
 
 # TypeScript build info
 *.tsbuildinfo

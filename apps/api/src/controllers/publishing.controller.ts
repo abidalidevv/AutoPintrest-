@@ -97,6 +97,12 @@ export class PublishingController {
     return this.service.publishNow(pinId, user.id);
   }
 
+  @Get('status')
+  @ApiOperation({ summary: 'Get global publishing pause status' })
+  getStatus() {
+    return this.service.getPauseStatus();
+  }
+
   @Post('pause-all')
   @ApiOperation({ summary: 'Global emergency pause on publishing dispatches' })
   pauseAll(@CurrentUser() user: AuthenticatedUser) {

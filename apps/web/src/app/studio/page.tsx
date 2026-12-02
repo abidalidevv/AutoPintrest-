@@ -18,10 +18,15 @@ import {
 import {
   useArticles,
   useCampaigns,
+  useCreateCampaign,
+  useNiches,
   useCreatives,
   useAnalyzeArticle,
+  useGenerateBatch,
+  useCampaignBatches,
   useApproveCreative,
 } from '@/hooks';
+import { resolveAssetUrl } from '@/lib/api-client';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 
 function StudioContent() {
@@ -30,17 +35,25 @@ function StudioContent() {
 
   const { data: articlesRes, isLoading: isArticlesLoading, error: articlesError, refetch: refetchArticles } = useArticles();
   const { data: campaignsRes } = useCampaigns();
+  const { data: nichesRes } = useNiches();
   const { data: creativesRes, refetch: refetchCreatives } = useCreatives();
 
   const analyzeMutation = useAnalyzeArticle();
+  const generateBatchMutation = useGenerateBatch();
+  const createCampaignMutation = useCreateCampaign();
   const approveMutation = useApproveCreative();
 
   const articles = articlesRes?.data ?? [];
   const campaigns = campaignsRes?.data ?? [];
+  const niches = nichesRes?.data ?? [];
   const creatives = creativesRes?.data ?? [];
 
   const [selectedArticleId, setSelectedArticleId] = useState<string>('');
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
+  const [selectedProvider, setSelectedProvider] = useState<'gemini' | 'openai'>('gemini');
   const [conceptCount, setConceptCount] = useState(5);
+  const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
+  const [selectedCreativeId, setSelectedCreativeId] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
@@ -54,21 +67,77 @@ function StudioContent() {
     }
   }, [articles, initialArticleId, selectedArticleId]);
 
-  const activeArticle = articles.find((a) => a.id === selectedArticleId) || articles[0];
-  const activeCreative = creatives.find((c) => c.articleId === selectedArticleId) || creatives[0];
+  useEffect(() => {
+    if (campaigns.length > 0 && !selectedCampaignId) {
+      setSelectedCampaignId(campaigns[0].id);
+    }
+  }, [campaigns, selectedCampaignId]);
 
-  const handleGenerate = async () => {
+  const { data: batchesRes } = useCampaignBatches(selectedCampaignId);
+  const latestBatch = activeBatchId
+    ? batchesRes?.data?.find((b) => b.id === activeBatchId)
+    : batchesRes?.data?.[0];
+
+  useEffect(() => {
+    if (latestBatch?.status === 'COMPLETED' || latestBatch?.status === 'PARTIALLY_FAILED') {
+      void refetchCreatives();
+    }
+  }, [latestBatch?.status, latestBatch?.generatedCount, refetchCreatives]);
+
+  const activeArticle = articles.find((a) => a.id === selectedArticleId) || articles[0];
+  const articleCreatives = creatives.filter((c) => c.articleId === selectedArticleId);
+  const displayCreatives = articleCreatives.length > 0 ? articleCreatives : creatives;
+  const activeCreative =
+    displayCreatives.find((c) => c.id === selectedCreativeId) || displayCreatives[0];
+
+  const handleAnalyzeOnly = async () => {
     if (!selectedArticleId) return;
-    setIsGenerating(true);
     try {
       const res = await analyzeMutation.mutateAsync(selectedArticleId);
-      setFeedbackMessage(
-        res.message || `AI Studio queued ${conceptCount} concepts for '${activeArticle?.title}'.`,
-      );
-      await refetchCreatives();
-      setTimeout(() => setFeedbackMessage(null), 5000);
+      setFeedbackMessage(res.message || `Semantic analysis saved for '${activeArticle?.title}'.`);
+      setTimeout(() => setFeedbackMessage(null), 4000);
     } catch (err: any) {
-      alert(`Synthesis failed: ${err?.message || 'Unknown error'}`);
+      alert(`Semantic analysis failed: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleGenerate = async () => {
+    if (!activeArticle) return;
+    setIsGenerating(true);
+    try {
+      let targetCampaignId = selectedCampaignId;
+      if (!targetCampaignId) {
+        const defaultNicheId = niches[0]?.id;
+        const createdCamp = await createCampaignMutation.mutateAsync({
+          name: `Studio: ${activeArticle.title.slice(0, 40)}`,
+          websiteId: activeArticle.websiteId,
+          nicheId: defaultNicheId || '',
+          destinationUrl: activeArticle.canonicalUrl || activeArticle.url,
+          topicBrief: activeArticle.title,
+        });
+        targetCampaignId = createdCamp.id;
+        setSelectedCampaignId(targetCampaignId);
+      }
+
+      const res = await generateBatchMutation.mutateAsync({
+        campaignId: targetCampaignId,
+        data: {
+          count: conceptCount,
+          articleId: activeArticle.id,
+          topicBrief: activeArticle.title,
+          destinationUrl: activeArticle.canonicalUrl || activeArticle.url,
+          targetKeywords: activeArticle.tags || [],
+          provider: selectedProvider,
+          concurrency: 3,
+        },
+      });
+      setActiveBatchId(res.batchId);
+      setFeedbackMessage(
+        `Batch queued! Generating ${conceptCount} distinct 1000x1500 PNG Pin creatives via ${selectedProvider.toUpperCase()}...`,
+      );
+      setTimeout(() => setFeedbackMessage(null), 6000);
+    } catch (err: any) {
+      alert(`Pin generation failed: ${err?.message || 'Unknown error'}`);
     } finally {
       setIsGenerating(false);
     }
@@ -122,14 +191,25 @@ function StudioContent() {
         </div>
 
         {articles.length > 0 && (
-          <button
-            onClick={handleGenerate}
-            disabled={isGenerating || !selectedArticleId}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white transition shadow-sm shadow-blue-500/20 cursor-pointer disabled:opacity-50"
-          >
-            <Sparkles className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
-            {isGenerating ? 'Synthesizing...' : `Generate ${conceptCount} Distinct Pins`}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleAnalyzeOnly}
+              disabled={analyzeMutation.isPending || !selectedArticleId}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${analyzeMutation.isPending ? 'animate-spin' : ''}`} />
+              {analyzeMutation.isPending ? 'Analyzing...' : 'Extract Concepts'}
+            </button>
+
+            <button
+              onClick={handleGenerate}
+              disabled={isGenerating || !selectedArticleId}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white transition shadow-sm shadow-blue-500/20 cursor-pointer disabled:opacity-50"
+            >
+              <Sparkles className={`h-4 w-4 ${isGenerating ? 'animate-spin' : ''}`} />
+              {isGenerating ? 'Queuing Batch...' : `Generate ${conceptCount} Distinct Pins`}
+            </button>
+          </div>
         )}
       </div>
 
@@ -197,16 +277,58 @@ function StudioContent() {
                 className="w-full h-1.5 bg-slate-200 rounded-lg appearance-none cursor-pointer dark:bg-slate-700"
               />
 
+              <div className="space-y-2">
+                <label className="block text-[11px] font-semibold text-slate-500">
+                  Target Campaign
+                </label>
+                <select
+                  value={selectedCampaignId}
+                  onChange={(e) => setSelectedCampaignId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                >
+                  {campaigns.length === 0 ? (
+                    <option value="">Auto-create Campaign for Article</option>
+                  ) : (
+                    campaigns.map((camp) => (
+                      <option key={camp.id} value={camp.id}>
+                        {camp.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
-                  <span className="text-[11px] font-semibold text-slate-500 block">AI Provider</span>
-                  <strong className="text-slate-800 dark:text-slate-200">Google Gemini 1.5</strong>
+                  <label className="text-[11px] font-semibold text-slate-500 block mb-1">AI Provider</label>
+                  <select
+                    value={selectedProvider}
+                    onChange={(e) => setSelectedProvider(e.target.value as 'gemini' | 'openai')}
+                    className="w-full bg-transparent text-xs font-bold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
+                  >
+                    <option value="gemini">Google Gemini</option>
+                    <option value="openai">OpenAI GPT-4o Mini</option>
+                  </select>
                 </div>
                 <div className="p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40">
                   <span className="text-[11px] font-semibold text-slate-500 block">Aspect Ratio</span>
                   <strong className="text-emerald-600 font-bold">2:3 Pinterest Standard</strong>
                 </div>
               </div>
+
+              {latestBatch && (
+                <div className="p-3 rounded-lg border border-blue-100 bg-blue-50/50 dark:border-blue-900/50 dark:bg-blue-950/30 text-xs space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      Latest Batch Status
+                    </span>
+                    <span className="font-bold text-blue-600">{latestBatch.status}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Rendered {latestBatch.generatedCount} / {latestBatch.requestedCount} PNG assets
+                  </p>
+                </div>
+              )}
 
               <div className="space-y-2">
                 <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
@@ -252,7 +374,7 @@ function StudioContent() {
                     <div className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border border-slate-200 shadow-md dark:border-slate-800 group bg-slate-100 dark:bg-slate-800">
                       {activeCreative.imageUrl ? (
                         <img
-                          src={activeCreative.imageUrl}
+                          src={resolveAssetUrl(activeCreative.imageUrl)}
                           alt={activeCreative.title}
                           className="h-full w-full object-cover"
                         />
@@ -303,6 +425,30 @@ function StudioContent() {
                       </div>
                     </div>
                   </div>
+
+                  {displayCreatives.length > 1 && (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {displayCreatives.slice(0, 8).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSelectedCreativeId(item.id)}
+                          className={`shrink-0 h-16 w-11 rounded-md overflow-hidden border-2 transition cursor-pointer ${
+                            activeCreative.id === item.id
+                              ? 'border-blue-600 ring-2 ring-blue-500/30'
+                              : 'border-slate-200 dark:border-slate-700 opacity-75 hover:opacity-100'
+                          }`}
+                          title={item.title}
+                        >
+                          <img
+                            src={resolveAssetUrl(item.imageUrl)}
+                            alt={item.title}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Action Bar */}
                   <div className="flex items-center justify-end gap-2 pt-2">

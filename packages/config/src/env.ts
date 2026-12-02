@@ -1,9 +1,44 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
 
-// Load .env from root if available
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+export function resolveMonorepoRoot(startDir: string = process.cwd()): string {
+  let current = path.resolve(startDir);
+  for (let i = 0; i < 8; i++) {
+    if (
+      fs.existsSync(path.join(current, 'pnpm-workspace.yaml')) ||
+      fs.existsSync(path.join(current, 'turbo.json'))
+    ) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return path.resolve(startDir);
+}
+
+export function resolveRootEnvPath(): string {
+  return path.join(resolveMonorepoRoot(), '.env');
+}
+
+export function resolveUploadsDir(): string {
+  return path.join(resolveMonorepoRoot(), 'apps', 'api', 'public', 'uploads');
+}
+
+export function loadRootEnv(override = false): string {
+  const rootEnvPath = resolveRootEnvPath();
+  if (fs.existsSync(rootEnvPath)) {
+    dotenv.config({ path: rootEnvPath, override });
+  } else {
+    dotenv.config({ path: path.resolve(process.cwd(), '.env'), override });
+  }
+  return rootEnvPath;
+}
+
+// Load .env from monorepo root if available regardless of package cwd
+loadRootEnv();
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),

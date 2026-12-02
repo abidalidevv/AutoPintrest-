@@ -33,17 +33,11 @@ export class ArticlesController {
   }
 
   @Post(':id/analyze')
-  @ApiOperation({ summary: 'Trigger AI article semantic analysis' })
+  @ApiOperation({ summary: 'Run AI article semantic analysis and persist Pin concepts' })
   async analyze(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    const article = await this.articlesService.findById(id, user.id);
-    return {
-      success: true,
-      articleId: id,
-      title: article.title,
-      message: 'Article semantic analysis queued.',
-    };
+    return this.articlesService.analyzeArticle(id, user.id);
   }
 }

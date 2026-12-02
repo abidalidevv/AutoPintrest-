@@ -1,4 +1,5 @@
-import { IsString, IsNotEmpty, IsUUID, IsEnum, IsOptional, IsInt, Min, Max, IsArray } from 'class-validator';
+import { IsString, IsNotEmpty, IsUUID, IsEnum, IsOptional, IsInt, Min, Max, IsArray, IsBoolean } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ApprovalMode } from '@pinpilot/database';
 
@@ -8,10 +9,10 @@ export class CreateCampaignDto {
   @IsString()
   websiteId?: string;
 
-  @ApiProperty({ example: '8b2b2f4d-9547-5d5f-c413-422gfd335g91' })
+  @ApiPropertyOptional({ example: '8b2b2f4d-9547-5d5f-c413-422gfd335g91' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  nicheId!: string;
+  nicheId?: string;
 
   @ApiProperty({ example: 'Sourdough Mastery Campaign' })
   @IsString()
@@ -74,12 +75,33 @@ export class CreateCampaignDto {
 
   @ApiPropertyOptional({ default: 5 })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   dailyPinCap?: number = 5;
 
+  @ApiPropertyOptional({ default: 5 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  dailyPinBudget?: number;
+
+  @ApiPropertyOptional({ default: 2 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  pinIntervalHours?: number;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+
   @ApiPropertyOptional({ default: 25 })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   creativeCount?: number = 25;
@@ -92,9 +114,15 @@ export class CreateCampaignDto {
 
 export class GenerateBatchDto {
   @ApiProperty({ example: 25, description: 'Number of creative concepts to generate (supports 1 to 1,000+)' })
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   count!: number;
+
+  @ApiPropertyOptional({ description: 'Optional source article ID to link generated creatives' })
+  @IsOptional()
+  @IsString()
+  articleId?: string;
 
   @ApiPropertyOptional({ example: '5 Easy Sourdough Scoring Techniques for Beginners' })
   @IsOptional()
@@ -152,10 +180,19 @@ export class UpdateCampaignDto {
 
   @ApiPropertyOptional()
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(50)
   dailyPinCap?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  dailyPinBudget?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

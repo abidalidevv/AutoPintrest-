@@ -31,9 +31,10 @@ export class AuthController {
       userAgent,
     );
 
+    const isHttpsOrigin = (process.env.APP_URL || '').startsWith('https://');
     res.cookie('pinpilot_session', token, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
+      secure: process.env.NODE_ENV === 'production' && isHttpsOrigin,
       sameSite: 'lax',
       path: '/',
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days

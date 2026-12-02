@@ -159,7 +159,18 @@ export default function SettingsPage() {
   const handleExport = async () => {
     try {
       const res = await exportPackMutation.mutateAsync();
-      showToast(res.message || 'Export pack generated successfully.');
+      if (res.csvContent) {
+        const blob = new Blob([res.csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `pinpilot-export-pack-${Date.now()}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+      showToast(res.message || `Exported ${res.totalItems} pins to CSV.`);
     } catch (err: any) {
       showToast(`Export failed: ${err?.message || 'Unknown error'}`, 'error');
     }

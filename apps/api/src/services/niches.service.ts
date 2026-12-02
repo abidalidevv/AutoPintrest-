@@ -24,6 +24,8 @@ export class NichesService {
     return niches.map((n) => ({
       ...n,
       keywords: n.keywordSeeds,
+      targetAudience: n.audienceProfile,
+      toneOfVoice: n.brandVoice,
       campaignsCount: n._count.campaigns,
     }));
   }
@@ -49,6 +51,8 @@ export class NichesService {
     return {
       ...niche,
       keywords: niche.keywordSeeds,
+      targetAudience: niche.audienceProfile,
+      toneOfVoice: niche.brandVoice,
       campaignsCount: niche._count.campaigns,
     };
   }
@@ -100,6 +104,8 @@ export class NichesService {
     return {
       ...newNiche,
       keywords: newNiche.keywordSeeds,
+      targetAudience: newNiche.audienceProfile,
+      toneOfVoice: newNiche.brandVoice,
       campaignsCount: 0,
     };
   }
@@ -107,16 +113,20 @@ export class NichesService {
   async update(id: string, data: UpdateNicheDto, userId: string) {
     await this.findById(id, userId); // Ownership enforcement
 
+    const resolvedAudience = data.audienceProfile !== undefined ? data.audienceProfile : data.targetAudience;
+    const resolvedKeywords = data.keywordSeeds !== undefined ? data.keywordSeeds : data.keywords;
+    const resolvedVoice = data.brandVoice !== undefined ? data.brandVoice : data.toneOfVoice;
+
     const updated = await this.prisma.niche.update({
       where: { id },
       data: {
         ...(data.name ? { name: data.name.trim() } : {}),
         ...(data.description !== undefined ? { description: data.description } : {}),
-        ...(data.audienceProfile !== undefined ? { audienceProfile: data.audienceProfile } : {}),
+        ...(resolvedAudience !== undefined ? { audienceProfile: resolvedAudience } : {}),
         ...(data.targetCountry ? { targetCountry: data.targetCountry } : {}),
         ...(data.language ? { language: data.language } : {}),
-        ...(data.keywordSeeds ? { keywordSeeds: data.keywordSeeds } : {}),
-        ...(data.brandVoice !== undefined ? { brandVoice: data.brandVoice } : {}),
+        ...(resolvedKeywords ? { keywordSeeds: resolvedKeywords } : {}),
+        ...(resolvedVoice !== undefined ? { brandVoice: resolvedVoice } : {}),
         ...(data.visualStyle !== undefined ? { visualStyle: data.visualStyle } : {}),
         ...(data.contentExclusions ? { contentExclusions: data.contentExclusions } : {}),
       },
@@ -130,7 +140,12 @@ export class NichesService {
       diffJson: data,
     });
 
-    return updated;
+    return {
+      ...updated,
+      keywords: updated.keywordSeeds,
+      targetAudience: updated.audienceProfile,
+      toneOfVoice: updated.brandVoice,
+    };
   }
 
   async delete(id: string, userId: string) {

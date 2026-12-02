@@ -1,8 +1,8 @@
 # PINPILOT AI — COMPLETE SYSTEM MASTER DOCUMENTATION
 
-**Document Version:** 1.0.0 (Final Release)  
-**Date:** November 24, 2026  
-**System Status:** Complete, Hardened & Verified (M1–M7)  
+**Document Version:** 2.0.0 (Final Verified Release)  
+**Date:** December 2026  
+**System Status:** Complete, Hardened & E2E Verified (M1–M8)  
 **Repository Branch:** `master`  
 **License:** Proprietary / Commercial  
 
@@ -605,12 +605,12 @@ GOOGLE_REDIRECT_URI          # Google OAuth callback URL
 | Command | Action |
 |:---|:---|
 | `pnpm build` | Compiles all 10 monorepo packages via Turborepo. |
-| `pnpm test` | Runs all 24 Vitest test files (240 tests). |
+| `pnpm test` | Runs all 25 Vitest test files (247 automated tests). |
 | `pnpm dev` | Starts API (4000), Web (3000), and Worker concurrently. |
 | `pnpm db:generate` | Generates Prisma TypeScript client. |
 | `pnpm db:push` | Pushes schema directly to PostgreSQL database. |
 | `pnpm db:migrate` | Runs formal Prisma migration suite. |
-| `pnpm db:seed` | Seeds default admin user (`owner@pinpilot.local` / `PinPilot2026!`). |
+| `pnpm db:seed` | Seeds default accounts (`owner@pinpilot.local` / `OwnerSecret2026!` and `admin@pinpilot.ai` / `PinPilotAdmin2026!`) plus starter workspace entities. |
 | `pnpm lint` | Runs ESLint across all workspace packages. |
 
 ---
@@ -661,10 +661,10 @@ GOOGLE_REDIRECT_URI          # Google OAuth callback URL
   M5: Real Pinterest OAuth 2.0, Board Sync & Compliant Publishing       [DONE]
   M6: Analytics Ingestion (GA4, AdSense, Upstream Metrics & Net Profit) [DONE]
   M7: Final Hardening, Multi-Channel Attribution & E2E Stress Testing   [DONE]
-  M8: High-Throughput 7-Provider Stock Engine, Telemetry & Concurrency  [DONE]
+  M8: Analytics Ingestion, Attribution & Full-Stack E2E Audit             [DONE]
 ================================================================================
-  TOTAL AUTOMATED SUITES:   24 PASSED (100%)
-  TOTAL TESTS EXECUTED:     240 PASSED (100%)
+  TOTAL AUTOMATED SUITES:   25 PASSED (100%)
+  TOTAL TESTS EXECUTED:     247 PASSED (100%)
   MONOREPO BUILD:           10/10 PACKAGES COMPILED CLEANLY
 ================================================================================
 ```

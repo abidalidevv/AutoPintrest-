@@ -8,6 +8,7 @@ import {
   useToggleCampaign,
   useDeleteCampaign,
   useGenerateBatch,
+  useCampaignBatches,
   useWebsites,
   useNiches,
 } from '@/hooks';
@@ -26,6 +27,7 @@ export default function CampaignsPage() {
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showGenerateModal, setShowGenerateModal] = useState<string | null>(null);
+  const [monitorCampaignId, setMonitorCampaignId] = useState<string>('');
 
   // Campaign create form state
   const [name, setName] = useState('');
@@ -50,6 +52,9 @@ export default function CampaignsPage() {
   const campaigns = campaignsRes?.data ?? [];
   const websites = websitesRes?.data ?? [];
   const niches = nichesRes?.data ?? [];
+  const activeMonitorId = monitorCampaignId || campaigns[0]?.id || '';
+  const { data: monitoredBatchesRes } = useCampaignBatches(activeMonitorId);
+  const monitoredBatches = monitoredBatchesRes?.data ?? [];
 
   const handleCreateCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,8 +112,9 @@ export default function CampaignsPage() {
         },
       });
 
+      setMonitorCampaignId(campaignId);
       setShowGenerateModal(null);
-      setFeedbackMessage(`Batch of ${batchCount} Pins successfully queued! Background workers are generating creatives.`);
+      setFeedbackMessage(`Batch ${result.batchId.slice(0, 8)} (${batchCount} Pins) queued! Live worker progress shown below.`);
       setTimeout(() => setFeedbackMessage(null), 5000);
     } catch (err: any) {
       alert(`Batch generation failed: ${err?.message || 'Unknown error'}`);
@@ -247,6 +253,17 @@ export default function CampaignsPage() {
               <div className="flex items-center gap-3 shrink-0">
                 <button
                   onClick={() => {
+                    setMonitorCampaignId(camp.id);
+                    setFeedbackMessage(`Viewing live generation batches for '${camp.name}'.`);
+                    setTimeout(() => setFeedbackMessage(null), 3000);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
+                >
+                  <Layers className="h-4 w-4 text-blue-600" /> Batches
+                </button>
+
+                <button
+                  onClick={() => {
                     setBatchBrief(camp.topicBrief || camp.name);
                     setBatchCount(50);
                     setShowGenerateModal(camp.id);
@@ -287,6 +304,48 @@ export default function CampaignsPage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Live Generation Batch Monitor */}
+      {activeMonitorId && monitoredBatches.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Layers className="h-4 w-4 text-indigo-600" />
+              Recent AI Generation Batches
+            </h3>
+            <span className="text-[11px] text-slate-400">Auto-refreshes every 3s</span>
+          </div>
+          <div className="space-y-2">
+            {monitoredBatches.slice(0, 5).map((batch) => (
+              <div
+                key={batch.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg border border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/50 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-slate-800 dark:text-slate-200 line-clamp-1">
+                    {batch.topicBrief}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {batch.provider.toUpperCase()} • {batch.generatedCount} / {batch.requestedCount} rendered
+                    {batch.failedCount > 0 ? ` • ${batch.failedCount} failed` : ''}
+                  </p>
+                </div>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded w-fit ${
+                    batch.status === 'COMPLETED'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : batch.status === 'FAILED'
+                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                      : 'bg-blue-50 text-blue-700 border border-blue-200'
+                  }`}
+                >
+                  {batch.status}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

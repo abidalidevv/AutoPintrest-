@@ -5,7 +5,8 @@ import {
   JobReconciler,
   RecoverableJob,
 } from '@pinpilot/integrations';
-import { DEMO_SCHEDULED_PINS, ScheduledPinDto, PinStatus } from '@pinpilot/shared';
+import { DEMO_SCHEDULED_PINS, ScheduledPinDto } from '@pinpilot/shared';
+import { reconcileOrphanedJobs } from './reconciler.js';
 
 export interface WorkerConfig {
   pollIntervalMs?: number; // Default 10 seconds
@@ -19,7 +20,8 @@ export class WorkerEngine {
   private reconcileTimer?: NodeJS.Timeout;
   private dispatcher: PinDispatcher;
   private reconciler: JobReconciler;
-  private inMemoryQueue: ScheduledPinDto[] = [...DEMO_SCHEDULED_PINS];
+  private inMemoryQueue: ScheduledPinDto[] =
+    process.env.ENABLE_DEMO_WORKER_PINS === 'true' ? [...DEMO_SCHEDULED_PINS] : [];
 
   constructor(private config: WorkerConfig = {}) {
     this.dispatcher = new PinDispatcher(globalCircuitBreaker, globalIdempotencyStore);
@@ -62,14 +64,14 @@ export class WorkerEngine {
   }
 
   async runReconciliation(): Promise<number> {
+    const dbRecovered = await reconcileOrphanedJobs();
     const now = new Date();
-    // Simulate checking database for stuck PROCESSING jobs
     const sampleJobs: RecoverableJob[] = [];
     const report = this.reconciler.reconcile(sampleJobs, now);
     if (report.scanned > 0) {
       console.log(`[Worker Reconciler] ${report.scanned} stuck jobs inspected: ${report.recoveredToPublished} published, ${report.requeued} requeued, ${report.markedFailed} failed.`);
     }
-    return report.recoveredToPublished + report.requeued;
+    return dbRecovered + report.recoveredToPublished + report.requeued;
   }
 
   async processScheduledDispatches(): Promise<number> {

@@ -25,6 +25,7 @@ import {
   useExportPack,
 } from '@/hooks';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
+import { resolveAssetUrl } from '@/lib/api-client';
 
 export default function QueuePage() {
   const { data: queueRes, isLoading, error, refetch } = usePublishingQueue();
@@ -218,7 +219,7 @@ export default function QueuePage() {
                         {job.creative?.imageUrl ? (
                           <div className="h-12 w-8 rounded overflow-hidden bg-slate-100 shrink-0 border border-slate-200 dark:border-slate-800">
                             <img
-                              src={job.creative.imageUrl}
+                              src={resolveAssetUrl(job.creative.imageUrl)}
                               alt={job.creative.title}
                               className="h-full w-full object-cover"
                             />

@@ -3,16 +3,25 @@ import { http } from '../api-client';
 export interface Article {
   id: string;
   websiteId: string;
-  url: string;
+  canonicalUrl: string;
+  url?: string;
   title: string;
   excerpt: string | null;
+  content?: string;
   author: string | null;
-  publishedAt: string | null;
-  featuredImageUrl: string | null;
+  publishDate: string | null;
+  publishedAt?: string | null;
+  featuredImage: string | null;
+  featuredImageUrl?: string | null;
   categories: string[];
   tags: string[];
-  rawHtmlHash: string | null;
-  status: string;
+  wordCount?: number;
+  contentHash: string | null;
+  rawHtmlHash?: string | null;
+  healthStatus: string;
+  status?: string;
+  creativesCount?: number;
+  analysesCount?: number;
   createdAt: string;
   updatedAt: string;
   website?: {
@@ -22,6 +31,7 @@ export interface Article {
   };
   _count?: {
     creatives: number;
+    analyses?: number;
   };
 }
 

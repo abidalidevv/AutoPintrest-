@@ -146,9 +146,9 @@ export default function ArticlesPage() {
               className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 flex flex-col md:flex-row items-start md:items-center justify-between gap-5 hover:border-slate-300 transition"
             >
               <div className="flex items-start gap-4">
-                {art.featuredImageUrl ? (
+                {(art.featuredImage || art.featuredImageUrl) ? (
                   <div className="h-20 w-24 rounded-lg overflow-hidden bg-slate-100 shrink-0 border border-slate-200 dark:border-slate-800">
-                    <img src={art.featuredImageUrl} alt={art.title} className="h-full w-full object-cover" />
+                    <img src={art.featuredImage || art.featuredImageUrl || ''} alt={art.title} className="h-full w-full object-cover" />
                   </div>
                 ) : (
                   <div className="h-20 w-24 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
@@ -157,20 +157,36 @@ export default function ArticlesPage() {
                 )}
 
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 flex items-center gap-1">
                       <ShieldCheck className="h-3 w-3" />
-                      {art.status || 'INGESTED'}
+                      {art.healthStatus || art.status || 'INGESTED'}
                     </span>
                     <span className="text-[11px] text-slate-400">
-                      {art.website?.name || 'Website'} • {art.publishedAt ? new Date(art.publishedAt).toLocaleDateString() : 'Recent'}
+                      {art.website?.name || 'Website'} • {(art.publishDate || art.publishedAt) ? new Date((art.publishDate || art.publishedAt)!).toLocaleDateString() : 'Recent'}
                     </span>
+                    {(art.analysesCount ?? art._count?.analyses ?? 0) > 0 && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                        {art.analysesCount ?? art._count?.analyses} Analysis
+                      </span>
+                    )}
+                    {(art.canonicalUrl || art.url) && (
+                      <a
+                        href={art.canonicalUrl || art.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[10px] text-blue-600 hover:underline"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        Source
+                      </a>
+                    )}
                   </div>
 
                   <h3 className="font-bold text-sm text-slate-900 dark:text-white line-clamp-1">{art.title}</h3>
                   <p className="text-xs text-slate-500 line-clamp-2 max-w-2xl">{art.excerpt || 'Article text extracted and ready for concept synthesis.'}</p>
 
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex items-center gap-2 pt-1 flex-wrap">
                     {art.categories && art.categories.map((cat) => (
                       <span
                         key={cat}
@@ -179,9 +195,9 @@ export default function ArticlesPage() {
                         {cat}
                       </span>
                     ))}
-                    {art.rawHtmlHash && (
+                    {(art.contentHash || art.rawHtmlHash) && (
                       <span className="text-[10px] text-slate-400 font-mono">
-                        hash: {art.rawHtmlHash.slice(0, 8)}...
+                        hash: {(art.contentHash || art.rawHtmlHash || '').slice(0, 8)}...
                       </span>
                     )}
                   </div>

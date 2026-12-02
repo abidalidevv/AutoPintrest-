@@ -1,11 +1,12 @@
 import 'reflect-metadata';
+import { resolveUploadsDir } from '@pinpilot/config';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
-import path from 'node:path';
+import fs from 'node:fs';
 import { AppModule } from './app.module.js';
 import { ProblemDetailsFilter } from './filters/http-exception.filter.js';
 
@@ -22,10 +23,12 @@ async function bootstrap() {
     next();
   });
 
-  // 2. Serve static generated 1000x1500 PNG creatives safely
+  // 2. Serve static generated 1000x1500 PNG creatives safely from canonical monorepo path
+  const uploadsDir = resolveUploadsDir();
+  fs.mkdirSync(uploadsDir, { recursive: true });
   app.use(
     '/uploads',
-    express.static(path.resolve(process.cwd(), 'apps/api/public/uploads'), {
+    express.static(uploadsDir, {
       dotfiles: 'ignore',
       index: false,
       maxAge: '1d',
