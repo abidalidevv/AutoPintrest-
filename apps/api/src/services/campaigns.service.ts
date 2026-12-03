@@ -1,9 +1,9 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service.js';
+import { getSharedQueue } from '../common/redis.service.js';
 import { AuditService } from './audit.service.js';
 import { CreateCampaignDto, UpdateCampaignDto, GenerateBatchDto } from '../dto/campaign.dto.js';
 import { ApprovalMode, BatchStatus } from '@pinpilot/database';
-import { Queue } from 'bullmq';
 
 const GENERATION_QUEUE_NAME = 'pin-generation';
 
@@ -282,37 +282,27 @@ export class CampaignsService {
       },
     });
 
-    // 2. Enqueue asynchronous job into BullMQ
-    const queue = new Queue(GENERATION_QUEUE_NAME, {
-      connection: {
-        host: process.env.REDIS_HOST || 'localhost',
-        port: parseInt(process.env.REDIS_PORT || '6379', 10),
-      },
+    // 2. Enqueue asynchronous job into BullMQ via shared persistent Queue
+    const queue = getSharedQueue(GENERATION_QUEUE_NAME);
+    await queue.add('generate-batch', {
+      batchId: batch.id,
+      campaignId,
+      userId,
+      articleId: articleContext?.id,
+      topicBrief,
+      nicheName: (campaign as any).niche?.name || (campaign as any).nicheName || 'General',
+      targetAudience: campaign.audienceInstructions || undefined,
+      targetKeywords,
+      destinationUrl,
+      brandName: (campaign as any).website?.name || undefined,
+      brandColors: campaign.brandColors,
+      brandLogoUrl: campaign.brandLogoUrl || undefined,
+      visualStyle: campaign.visualStyle || undefined,
+      requestedCount: dto.count,
+      provider: resolvedProvider,
+      concurrency: dto.concurrency || 3,
+      qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
     });
-
-    try {
-      await queue.add('generate-batch', {
-        batchId: batch.id,
-        campaignId,
-        userId,
-        articleId: articleContext?.id,
-        topicBrief,
-        nicheName: (campaign as any).niche?.name || (campaign as any).nicheName || 'General',
-        targetAudience: campaign.audienceInstructions || undefined,
-        targetKeywords,
-        destinationUrl,
-        brandName: (campaign as any).website?.name || undefined,
-        brandColors: campaign.brandColors,
-        brandLogoUrl: campaign.brandLogoUrl || undefined,
-        visualStyle: campaign.visualStyle || undefined,
-        requestedCount: dto.count,
-        provider: resolvedProvider,
-        concurrency: dto.concurrency || 3,
-        qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
-      });
-    } finally {
-      await queue.close();
-    }
 
     this.auditService.logAction({
       userId,

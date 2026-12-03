@@ -197,14 +197,14 @@ describe('Milestone M1: PostgreSQL Database Persistence & Integrity', () => {
     });
 
     it('executes atomic transactions and properly rolls back on errors', async () => {
-      const initialAuditCount = await prisma.auditLog.count();
+      const txAction = `TRANSACTION_STEP_1_${Date.now()}`;
 
       await expect(
         prisma.$transaction(async (tx) => {
           await tx.auditLog.create({
             data: {
               userId: createdUserId,
-              action: 'TRANSACTION_STEP_1',
+              action: txAction,
               resourceType: 'TEST',
             },
           });
@@ -213,8 +213,10 @@ describe('Milestone M1: PostgreSQL Database Persistence & Integrity', () => {
         }),
       ).rejects.toThrow('INTENTIONAL_TRANSACTION_ROLLBACK');
 
-      const countAfterRollback = await prisma.auditLog.count();
-      expect(countAfterRollback).toBe(initialAuditCount);
+      const rolledBackRow = await prisma.auditLog.findFirst({
+        where: { userId: createdUserId, action: txAction },
+      });
+      expect(rolledBackRow).toBeNull();
     });
 
     it('cleans up test user and cascades deletion to child websites and articles', async () => {

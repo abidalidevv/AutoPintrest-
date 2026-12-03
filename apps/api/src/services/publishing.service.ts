@@ -6,8 +6,8 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { Redis } from 'ioredis';
 import { PrismaService } from '../common/prisma.service.js';
+import { getSharedQueue, getSharedRedis } from '../common/redis.service.js';
 import { AuditService } from './audit.service.js';
 import { PinPublisherService } from './pin-publisher.service.js';
 import { SchedulePinsDto, PublishingQueryDto } from '../dto/publishing.dto.js';
@@ -36,40 +36,34 @@ export class PublishingService {
   ) {}
 
   private getPublishingQueue(): Queue {
-    return new Queue(PUBLISHING_QUEUE_NAME, {
-      connection: getRedisConnection(),
-    });
+    return getSharedQueue(PUBLISHING_QUEUE_NAME);
   }
 
   private async readPauseStateFromRedis(): Promise<boolean> {
     if (process.env.NODE_ENV === 'test') return this.isPaused;
-    let redis: Redis | undefined;
     try {
-      redis = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 800 });
-      await redis.connect();
-      const val = await redis.get(PUBLISHING_PAUSED_REDIS_KEY);
-      if (val !== null) {
-        this.isPaused = val === 'true';
+      const redis = await getSharedRedis();
+      if (redis) {
+        const val = await redis.get(PUBLISHING_PAUSED_REDIS_KEY);
+        if (val !== null) {
+          this.isPaused = val === 'true';
+        }
       }
     } catch {
       // Fallback to in-memory state if Redis unreachable
-    } finally {
-      if (redis) await redis.quit().catch(() => {});
     }
     return this.isPaused;
   }
 
   private async writePauseStateToRedis(paused: boolean): Promise<void> {
     if (process.env.NODE_ENV === 'test') return;
-    let redis: Redis | undefined;
     try {
-      redis = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 800 });
-      await redis.connect();
-      await redis.set(PUBLISHING_PAUSED_REDIS_KEY, paused ? 'true' : 'false');
+      const redis = await getSharedRedis();
+      if (redis) {
+        await redis.set(PUBLISHING_PAUSED_REDIS_KEY, paused ? 'true' : 'false');
+      }
     } catch {
       // Fallback safely
-    } finally {
-      if (redis) await redis.quit().catch(() => {});
     }
   }
 
@@ -149,94 +143,90 @@ export class PublishingService {
     const scheduledPins = [];
     const queue = this.getPublishingQueue();
 
-    try {
-      for (let i = 0; i < creatives.length; i++) {
-        const creative = creatives[i]!;
-        const runAt = new Date(baseTime.getTime() + i * intervalMinutes * 60 * 1000);
-        const idempotencyKey = `pinpilot:${dto.accountId}:${board.id}:${creative.id}`;
+    for (let i = 0; i < creatives.length; i++) {
+      const creative = creatives[i]!;
+      const runAt = new Date(baseTime.getTime() + i * intervalMinutes * 60 * 1000);
+      const idempotencyKey = `pinpilot:${dto.accountId}:${board.id}:${creative.id}`;
 
-        // Idempotency check: see if Pin already exists
-        const existingPin = await this.prisma.pin.findUnique({
-          where: { idempotencyKey },
-        });
+      // Idempotency check: see if Pin already exists
+      const existingPin = await this.prisma.pin.findUnique({
+        where: { idempotencyKey },
+      });
 
-        if (existingPin && existingPin.status === PinStatus.PUBLISHED) {
-          this.logger.warn(`Creative ${creative.id} already published to board ${board.name}. Skipping duplicate creation.`);
-          continue;
-        }
+      if (existingPin && existingPin.status === PinStatus.PUBLISHED) {
+        this.logger.warn(`Creative ${creative.id} already published to board ${board.name}. Skipping duplicate creation.`);
+        continue;
+      }
 
-        // Create or update Pin record in PostgreSQL
-        const pin = await this.prisma.pin.upsert({
-          where: { idempotencyKey },
-          create: {
-            creativeId: creative.id,
+      // Create or update Pin record in PostgreSQL
+      const pin = await this.prisma.pin.upsert({
+        where: { idempotencyKey },
+        create: {
+          creativeId: creative.id,
+          accountId: dto.accountId,
+          boardId: board.id,
+          status: dto.publishNow ? PinStatus.PROCESSING : PinStatus.SCHEDULED,
+          idempotencyKey,
+          scheduledFor: runAt,
+        },
+        update: {
+          status: dto.publishNow ? PinStatus.PROCESSING : PinStatus.SCHEDULED,
+          scheduledFor: runAt,
+          lastError: null,
+        },
+      });
+
+      // Create or update ScheduledJob record
+      const job = await this.prisma.scheduledJob.upsert({
+        where: { pinId: pin.id },
+        create: {
+          pinId: pin.id,
+          runAt,
+          status: JobStatus.PENDING,
+        },
+        update: {
+          runAt,
+          status: JobStatus.PENDING,
+        },
+      });
+
+      // Update PinCreative status to SCHEDULED
+      await this.prisma.pinCreative.update({
+        where: { id: creative.id },
+        data: { status: PinStatus.SCHEDULED },
+      });
+
+      if (dto.publishNow) {
+        // Immediately dispatch
+        const result = await this.pinPublisherService.publishPin(pin.id, userId);
+        scheduledPins.push({ ...pin, publishResult: result });
+      } else {
+        // Enqueue to BullMQ with delay
+        const delayMs = Math.max(0, runAt.getTime() - Date.now());
+        const queueJob = await queue.add(
+          'publish-pin',
+          {
+            pinId: pin.id,
+            userId,
             accountId: dto.accountId,
             boardId: board.id,
-            status: dto.publishNow ? PinStatus.PROCESSING : PinStatus.SCHEDULED,
-            idempotencyKey,
-            scheduledFor: runAt,
+            creativeId: creative.id,
           },
-          update: {
-            status: dto.publishNow ? PinStatus.PROCESSING : PinStatus.SCHEDULED,
-            scheduledFor: runAt,
-            lastError: null,
+          {
+            delay: delayMs,
+            jobId: `publish_${pin.id}`,
+            removeOnComplete: 1000,
+            removeOnFail: 5000,
           },
+        );
+
+        await this.prisma.scheduledJob.update({
+          where: { id: job.id },
+          data: { queueJobId: queueJob.id },
         });
 
-        // Create or update ScheduledJob record
-        const job = await this.prisma.scheduledJob.upsert({
-          where: { pinId: pin.id },
-          create: {
-            pinId: pin.id,
-            runAt,
-            status: JobStatus.PENDING,
-          },
-          update: {
-            runAt,
-            status: JobStatus.PENDING,
-          },
-        });
-
-        // Update PinCreative status to SCHEDULED
-        await this.prisma.pinCreative.update({
-          where: { id: creative.id },
-          data: { status: PinStatus.SCHEDULED },
-        });
-
-        if (dto.publishNow) {
-          // Immediately dispatch
-          const result = await this.pinPublisherService.publishPin(pin.id, userId);
-          scheduledPins.push({ ...pin, publishResult: result });
-        } else {
-          // Enqueue to BullMQ with delay
-          const delayMs = Math.max(0, runAt.getTime() - Date.now());
-          const queueJob = await queue.add(
-            'publish-pin',
-            {
-              pinId: pin.id,
-              userId,
-              accountId: dto.accountId,
-              boardId: board.id,
-              creativeId: creative.id,
-            },
-            {
-              delay: delayMs,
-              jobId: `publish_${pin.id}`,
-              removeOnComplete: 1000,
-              removeOnFail: 5000,
-            },
-          );
-
-          await this.prisma.scheduledJob.update({
-            where: { id: job.id },
-            data: { queueJobId: queueJob.id },
-          });
-
-          scheduledPins.push(pin);
-        }
+        scheduledPins.push(pin);
       }
-    } finally {
-      await queue.close();
     }
 
     // 6. Record Audit Log

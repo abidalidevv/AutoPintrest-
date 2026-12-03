@@ -1,11 +1,10 @@
 import { Worker, Job } from 'bullmq';
 import crypto from 'node:crypto';
-import { Redis } from 'ioredis';
 import { prisma, PinStatus, JobStatus, AccessTier } from '@pinpilot/database';
 import { EncryptionService } from '@pinpilot/shared';
 import { PinterestClient, PinterestApiError, globalCircuitBreaker } from '@pinpilot/integrations';
 import { buildTrackedUrl } from '@pinpilot/analytics';
-import { getRedisConnection } from './generation-processor.js';
+import { getRedisConnection, getSharedWorkerRedis } from './generation-processor.js';
 
 export const PUBLISHING_QUEUE_NAME = 'pin-publishing';
 const PUBLISHING_PAUSED_REDIS_KEY = 'pinpilot:publishing_paused';
@@ -91,15 +90,11 @@ export class PublishingProcessor {
 
   private async isGloballyPaused(): Promise<boolean> {
     if (process.env.NODE_ENV === 'test') return false;
-    let redis: Redis | undefined;
     try {
-      redis = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 800 });
-      await redis.connect();
-      return (await redis.get(PUBLISHING_PAUSED_REDIS_KEY)) === 'true';
+      const redis = await getSharedWorkerRedis();
+      return redis ? (await redis.get(PUBLISHING_PAUSED_REDIS_KEY)) === 'true' : false;
     } catch {
       return false;
-    } finally {
-      if (redis) await redis.quit().catch(() => {});
     }
   }
 

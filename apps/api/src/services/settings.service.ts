@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { stockPhotoService, EngineTelemetry } from '@pinpilot/ai';
 import { loadRootEnv, resolveRootEnvPath } from '@pinpilot/config';
-import { Redis } from 'ioredis';
+import { getSharedRedis } from '../common/redis.service.js';
 import { UpdateSettingsDto, TestStockProviderDto } from '../dto/settings.dto.js';
 import fs from 'node:fs/promises';
 
@@ -253,23 +253,13 @@ export class SettingsService {
 
   private async syncToRedis(): Promise<void> {
     if (process.env.NODE_ENV === 'test') return;
-    let redis: Redis | undefined;
     try {
-      redis = new Redis({
-        host: process.env.REDIS_HOST || 'localhost',
-        port: parseInt(process.env.REDIS_PORT || '6379', 10),
-        lazyConnect: true,
-        maxRetriesPerRequest: 1,
-        connectTimeout: 1000,
-      });
-      await redis.connect();
-      await redis.set(RUNTIME_SETTINGS_REDIS_KEY, JSON.stringify(this.runtimeConfig));
+      const redis = await getSharedRedis();
+      if (redis) {
+        await redis.set(RUNTIME_SETTINGS_REDIS_KEY, JSON.stringify(this.runtimeConfig));
+      }
     } catch {
       // Redis optional in isolated unit tests
-    } finally {
-      if (redis) {
-        await redis.quit().catch(() => {});
-      }
     }
   }
 

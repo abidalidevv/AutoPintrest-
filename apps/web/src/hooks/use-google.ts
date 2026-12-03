@@ -82,8 +82,15 @@ export function useDisconnectGoogle() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (accountId: string) => googleApi.disconnect(accountId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: GOOGLE_QUERY_KEY });
+    onSuccess: (_res, accountId) => {
+      queryClient.removeQueries({ queryKey: [...GOOGLE_QUERY_KEY, 'ga4-properties', accountId] });
+      queryClient.removeQueries({ queryKey: [...GOOGLE_QUERY_KEY, 'adsense-accounts', accountId] });
+      queryClient.setQueryData(
+        [...GOOGLE_QUERY_KEY, 'accounts'],
+        (prev: Array<{ id: string }> | undefined) =>
+          Array.isArray(prev) ? prev.filter((a) => a.id !== accountId) : [],
+      );
+      queryClient.invalidateQueries({ queryKey: [...GOOGLE_QUERY_KEY, 'accounts'] });
     },
   });
 }

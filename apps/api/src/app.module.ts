@@ -30,6 +30,7 @@ import { AdSenseService } from './services/adsense.service.js';
 import { SettingsService } from './services/settings.service.js';
 import { AuthGuard } from './guards/auth.guard.js';
 import { PrismaService } from './common/prisma.service.js';
+import { RedisService } from './common/redis.service.js';
 
 @Module({
   imports: [],
@@ -50,6 +51,7 @@ import { PrismaService } from './common/prisma.service.js';
   ],
   providers: [
     PrismaService,
+    RedisService,
     AuthService,
     AuditService,
     WebsitesService,
@@ -69,6 +71,7 @@ import { PrismaService } from './common/prisma.service.js';
   ],
   exports: [
     PrismaService,
+    RedisService,
     AuthService,
     AuditService,
     WebsitesService,

@@ -3,9 +3,9 @@ import crypto from 'node:crypto';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
 import { EncryptionService } from '@pinpilot/shared';
-import { PinterestClient, PinterestApiError, PinterestBoard } from '@pinpilot/integrations';
+import { PinterestClient, PinterestApiError, type PinterestBoard } from '@pinpilot/integrations';
 import { PinterestAnalyticsClient, PinterestPinAnalytics } from '@pinpilot/analytics';
-import { AccessTier } from '@pinpilot/database';
+import { AccessTier, type Board } from '@pinpilot/database';
 
 export interface OAuthStatePayload {
   state: string;
@@ -25,22 +25,31 @@ export class PinterestService {
   ) {}
 
   private getAppCredentials() {
-    const appId = process.env.PINTEREST_APP_ID || 'dummy-pinterest-app-id';
-    const appSecret = process.env.PINTEREST_APP_SECRET || 'dummy-pinterest-app-secret';
+    const rawId = (process.env.PINTEREST_APP_ID || '').trim();
+    const rawSecret = (process.env.PINTEREST_APP_SECRET || '').trim();
+    const isConfigured = Boolean(rawId && rawSecret && !rawId.startsWith('dummy-'));
+    const appId = rawId || 'dummy-pinterest-app-id';
+    const appSecret = rawSecret || 'dummy-pinterest-app-secret';
     const redirectUri =
       process.env.PINTEREST_REDIRECT_URI ||
-      'http://localhost:3000/pinterest/callback';
+      'http://localhost:4000/api/v1/integrations/pinterest/callback';
     const accessTier = (process.env.PINTEREST_ACCESS_TIER as AccessTier) || AccessTier.TRIAL_SANDBOX;
 
-    return { appId, appSecret, redirectUri, accessTier };
+    return { appId, appSecret, redirectUri, accessTier, isConfigured };
   }
 
   /**
    * Generates a cryptographically random, single-use, 10-minute expiring OAuth state token
    * and builds the official Pinterest OAuth 2.0 authorization URL.
    */
-  generateOAuthUrl(userId: string): { authorizationUrl: string; state: string; redirectUri: string } {
-    const { appId, redirectUri } = this.getAppCredentials();
+  generateOAuthUrl(userId: string): {
+    authorizationUrl: string;
+    state: string;
+    redirectUri: string;
+    isConfigured: boolean;
+    sandboxCallbackUrl: string;
+  } {
+    const { appId, redirectUri, isConfigured } = this.getAppCredentials();
     const state = crypto.randomBytes(24).toString('hex');
     const now = Date.now();
 
@@ -53,11 +62,15 @@ export class PinterestService {
     });
 
     const authorizationUrl = PinterestClient.buildOAuthUrl(appId, redirectUri, state);
+    const appUrl = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const sandboxCallbackUrl = `${appUrl}/pinterest?code=sandbox_${state.slice(0, 8)}&state=${state}`;
 
     return {
       authorizationUrl,
       state,
       redirectUri,
+      isConfigured,
+      sandboxCallbackUrl,
     };
   }
 
@@ -364,7 +377,7 @@ export class PinterestService {
   /**
    * Fetches/syncs boards from Pinterest API v5 and persists to PostgreSQL.
    */
-  async syncBoards(accountId: string, userId: string): Promise<PinterestBoard[]> {
+  async syncBoards(accountId: string, userId: string): Promise<Board[]> {
     const account = await this.prisma.pinterestAccount.findUnique({
       where: { id: accountId },
     });
@@ -379,10 +392,11 @@ export class PinterestService {
       const accessToken = await this.getValidAccessToken(accountId);
 
       if (accessToken.startsWith('mock_')) {
+        const acctTag = accountId.replace(/-/g, '').slice(0, 12);
         boardItems = [
-          { id: `ptr_board_1_${accountId.slice(0, 4)}`, name: 'Home Decor & Living', privacy: 'PUBLIC', pin_count: 14 },
-          { id: `ptr_board_2_${accountId.slice(0, 4)}`, name: 'Easy Dinner Recipes', privacy: 'PUBLIC', pin_count: 28 },
-          { id: `ptr_board_3_${accountId.slice(0, 4)}`, name: 'Indoor Gardening Guide', privacy: 'PUBLIC', pin_count: 9 },
+          { id: `ptr_board_1_${acctTag}`, name: 'Home Decor & Living', privacy: 'PUBLIC', pin_count: 14 },
+          { id: `ptr_board_2_${acctTag}`, name: 'Easy Dinner Recipes', privacy: 'PUBLIC', pin_count: 28 },
+          { id: `ptr_board_3_${acctTag}`, name: 'Indoor Gardening Guide', privacy: 'PUBLIC', pin_count: 9 },
         ];
       } else {
         const client = new PinterestClient(accessToken);
@@ -391,15 +405,11 @@ export class PinterestService {
       }
     } catch (err: any) {
       this.logger.error(`Error fetching boards from Pinterest API: ${err.message}`);
-      // Fallback: return existing DB boards if external call fails
-      const existingBoards = await this.prisma.board.findMany({ where: { accountId } });
-      return existingBoards.map((b) => ({
-        id: b.externalBoardId,
-        name: b.name,
-        description: b.description || undefined,
-        privacy: b.privacy as any,
-        pin_count: b.pinCount,
-      }));
+      // Fallback: return persisted DB boards if external call fails
+      return this.prisma.board.findMany({
+        where: { accountId },
+        orderBy: { createdAt: 'asc' },
+      });
     }
 
     // Upsert into PostgreSQL
@@ -424,7 +434,10 @@ export class PinterestService {
       });
     }
 
-    return boardItems;
+    return this.prisma.board.findMany({
+      where: { accountId },
+      orderBy: { createdAt: 'asc' },
+    });
   }
 
   /**

@@ -55,6 +55,7 @@ export default function AnalyticsPage() {
   const [selectedWebsiteId, setSelectedWebsiteId] = useState<string>('');
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [showIntegrations, setShowIntegrations] = useState(false);
+  const [googleSandboxOffer, setGoogleSandboxOffer] = useState<{ state: string; redirectUri: string } | null>(null);
 
   // Calculate start & end dates based on selected range
   const now = new Date();
@@ -143,12 +144,36 @@ export default function AnalyticsPage() {
   const handleConnectGoogle = async () => {
     try {
       const res = await connectGoogleMutation.mutateAsync();
+      if (res.isConfigured === false) {
+        setGoogleSandboxOffer({ state: res.state, redirectUri: res.redirectUri });
+        setShowIntegrations(true);
+        return;
+      }
       if (res.authorizationUrl) {
         window.location.href = res.authorizationUrl;
       }
     } catch (err: any) {
       alert(`Could not start Google authorization: ${err.message}`);
     }
+  };
+
+  const handleGoogleSandboxConnect = () => {
+    if (!googleSandboxOffer) return;
+    const { state } = googleSandboxOffer;
+    setGoogleSandboxOffer(null);
+    googleCallbackMutation.mutate(
+      { code: `sandbox_${state.slice(0, 8)}`, state },
+      {
+        onSuccess: () => {
+          setFeedbackMessage('Connected local Google Sandbox account for GA4 & AdSense simulation!');
+          setShowIntegrations(true);
+          refetchGoogleAccounts();
+        },
+        onError: (err: any) => {
+          setFeedbackMessage(`Google Sandbox connection failed: ${err?.message || 'Error'}`);
+        },
+      },
+    );
   };
 
   const handleDisconnectGoogle = async (accId: string) => {
@@ -225,6 +250,32 @@ export default function AnalyticsPage() {
         <div className="flex items-center gap-2 p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs dark:bg-blue-950/40 dark:border-blue-900 dark:text-blue-300">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-blue-600" />
           <span>{feedbackMessage}</span>
+        </div>
+      )}
+
+      {/* Google Sandbox Setup Offer if keys are blank */}
+      {googleSandboxOffer && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200 space-y-2">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="font-bold text-sm">Google OAuth Credentials Not Configured in `.env`</p>
+              <p className="mt-1">
+                Set <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in root <code>.env</code> (Redirect URI: <code>{googleSandboxOffer.redirectUri}</code>) to connect real GA4 &amp; AdSense accounts.
+              </p>
+            </div>
+            <button onClick={() => setGoogleSandboxOffer(null)} className="text-xs underline shrink-0">
+              Close
+            </button>
+          </div>
+          <div className="pt-1">
+            <button
+              onClick={handleGoogleSandboxConnect}
+              disabled={googleCallbackMutation.isPending}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {googleCallbackMutation.isPending ? 'Connecting...' : 'Connect Local Google Sandbox Account (Test Mode)'}
+            </button>
+          </div>
         </div>
       )}
 

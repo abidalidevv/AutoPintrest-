@@ -2,7 +2,7 @@
 
 **Project:** PinPilot AI (Pinterest Content Operations Platform)  
 **Current Milestone:** M1–M8 + Full-Stack Audit & Stabilization  
-**Milestone Status:** COMPLETED & E2E VERIFIED (`10/10` packages build, `25/25` test suites / `247/247` tests passing, Chrome DevTools E2E verified)  
+**Milestone Status:** COMPLETED & E2E VERIFIED (`10/10` packages build, `25/25` test suites / `247/247` tests passing, Chrome DevTools CDP E2E verified in both `pnpm start` and `pnpm dev`)  
 **Date:** December 2026  
 **Automation Policy:** Manual Review by Default (`MANUAL_REVIEW`) | Official APIs Only | Zero Browser Automation
 
@@ -31,3 +31,9 @@
 - **Backend Feature Completeness:** Implemented real WordPress/RSS `syncWebsite` + SSRF-safe `importUrl`, real `ArticlesService.analyzeArticle` persisting `ArticleAnalysis` & `PinConcept` records, full Automation Rules CRUD + execution (`POST /automation-rules`, `POST /automation-rules/:id/run`, `DELETE /automation-rules/:id`), browser OAuth GET callback redirects for Pinterest & Google, and Redis-synced global publishing pause & runtime stock/render settings across API and Worker.
 - **Frontend End-to-End UX:** Added Next.js `/uploads/:path*` proxy rewrite & `resolveAssetUrl`, wired Studio `"Generate Distinct Pins"` directly into BullMQ + Sharp 1000×1500 PNG synthesis with live batch polling, added `Alt Text` editing + **Schedule to Pinterest** modal on `/creatives`, real day-of-week Calendar grouping & CSV downloads, working `Ctrl+K` quick navigation & alert bell popover in `Header`, and live DB/integration health checks on `/integrations`.
 - **Verification:** `pnpm build` (`10/10` packages), `pnpm test` (`25/25` suites, `247/247` tests), and real headless Chrome DevTools CDP E2E walkthrough across all 16 routes with zero console or HTTP runtime errors.
+- **Stress, Concurrency & Dev-Mode Hardening (Final Launch Readiness Pass):**
+  - Replaced `tsx watch` in `@pinpilot/api` dev mode with a `tsc --watch` supervisor (`apps/api/scripts/dev-watch.mjs`) and enabled `turbo.json` `dev.dependsOn: ["^build"]` so `run.bat` (`pnpm dev`) preserves `emitDecoratorMetadata` for NestJS DI & `ValidationPipe`.
+  - Eliminated per-request/per-job Redis/BullMQ connection churn via shared singleton `apps/api/src/common/redis.service.ts` and wired active Redis `PING` probing into `GET /api/v1/health/ready`.
+  - Bounded Sharp image download LRU cache (`80` entries) + `60s` unreachable image cooldown in `renderPinToPng`, bounded `StockPhotoService` cache (`500` entries), tightened Wikimedia timeout (`4s`), fixed `bulk-ideator` concurrency chunk sizing + zero-key fast path, allowed `SELECTED -> SCHEDULED` pin transitions, and fixed `PinterestService.syncBoards` to return persisted PostgreSQL `Board` UUIDs.
+  - Added Sandbox Connect fallback UX for Pinterest & Google OAuth when `.env` keys are unset, fixed React Query disconnect invalidation race in `useDisconnectGoogle`, and added amber warning banners on failed Website feed syncs.
+  - **Live Stress & Dev E2E Telemetry:** `60/60` concurrent HTTP requests in `344ms` (`p95=322ms`), `30/30` live BullMQ + Sharp 1000×1500 PNGs rendered (`0` failures), full Sandbox OAuth -> 3-board sync -> schedule -> CSV export, and full Chrome CDP E2E passing under `pnpm dev` with `0` console errors and `0` HTTP `>= 400` failures.

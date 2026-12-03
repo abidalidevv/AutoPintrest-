@@ -56,12 +56,18 @@ export class PinterestController {
   @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Generate OAuth 2.0 authorization URL with cryptographically secure state' })
   connect(@CurrentUser() user: AuthenticatedUser) {
-    const { authorizationUrl, state, redirectUri } = this.service.generateOAuthUrl(user?.id || 'anonymous');
+    const { authorizationUrl, state, redirectUri, isConfigured, sandboxCallbackUrl } = this.service.generateOAuthUrl(
+      user?.id || 'anonymous',
+    );
     return {
       authorizationUrl,
       state,
       redirectUri,
-      note: 'Complete authorization at Pinterest, which redirects with an authorization code.',
+      isConfigured,
+      sandboxCallbackUrl,
+      note: isConfigured
+        ? 'Complete authorization at Pinterest, which redirects with an authorization code.'
+        : 'PINTEREST_APP_ID/SECRET are not set in .env; use sandboxCallbackUrl for local end-to-end testing or add official keys first.',
     };
   }
 

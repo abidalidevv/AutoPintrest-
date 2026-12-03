@@ -8,9 +8,9 @@ export const VALID_PIN_TRANSITIONS: Record<PinStatus, PinStatus[]> = {
   [PinStatus.DRAFT]: [PinStatus.REVIEWED, PinStatus.SELECTED, PinStatus.APPROVED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED],
   [PinStatus.NEEDS_REVIEW]: [PinStatus.REVIEWED, PinStatus.SELECTED, PinStatus.APPROVED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED],
   [PinStatus.REVIEWED]: [PinStatus.SELECTED, PinStatus.APPROVED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED, PinStatus.DRAFT],
-  [PinStatus.SELECTED]: [PinStatus.APPROVED, PinStatus.REVIEWED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED, PinStatus.DRAFT],
+  [PinStatus.SELECTED]: [PinStatus.APPROVED, PinStatus.SCHEDULED, PinStatus.REVIEWED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED, PinStatus.DRAFT],
   [PinStatus.APPROVED]: [PinStatus.SCHEDULED, PinStatus.SELECTED, PinStatus.REVIEWED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.DRAFT],
-  [PinStatus.SCHEDULED]: [PinStatus.PUBLISHED, PinStatus.FAILED, PinStatus.CANCELLED, PinStatus.APPROVED, PinStatus.DRAFT],
+  [PinStatus.SCHEDULED]: [PinStatus.PUBLISHED, PinStatus.FAILED, PinStatus.CANCELLED, PinStatus.APPROVED, PinStatus.SELECTED, PinStatus.DRAFT],
   [PinStatus.PUBLISHED]: [], // Terminal state
   [PinStatus.REJECTED]: [PinStatus.DRAFT, PinStatus.REVIEWED, PinStatus.APPROVED, PinStatus.ARCHIVED],
   [PinStatus.FAILED]: [PinStatus.DRAFT, PinStatus.REGENERATE_REQUIRED, PinStatus.ARCHIVED],

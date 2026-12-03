@@ -46,6 +46,7 @@ export default function WebsitesPage() {
   const [importUrl, setImportUrl] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [feedbackVariant, setFeedbackVariant] = useState<'info' | 'warning'>('info');
 
   const websites = websitesRes?.data ?? [];
 
@@ -99,11 +100,13 @@ export default function WebsitesPage() {
   const handleSync = async (id: string) => {
     try {
       const res = await syncWebsiteMutation.mutateAsync(id);
+      setFeedbackVariant(res.success ? 'info' : 'warning');
       setFeedbackMessage(res.message || 'Feed discovery initiated.');
-      setTimeout(() => setFeedbackMessage(null), 4000);
+      setTimeout(() => setFeedbackMessage(null), 5000);
     } catch (err: any) {
+      setFeedbackVariant('warning');
       setFeedbackMessage(`Sync failed: ${err?.message || 'Network error'}`);
-      setTimeout(() => setFeedbackMessage(null), 4000);
+      setTimeout(() => setFeedbackMessage(null), 5000);
     }
   };
 
@@ -135,8 +138,18 @@ export default function WebsitesPage() {
     <div className="space-y-6 max-w-7xl mx-auto">
       {/* Toast Feedback */}
       {feedbackMessage && (
-        <div className="flex items-center gap-2 p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 text-xs dark:bg-blue-950/40 dark:border-blue-900 dark:text-blue-300">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-blue-600" />
+        <div
+          className={`flex items-center gap-2 p-3 rounded-xl border text-xs ${
+            feedbackVariant === 'warning'
+              ? 'bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-300'
+              : 'bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-950/40 dark:border-blue-900 dark:text-blue-300'
+          }`}
+        >
+          {feedbackVariant === 'warning' ? (
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-blue-600" />
+          )}
           <span>{feedbackMessage}</span>
         </div>
       )}

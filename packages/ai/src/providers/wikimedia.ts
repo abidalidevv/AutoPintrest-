@@ -38,7 +38,7 @@ export class WikimediaStockAdapter extends BaseStockAdapter {
       headers: {
         'User-Agent': 'PinPilot-AI/1.0 (https://pinpilot.local; contact@pinpilot.local)',
       },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(4000),
     });
 
     if (!response.ok) {

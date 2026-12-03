@@ -35,6 +35,7 @@ export default function PinterestPage() {
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeSyncingAccountId, setActiveSyncingAccountId] = useState<string | null>(null);
+  const [sandboxConnectOffer, setSandboxConnectOffer] = useState<{ state: string; redirectUri: string } | null>(null);
 
   // Check URL query parameters for OAuth callback (?code=...&state=...)
   useEffect(() => {
@@ -100,14 +101,38 @@ export default function PinterestPage() {
   };
 
   const handleConnect = async () => {
+    setErrorMessage(null);
     try {
-      const { authorizationUrl } = await pinterestApi.getConnectUrl();
-      if (authorizationUrl) {
-        window.location.href = authorizationUrl;
+      const res = await pinterestApi.getConnectUrl();
+      if (res.isConfigured === false) {
+        setSandboxConnectOffer({ state: res.state, redirectUri: res.redirectUri });
+        return;
+      }
+      if (res.authorizationUrl) {
+        window.location.href = res.authorizationUrl;
       }
     } catch (err: any) {
       setErrorMessage(`Connect initialization failed: ${err?.message || 'Unknown error'}`);
     }
+  };
+
+  const handleSandboxConnect = () => {
+    if (!sandboxConnectOffer) return;
+    const { state } = sandboxConnectOffer;
+    setSandboxConnectOffer(null);
+    callbackMutation.mutate(
+      { code: `sandbox_${state.slice(0, 8)}`, state },
+      {
+        onSuccess: (res) => {
+          setFeedbackMessage(`Connected local Pinterest Sandbox account @${res.account.username} with synced test boards!`);
+          refetch();
+          refetchAccounts();
+        },
+        onError: (err: any) => {
+          setErrorMessage(`Sandbox connection failed: ${err?.message || 'Token error'}`);
+        },
+      },
+    );
   };
 
   if (isStatusLoading || isAccountsLoading) {
@@ -139,6 +164,32 @@ export default function PinterestPage() {
           <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
           <span>{errorMessage}</span>
           <button onClick={() => setErrorMessage(null)} className="ml-auto text-xs underline">Dismiss</button>
+        </div>
+      )}
+
+      {/* Missing .env Credentials Guidance + Sandbox Option */}
+      {sandboxConnectOffer && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200 space-y-2">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="font-bold text-sm">Live Pinterest App Credentials Not Configured in `.env`</p>
+              <p className="mt-1">
+                Set <code>PINTEREST_APP_ID</code> and <code>PINTEREST_APP_SECRET</code> in root <code>.env</code> (Redirect URI: <code>{sandboxConnectOffer.redirectUri}</code>) to authorize a real Pinterest Business account.
+              </p>
+            </div>
+            <button onClick={() => setSandboxConnectOffer(null)} className="text-xs underline shrink-0">
+              Close
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              onClick={handleSandboxConnect}
+              disabled={callbackMutation.isPending}
+              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {callbackMutation.isPending ? 'Connecting...' : 'Connect Local Sandbox Account (Test Mode)'}
+            </button>
+          </div>
         </div>
       )}
 

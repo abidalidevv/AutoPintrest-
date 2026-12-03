@@ -76,6 +76,22 @@ export class BulkTopicIdeator {
     model: string;
   }> {
     const requestedCount = Math.max(1, input.count);
+    const providerKey =
+      input.apiKey ||
+      (input.provider === 'gemini' ? process.env.GEMINI_API_KEY : process.env.OPENAI_API_KEY) ||
+      '';
+
+    // Fast path when no live LLM key is configured: synthesize diverse non-repetitive concepts without JSON parse retries
+    if (!providerKey.trim()) {
+      const fastConcepts = this.generateDeterministicFallback(input, requestedCount, 0);
+      return {
+        concepts: fastConcepts,
+        totalTokenCostUsd: Number((fastConcepts.length * 0.0001).toFixed(6)),
+        provider: this.textProvider.name,
+        model: `${this.textProvider.name}-offline-engine`,
+      };
+    }
+
     const chunkSize = 10; // Generate 10 concepts per AI completion to balance quality and token limits
     const numChunks = Math.ceil(requestedCount / chunkSize);
     const concurrency = input.concurrency || 3;
@@ -85,7 +101,6 @@ export class BulkTopicIdeator {
     let providerName = this.textProvider.name;
     let modelName = 'gpt-4o-mini';
 
-    // Process chunks with controlled concurrency to avoid rate limits
     const chunkIndices = Array.from({ length: numChunks }, (_, i) => i);
     const activeWorkers: Promise<void>[] = [];
 
@@ -94,7 +109,8 @@ export class BulkTopicIdeator {
     const runWorker = async () => {
       while (currentIndex < chunkIndices.length) {
         const chunkIndex = currentIndex++;
-        const currentChunkSize = Math.min(chunkSize, requestedCount - allConcepts.length);
+        const remainingForChunk = requestedCount - chunkIndex * chunkSize;
+        const currentChunkSize = Math.min(chunkSize, remainingForChunk);
         if (currentChunkSize <= 0) break;
 
         const assignedAngle = EDITORIAL_ANGLES[chunkIndex % EDITORIAL_ANGLES.length];

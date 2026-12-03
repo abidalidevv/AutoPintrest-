@@ -38,6 +38,23 @@ export function getRedisConnection() {
   };
 }
 
+let workerRedisClient: Redis | null = null;
+export async function getSharedWorkerRedis(): Promise<Redis | null> {
+  if (process.env.NODE_ENV === 'test') return null;
+  if (!workerRedisClient || workerRedisClient.status === 'end') {
+    workerRedisClient = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 1000 });
+    workerRedisClient.on('error', () => {});
+  }
+  if (workerRedisClient.status === 'wait') {
+    try {
+      await workerRedisClient.connect();
+    } catch {
+      return null;
+    }
+  }
+  return workerRedisClient.status === 'ready' ? workerRedisClient : null;
+}
+
 export const GENERATION_QUEUE_NAME = 'pin-generation';
 
 export function createGenerationQueue(): Queue<GenerationJobData> {
@@ -106,34 +123,32 @@ export class GenerationProcessor {
       let runtimeImageSource: string = process.env.DEFAULT_IMAGE_SOURCE || 'auto';
       let runtimeMaxRenders = parseInt(process.env.MAX_CONCURRENT_RENDERS || '3', 10);
       if (process.env.NODE_ENV !== 'test') {
-        let redis: Redis | undefined;
         try {
-          redis = new Redis({ ...getRedisConnection(), lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 800 });
-          await redis.connect();
-          const rawSettings = await redis.get(RUNTIME_SETTINGS_REDIS_KEY);
-          if (rawSettings) {
-            const parsed = JSON.parse(rawSettings);
-            stockPhotoService.updateCredentials({
-              pexelsApiKey: parsed.pexelsApiKey,
-              unsplashAccessKey: parsed.unsplashAccessKey,
-              pixabayApiKey: parsed.pixabayApiKey,
-              flickrApiKey: parsed.flickrApiKey,
-              freepikApiKey: parsed.freepikApiKey,
-              preferredProvider: parsed.preferredStockProvider,
-              parallelSearchEnabled: parsed.parallelStockSearch,
-              cacheTtlMinutes: parsed.stockCacheTtlMinutes,
-            });
-            if (typeof parsed.maxConcurrentRenders === 'number') {
-              runtimeMaxRenders = parsed.maxConcurrentRenders;
-            }
-            if (typeof parsed.defaultImageSource === 'string') {
-              runtimeImageSource = parsed.defaultImageSource;
+          const redis = await getSharedWorkerRedis();
+          if (redis) {
+            const rawSettings = await redis.get(RUNTIME_SETTINGS_REDIS_KEY);
+            if (rawSettings) {
+              const parsed = JSON.parse(rawSettings);
+              stockPhotoService.updateCredentials({
+                pexelsApiKey: parsed.pexelsApiKey,
+                unsplashAccessKey: parsed.unsplashAccessKey,
+                pixabayApiKey: parsed.pixabayApiKey,
+                flickrApiKey: parsed.flickrApiKey,
+                freepikApiKey: parsed.freepikApiKey,
+                preferredProvider: parsed.preferredStockProvider,
+                parallelSearchEnabled: parsed.parallelStockSearch,
+                cacheTtlMinutes: parsed.stockCacheTtlMinutes,
+              });
+              if (typeof parsed.maxConcurrentRenders === 'number') {
+                runtimeMaxRenders = parsed.maxConcurrentRenders;
+              }
+              if (typeof parsed.defaultImageSource === 'string') {
+                runtimeImageSource = parsed.defaultImageSource;
+              }
             }
           }
         } catch {
           // Ignore Redis fallback errors so tests/offline runs proceed smoothly
-        } finally {
-          if (redis) await redis.quit().catch(() => {});
         }
       }
 

@@ -45,8 +45,22 @@ export const pinterestApi = {
     return http.get<PinterestStatusResponse>('/integrations/pinterest/status');
   },
 
-  getConnectUrl: async (): Promise<{ authorizationUrl: string; state: string; redirectUri: string; note: string }> => {
-    return http.get<{ authorizationUrl: string; state: string; redirectUri: string; note: string }>('/integrations/pinterest/connect');
+  getConnectUrl: async (): Promise<{
+    authorizationUrl: string;
+    state: string;
+    redirectUri: string;
+    isConfigured?: boolean;
+    sandboxCallbackUrl?: string;
+    note: string;
+  }> => {
+    return http.get<{
+      authorizationUrl: string;
+      state: string;
+      redirectUri: string;
+      isConfigured?: boolean;
+      sandboxCallbackUrl?: string;
+      note: string;
+    }>('/integrations/pinterest/connect');
   },
 
   callback: async (code: string, state: string): Promise<{ success: boolean; message: string; account: PinterestAccount }> => {

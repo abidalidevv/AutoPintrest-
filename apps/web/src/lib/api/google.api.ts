@@ -31,6 +31,8 @@ export interface ConnectGoogleResponse {
   authorizationUrl: string;
   state: string;
   redirectUri: string;
+  isConfigured?: boolean;
+  sandboxCallbackUrl?: string;
   note: string;
 }
 

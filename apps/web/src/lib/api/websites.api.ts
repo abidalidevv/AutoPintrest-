@@ -68,8 +68,8 @@ export const websitesApi = {
     return http.delete<{ success: boolean; message: string }>(`/websites/${id}`);
   },
 
-  sync: async (id: string): Promise<{ success: boolean; jobId: string; message: string }> => {
-    return http.post<{ success: boolean; jobId: string; message: string }>(`/websites/${id}/sync`);
+  sync: async (id: string): Promise<{ success: boolean; jobId: string; status?: string; error?: string; message: string }> => {
+    return http.post<{ success: boolean; jobId: string; status?: string; error?: string; message: string }>(`/websites/${id}/sync`);
   },
 
   importUrl: async (

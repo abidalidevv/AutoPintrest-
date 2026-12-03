@@ -224,8 +224,12 @@ export class StockPhotoService implements ImageAIProvider {
       photos = await this.curated.search({ query, perPage });
     }
 
-    // 5. Store in cache for high-speed subsequent batch generation
+    // 5. Store in bounded cache (max 500 entries) for high-speed subsequent batch generation
     if (photos.length > 0) {
+      if (this.cache.size >= 500) {
+        const oldestKey = this.cache.keys().next().value;
+        if (oldestKey) this.cache.delete(oldestKey);
+      }
       this.cache.set(cacheKey, {
         photos,
         timestamp: Date.now(),

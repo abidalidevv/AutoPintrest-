@@ -37,12 +37,18 @@ export class GoogleAuthController {
   @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Generate Google OAuth 2.0 authorization URL for GA4 & AdSense read-only access' })
   connect(@CurrentUser() user: AuthenticatedUser) {
-    const { authorizationUrl, state, redirectUri } = this.googleAuthService.generateOAuthUrl(user.id);
+    const { authorizationUrl, state, redirectUri, isConfigured, sandboxCallbackUrl } = this.googleAuthService.generateOAuthUrl(
+      user.id,
+    );
     return {
       authorizationUrl,
       state,
       redirectUri,
-      note: 'Authorize read-only access to Google Analytics (GA4) and Google AdSense.',
+      isConfigured,
+      sandboxCallbackUrl,
+      note: isConfigured
+        ? 'Authorize read-only access to Google Analytics (GA4) and Google AdSense.'
+        : 'GOOGLE_CLIENT_ID/SECRET are not set in .env; use sandboxCallbackUrl for local simulation or configure keys first.',
     };
   }
 

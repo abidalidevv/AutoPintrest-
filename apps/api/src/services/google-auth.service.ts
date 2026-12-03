@@ -28,21 +28,30 @@ export class GoogleAuthService {
   ) {}
 
   private getAppCredentials() {
-    const clientId = process.env.GOOGLE_CLIENT_ID || 'dummy-google-client-id';
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET || 'dummy-google-client-secret';
+    const rawId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+    const rawSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
+    const isConfigured = Boolean(rawId && rawSecret && !rawId.startsWith('dummy-'));
+    const clientId = rawId || 'dummy-google-client-id';
+    const clientSecret = rawSecret || 'dummy-google-client-secret';
     const redirectUri =
       process.env.GOOGLE_REDIRECT_URI ||
-      'http://localhost:3000/integrations/google/callback';
+      'http://localhost:4000/api/v1/integrations/google/callback';
 
-    return { clientId, clientSecret, redirectUri };
+    return { clientId, clientSecret, redirectUri, isConfigured };
   }
 
   /**
    * Generates a cryptographically random, single-use, 10-minute expiring OAuth state token
    * and builds the official Google OAuth 2.0 authorization URL with minimum required read-only scopes.
    */
-  generateOAuthUrl(userId: string): { authorizationUrl: string; state: string; redirectUri: string } {
-    const { clientId, redirectUri } = this.getAppCredentials();
+  generateOAuthUrl(userId: string): {
+    authorizationUrl: string;
+    state: string;
+    redirectUri: string;
+    isConfigured: boolean;
+    sandboxCallbackUrl: string;
+  } {
+    const { clientId, redirectUri, isConfigured } = this.getAppCredentials();
     const state = crypto.randomBytes(24).toString('hex');
     const now = Date.now();
 
@@ -71,11 +80,15 @@ export class GoogleAuthService {
     });
 
     const authorizationUrl = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
+    const appUrl = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const sandboxCallbackUrl = `${appUrl}/analytics?googleCode=sandbox_${state.slice(0, 8)}&googleState=${state}`;
 
     return {
       authorizationUrl,
       state,
       redirectUri,
+      isConfigured,
+      sandboxCallbackUrl,
     };
   }
 

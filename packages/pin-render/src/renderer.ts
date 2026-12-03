@@ -186,6 +186,12 @@ export function renderPinToSvg(input: RenderPinInput): RenderResult {
   };
 }
 
+// Bounded photo buffer cache & negative failure cache for high-speed batch rendering
+const IMAGE_BUFFER_CACHE = new Map<string, Buffer>();
+const FAILED_IMAGE_COOLDOWN = new Map<string, number>();
+const MAX_IMAGE_CACHE_SIZE = 80;
+const FAILED_URL_TTL_MS = 60_000;
+
 /**
  * Converts a styled 2:3 Pinterest Pin into an optimized 1000 x 1500 PNG binary Buffer.
  * Supports compositing over a real high-res photo background (Buffer or URL) with clean typographic cards.
@@ -219,10 +225,27 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
             .jpeg()
             .toBuffer();
         } else {
-          const res = await fetch(input.imageUrl, { signal: AbortSignal.timeout(6000) });
-          if (res.ok) {
-            const arr = await res.arrayBuffer();
-            bgBuffer = Buffer.from(arr);
+          const cachedBuffer = IMAGE_BUFFER_CACHE.get(input.imageUrl);
+          if (cachedBuffer) {
+            bgBuffer = cachedBuffer;
+          } else {
+            const failedAt = FAILED_IMAGE_COOLDOWN.get(input.imageUrl);
+            if (failedAt && Date.now() - failedAt < FAILED_URL_TTL_MS) {
+              bgBuffer = null;
+            } else {
+              const res = await fetch(input.imageUrl, { signal: AbortSignal.timeout(4500) });
+              if (res.ok) {
+                const arr = await res.arrayBuffer();
+                bgBuffer = Buffer.from(arr);
+                if (IMAGE_BUFFER_CACHE.size >= MAX_IMAGE_CACHE_SIZE) {
+                  const oldestKey = IMAGE_BUFFER_CACHE.keys().next().value;
+                  if (oldestKey) IMAGE_BUFFER_CACHE.delete(oldestKey);
+                }
+                IMAGE_BUFFER_CACHE.set(input.imageUrl, bgBuffer);
+              } else {
+                FAILED_IMAGE_COOLDOWN.set(input.imageUrl, Date.now());
+              }
+            }
           }
         }
       } else {
@@ -237,6 +260,9 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
         }
       }
     } catch (err: any) {
+      if (input.imageUrl.startsWith('http://') || input.imageUrl.startsWith('https://')) {
+        FAILED_IMAGE_COOLDOWN.set(input.imageUrl, Date.now());
+      }
       console.warn(`[renderPinToPng] Background image fetch error (${input.imageUrl.slice(0, 50)}): ${err.message}`);
       bgBuffer = null;
     }
