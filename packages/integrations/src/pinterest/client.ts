@@ -91,6 +91,7 @@ export class PinterestClient {
 
     const response = await fetch(`${this.baseUrl}${endpoint}`, {
       ...options,
+      signal: options.signal ?? AbortSignal.timeout(15000),
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.accessToken}`,
@@ -184,6 +185,7 @@ export class PinterestClient {
         Authorization: `Basic ${basicAuth}`,
       },
       body: body.toString(),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!response.ok) {
@@ -215,6 +217,7 @@ export class PinterestClient {
         Authorization: `Basic ${basicAuth}`,
       },
       body: body.toString(),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!response.ok) {

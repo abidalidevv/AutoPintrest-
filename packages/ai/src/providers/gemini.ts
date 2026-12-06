@@ -46,6 +46,7 @@ export class GeminiProvider implements TextAIProvider {
             maxOutputTokens: input.maxTokens ?? 1500,
           },
         }),
+        signal: AbortSignal.timeout(20000),
       });
 
       if (!response.ok) {

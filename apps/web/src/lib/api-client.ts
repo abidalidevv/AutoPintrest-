@@ -3,8 +3,30 @@
  * Connects Next.js Frontend to NestJS API with HttpOnly cookie session management
  */
 
+const EXPLICIT_PUBLIC_API_URL = (process.env.NEXT_PUBLIC_API_URL || '').trim();
+
+function resolveBrowserApiBaseUrl(): string {
+  if (typeof window === 'undefined') {
+    return EXPLICIT_PUBLIC_API_URL || 'http://127.0.0.1:4000/api/v1';
+  }
+  // Route through Next.js same-origin /api rewrite when running locally or across LAN IPs
+  // so HttpOnly cookies and CORS work consistently on localhost, 127.0.0.1, or any host IP.
+  if (!EXPLICIT_PUBLIC_API_URL) {
+    return '/api/v1';
+  }
+  try {
+    const targetHost = new URL(EXPLICIT_PUBLIC_API_URL).hostname;
+    if ((targetHost === 'localhost' || targetHost === '127.0.0.1') && window.location.hostname !== targetHost) {
+      return '/api/v1';
+    }
+  } catch {
+    return '/api/v1';
+  }
+  return EXPLICIT_PUBLIC_API_URL;
+}
+
 export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+  EXPLICIT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
 export const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
 
@@ -14,6 +36,9 @@ export function resolveAssetUrl(rawUrl?: string | null): string {
     return rawUrl;
   }
   const normalized = rawUrl.startsWith('/') ? rawUrl : `/${rawUrl}`;
+  if (typeof window !== 'undefined' && normalized.startsWith('/uploads/')) {
+    return normalized;
+  }
   return API_ORIGIN.startsWith('http') ? `${API_ORIGIN}${normalized}` : normalized;
 }
 
@@ -39,9 +64,10 @@ export async function apiClient<T = any>(
 ): Promise<T> {
   const { params, headers, ...restOptions } = options;
 
+  const baseUrl = resolveBrowserApiBaseUrl();
   let url = endpoint.startsWith('http')
     ? endpoint
-    : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+    : `${baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
   if (params) {
     const searchParams = new URLSearchParams();

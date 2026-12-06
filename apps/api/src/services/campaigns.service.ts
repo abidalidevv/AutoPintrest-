@@ -284,25 +284,32 @@ export class CampaignsService {
 
     // 2. Enqueue asynchronous job into BullMQ via shared persistent Queue
     const queue = getSharedQueue(GENERATION_QUEUE_NAME);
-    await queue.add('generate-batch', {
-      batchId: batch.id,
-      campaignId,
-      userId,
-      articleId: articleContext?.id,
-      topicBrief,
-      nicheName: (campaign as any).niche?.name || (campaign as any).nicheName || 'General',
-      targetAudience: campaign.audienceInstructions || undefined,
-      targetKeywords,
-      destinationUrl,
-      brandName: (campaign as any).website?.name || undefined,
-      brandColors: campaign.brandColors,
-      brandLogoUrl: campaign.brandLogoUrl || undefined,
-      visualStyle: campaign.visualStyle || undefined,
-      requestedCount: dto.count,
-      provider: resolvedProvider,
-      concurrency: dto.concurrency || 3,
-      qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
-    });
+    await queue.add(
+      'generate-batch',
+      {
+        batchId: batch.id,
+        campaignId,
+        userId,
+        articleId: articleContext?.id,
+        topicBrief,
+        nicheName: (campaign as any).niche?.name || (campaign as any).nicheName || 'General',
+        targetAudience: campaign.audienceInstructions || undefined,
+        targetKeywords,
+        destinationUrl,
+        brandName: (campaign as any).website?.name || undefined,
+        brandColors: campaign.brandColors,
+        brandLogoUrl: campaign.brandLogoUrl || undefined,
+        visualStyle: campaign.visualStyle || undefined,
+        requestedCount: dto.count,
+        provider: resolvedProvider,
+        concurrency: dto.concurrency || 3,
+        qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
+      },
+      {
+        removeOnComplete: 200,
+        removeOnFail: 100,
+      },
+    );
 
     this.auditService.logAction({
       userId,

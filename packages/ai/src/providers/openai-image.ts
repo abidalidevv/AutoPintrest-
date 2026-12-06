@@ -46,6 +46,7 @@ export class OpenAIImageProvider implements ImageAIProvider {
             quality: input.quality || 'standard',
             response_format: 'url',
           }),
+          signal: AbortSignal.timeout(30000),
         });
 
         if (!response.ok) {

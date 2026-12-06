@@ -146,6 +146,7 @@ export class GoogleAuthService {
             redirect_uri: redirectUri,
             grant_type: 'authorization_code',
           }),
+          signal: AbortSignal.timeout(15000),
         });
 
         if (!tokenRes.ok) {
@@ -172,6 +173,7 @@ export class GoogleAuthService {
       } else {
         const userRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
           headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          signal: AbortSignal.timeout(10000),
         });
         if (!userRes.ok) throw new Error('Could not fetch Google profile');
         const userData = (await userRes.json()) as any;

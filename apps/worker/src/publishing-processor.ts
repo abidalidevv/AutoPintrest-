@@ -57,7 +57,7 @@ export class PublishingProcessor {
     const publicAssetBaseUrl = process.env.PUBLIC_ASSET_BASE_URL;
     let targetUrl = rawUrl;
     if (rawUrl.startsWith('/') || !rawUrl.startsWith('http')) {
-      const base = publicAssetBaseUrl || 'http://localhost:4000';
+      const base = publicAssetBaseUrl || process.env.API_URL || 'http://127.0.0.1:4000';
       targetUrl = `${base.replace(/\/+$/, '')}/${rawUrl.replace(/^\/+/, '')}`;
     }
 

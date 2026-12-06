@@ -51,5 +51,7 @@ apps/api/public/uploads/*
 # Portable packages
 PinPilot_Portable/
 PinPilot_Portable.zip
+PinPilot_Standalone/
+PinPilot_Standalone.zip
 PinPilot_Source_For_Claude.zip
 

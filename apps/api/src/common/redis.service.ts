@@ -1,4 +1,5 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { getRedisConnectionOptions } from '@pinpilot/config';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 
@@ -6,11 +7,7 @@ const queues = new Map<string, Queue>();
 let sharedRedisClient: Redis | null = null;
 
 export function getRedisConnectionConfig() {
-  return {
-    host: process.env.REDIS_HOST || 'localhost',
-    port: parseInt(process.env.REDIS_PORT || '6379', 10),
-    maxRetriesPerRequest: null,
-  };
+  return getRedisConnectionOptions();
 }
 
 /**

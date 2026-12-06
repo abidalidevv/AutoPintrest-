@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  ...(process.env.NEXT_OUTPUT_STANDALONE === 'true' ? { output: 'standalone' } : {}),
   transpilePackages: ['@pinpilot/shared', '@pinpilot/config'],
   images: {
     remotePatterns: [
@@ -11,7 +12,8 @@ const nextConfig = {
     ],
   },
   async rewrites() {
-    const backendOrigin = (process.env.API_URL || 'http://localhost:4000').replace(/\/api\/v1\/?$/, '');
+    const defaultPort = process.env.API_PORT || '4000';
+    const backendOrigin = (process.env.API_URL || `http://127.0.0.1:${defaultPort}`).replace(/\/api\/v1\/?$/, '');
     return [
       {
         source: '/uploads/:path*',

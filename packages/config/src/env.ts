@@ -4,9 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export function resolveMonorepoRoot(startDir: string = process.cwd()): string {
+  const envRoot = process.env.PINPILOT_ROOT?.trim();
+  if (envRoot && fs.existsSync(envRoot)) {
+    return path.resolve(envRoot);
+  }
   let current = path.resolve(startDir);
   for (let i = 0; i < 8; i++) {
     if (
+      fs.existsSync(path.join(current, '.pinpilot-root')) ||
       fs.existsSync(path.join(current, 'pnpm-workspace.yaml')) ||
       fs.existsSync(path.join(current, 'turbo.json'))
     ) {
@@ -24,6 +29,10 @@ export function resolveRootEnvPath(): string {
 }
 
 export function resolveUploadsDir(): string {
+  const envUploads = process.env.UPLOADS_DIR?.trim();
+  if (envUploads) {
+    return path.resolve(envUploads);
+  }
   return path.join(resolveMonorepoRoot(), 'apps', 'api', 'public', 'uploads');
 }
 
@@ -90,3 +99,40 @@ export function getValidatedEnv(): EnvConfig {
 }
 
 export const env = getValidatedEnv();
+
+/**
+ * Resolves a BullMQ/ioredis-compatible connection object from REDIS_URL or REDIS_HOST/REDIS_PORT.
+ * Defaults host to 127.0.0.1 to prevent Windows IPv6 ::1 connection stalls against IPv4 Redis servers.
+ */
+export function getRedisConnectionOptions(): {
+  host: string;
+  port: number;
+  password?: string;
+  maxRetriesPerRequest: null;
+} {
+  const explicitHost = process.env.REDIS_HOST?.trim();
+  const explicitPort = process.env.REDIS_PORT?.trim();
+  const rawUrl = process.env.REDIS_URL?.trim();
+
+  if (!explicitHost && rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      const parsedHost = parsed.hostname === 'localhost' ? '127.0.0.1' : parsed.hostname;
+      return {
+        host: parsedHost || '127.0.0.1',
+        port: parsed.port ? parseInt(parsed.port, 10) : 6379,
+        ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
+        maxRetriesPerRequest: null,
+      };
+    } catch {
+      // Fall back to explicit host/port defaults below
+    }
+  }
+
+  return {
+    host: !explicitHost || explicitHost === 'localhost' ? '127.0.0.1' : explicitHost,
+    port: parseInt(explicitPort || '6379', 10),
+    ...(process.env.REDIS_PASSWORD ? { password: process.env.REDIS_PASSWORD } : {}),
+    maxRetriesPerRequest: null,
+  };
+}

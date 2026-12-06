@@ -1,7 +1,7 @@
 import { Worker, Job, Queue } from 'bullmq';
 import { prisma, PinStatus, BatchStatus } from '@pinpilot/database';
 import { BulkTopicIdeator, evaluateQualityGate, GeneratedConcept, stockPhotoService } from '@pinpilot/ai';
-import { loadRootEnv, resolveUploadsDir } from '@pinpilot/config';
+import { loadRootEnv, resolveUploadsDir, getRedisConnectionOptions } from '@pinpilot/config';
 import { renderPinToFile, PIN_TEMPLATES } from '@pinpilot/pin-render';
 import { Redis } from 'ioredis';
 import path from 'node:path';
@@ -31,11 +31,7 @@ export interface GenerationJobData {
 }
 
 export function getRedisConnection() {
-  return {
-    host: process.env.REDIS_HOST || 'localhost',
-    port: parseInt(process.env.REDIS_PORT || '6379', 10),
-    maxRetriesPerRequest: null,
-  };
+  return getRedisConnectionOptions();
 }
 
 let workerRedisClient: Redis | null = null;

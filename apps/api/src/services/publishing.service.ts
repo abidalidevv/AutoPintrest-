@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../common/prisma.service.js';
-import { getSharedQueue, getSharedRedis } from '../common/redis.service.js';
+import { getSharedQueue, getSharedRedis, getRedisConnectionConfig } from '../common/redis.service.js';
 import { AuditService } from './audit.service.js';
 import { PinPublisherService } from './pin-publisher.service.js';
 import { SchedulePinsDto, PublishingQueryDto } from '../dto/publishing.dto.js';
@@ -18,10 +18,7 @@ export const PUBLISHING_QUEUE_NAME = 'pin-publishing';
 export const PUBLISHING_PAUSED_REDIS_KEY = 'pinpilot:publishing_paused';
 
 export function getRedisConnection() {
-  return {
-    host: process.env.REDIS_HOST || 'localhost',
-    port: parseInt(process.env.REDIS_PORT || '6379', 10),
-  };
+  return getRedisConnectionConfig();
 }
 
 @Injectable()
@@ -215,8 +212,8 @@ export class PublishingService {
           {
             delay: delayMs,
             jobId: `publish_${pin.id}`,
-            removeOnComplete: 1000,
-            removeOnFail: 5000,
+            removeOnComplete: 500,
+            removeOnFail: 500,
           },
         );
 
@@ -389,7 +386,7 @@ export class PublishingService {
       throw new BadRequestException('Cannot cancel a pin that has already been published to Pinterest.');
     }
 
-    // Remove from BullMQ queue if queueJobId exists
+    // Remove from BullMQ queue if queueJobId exists (keep shared singleton queue open)
     if (pin.scheduledJob?.queueJobId) {
       const queue = this.getPublishingQueue();
       try {
@@ -397,8 +394,6 @@ export class PublishingService {
         if (job) await job.remove();
       } catch (err: any) {
         this.logger.warn(`Could not remove BullMQ job ${pin.scheduledJob.queueJobId}: ${err.message}`);
-      } finally {
-        await queue.close();
       }
     }
 

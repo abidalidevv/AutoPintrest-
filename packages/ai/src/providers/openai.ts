@@ -46,6 +46,7 @@ export class OpenAIProvider implements TextAIProvider {
           temperature: input.temperature ?? 0.7,
           max_tokens: input.maxTokens ?? 1500,
         }),
+        signal: AbortSignal.timeout(20000),
       });
 
       if (!response.ok) {
