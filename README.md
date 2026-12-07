@@ -7,16 +7,24 @@
 [![Prisma](https://img.shields.io/badge/Prisma-6.x-emerald.svg)](https://www.prisma.io/)
 [![Vitest](https://img.shields.io/badge/Tests-247%20Passing-brightgreen.svg)](https://vitest.dev/)
 [![Security](https://img.shields.io/badge/Security-AES--256--GCM%20%7C%20Argon2id-blueviolet.svg)](#security-architecture)
-[![Documentation](https://img.shields.io/badge/Documentation-Complete%20Master%20Guide-blue.svg)](docs/PINPILOT_COMPLETE_SYSTEM_DOCUMENTATION.md)
+[![Documentation](https://img.shields.io/badge/Documentation-Visual%20Roman%20Urdu%20Guide-blue.svg)](docs/PinPilot_User_Guide.html)
 
 **PinPilot AI** is a complete, self-hosted, organic content operations platform designed to generate high-converting Pinterest Pins via the **official Pinterest API v5**, with automated quality gates and real AdSense/GA4 traffic/revenue attribution.
 
-> **System Status:** Milestones M1–M8 and the full-stack live E2E hardening audit are complete and verified (`25/25` test files, `247/247` tests passing, `10/10` Turborepo packages building). See [docs/PINPILOT_COMPLETE_SYSTEM_DOCUMENTATION.md](docs/PINPILOT_COMPLETE_SYSTEM_DOCUMENTATION.md).
+> **System Status:** Milestones M1–M8, Live Stress Hardening, and Zero-Install Windows Standalone Edition are verified (`25/25` test files, `247/247` tests passing, `10/10` Turborepo packages building, Chrome CDP E2E passing under both `pnpm dev` and `START_STANDALONE.bat`). See [docs/PinPilot_User_Guide.html](docs/PinPilot_User_Guide.html) and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ---
 
-## 🚀 One-Click Windows Launch (`run.bat` / `RUN_PINPILOT.bat`)
+## 🚀 Launch Options: Zero-Install Standalone OR Source (`run.bat`)
 
+### Option 1: Zero-Install Windows Standalone (`PinPilot_Standalone.zip` — No Docker / No Node Required)
+For sharing with another Windows 10/11 (64-bit) PC where nothing is installed:
+1. Extract **`PinPilot_Standalone.zip`** to any folder (bundles portable Node.js, PostgreSQL 16.16 on port `5433`, Redis 8.12.1 on port `6380`, flat symlink-free dependencies, and pre-compiled Web/API/Worker builds).
+2. Double-click **`START_STANDALONE.bat`** (~408 MB idle RAM vs 2.5–4 GB for Docker Desktop).
+3. Open `http://localhost:3000/login` (or the printed LAN IP URL from any device on the same network via the same-origin `/api` & `/uploads` proxy).
+4. Press `Ctrl + C` or double-click **`STOP_STANDALONE.bat`** to stop all services cleanly.
+
+### Option 2: Developer / Source Mode (`run.bat` / `RUN_PINPILOT.bat`)
 Simply double-click **`run.bat`** (or **`RUN_PINPILOT.bat`**) in the project folder!
 
 The hardened launcher automatically:
@@ -24,13 +32,15 @@ The hardened launcher automatically:
 2. Starts Docker Desktop automatically if needed and boots PostgreSQL 16 & Redis 7 via `docker compose up -d`.
 3. Waits for TCP readiness on ports `5432` and `6379` before touching the database.
 4. Runs `pnpm db:generate`, `pnpm db:push`, and `pnpm db:seed`.
-5. Boots the **Next.js 15 Web Dashboard** (`http://localhost:3000`), **NestJS API Gateway** (`http://localhost:4000/api/v1`), and **Background Worker Daemon**.
-6. Polls API & Web health before opening `http://localhost:3000/login` automatically in your browser (preventing premature fetch errors).
+5. Boots the **Next.js 15 Web Dashboard** (`http://localhost:3000`), **NestJS API Gateway** (`http://localhost:4000/api/v1` via `tsc --watch` supervisor preserving NestJS metadata), and **Background Worker Daemon**.
+6. Polls API & Web readiness before opening `http://localhost:3000/login` automatically in your browser.
 7. Press `Ctrl + C` in the command window whenever you wish to stop all services.
 
 **Default Seeded Login Credentials:**
 - **Operator Account:** `owner@pinpilot.local` / `OwnerSecret2026!`
 - **Admin Account:** `admin@pinpilot.ai` / `PinPilotAdmin2026!`
+
+> **Sandbox vs Live Keys:** With blank external API keys in `.env`, PinPilot runs safely in **Local Sandbox / Offline Mode** (built-in Sandbox OAuth connect buttons for Pinterest & Google GA4/AdSense, deterministic copy generation, and offline/curated imagery). Add real provider keys in `.env` or `/settings` to connect live external accounts.
 
 ---
 
@@ -143,6 +153,7 @@ pnpm tsx scripts/backup-restore.ts
 
 Detailed architecture specifications, ERDs, and operational runbooks are located in [`docs/`](./docs):
 
+- [**docs/PinPilot_User_Guide.html**](./docs/PinPilot_User_Guide.html) — Self-contained offline Roman Urdu visual manual with 7 embedded live screenshots.
 - [**docs/ARCHITECTURE.md**](./docs/ARCHITECTURE.md) — System topology, circuit breaker state machine, monorepo design.
 - [**docs/ERD.md**](./docs/ERD.md) — Relational database schema with 30+ Prisma models and Mermaid diagrams.
 - [**docs/API_ENDPOINTS.md**](./docs/API_ENDPOINTS.md) — REST API endpoints and RFC 7807 Problem Details contracts.

@@ -21,12 +21,10 @@ if "%CHOICE%"=="2" goto TOKEN_PUSH
 
 :STANDARD_PUSH
 echo.
-echo [INFO] Attempting standard push to branch 'main'...
-git push -u origin main
-if %errorlevel% neq 0 (
-    echo [INFO] Trying branch 'master'...
-    git push -u origin master
-)
+echo [INFO] Pushing latest commits (HEAD) to branch 'main' and 'master'...
+git push -u origin HEAD:main
+if %errorlevel% neq 0 goto END
+git push -u origin HEAD:master
 goto END
 
 :TOKEN_PUSH
@@ -40,8 +38,8 @@ if "%TOKEN%"=="" (
     goto END
 )
 echo [INFO] Pushing branches using your token...
-git push https://abidalidevv:%TOKEN%@github.com/abidalidevv/AutoPintrest-.git main --force
-git push https://abidalidevv:%TOKEN%@github.com/abidalidevv/AutoPintrest-.git master --force
+git push https://abidalidevv:%TOKEN%@github.com/abidalidevv/AutoPintrest-.git HEAD:main --force
+git push https://abidalidevv:%TOKEN%@github.com/abidalidevv/AutoPintrest-.git HEAD:master --force
 goto END
 
 :END
