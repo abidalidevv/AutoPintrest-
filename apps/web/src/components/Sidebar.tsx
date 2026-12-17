@@ -53,7 +53,13 @@ export function Sidebar() {
 
   const { data: pendingCreatives } = useQuery({
     queryKey: ['creatives', 'pending-count'],
-    queryFn: () => creativesApi.list({ status: 'DRAFT' }),
+    queryFn: async () => {
+      const [drafts, needsReview] = await Promise.all([
+        creativesApi.list({ status: 'DRAFT', limit: 1 }),
+        creativesApi.list({ status: 'NEEDS_REVIEW', limit: 1 }),
+      ]);
+      return { total: (drafts.total ?? 0) + (needsReview.total ?? 0) };
+    },
     enabled: isAuthenticated,
     staleTime: 30000,
   });

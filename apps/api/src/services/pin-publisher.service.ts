@@ -45,13 +45,16 @@ export class PinPublisherService {
    * Pinterest servers require a public HTTPS image URL.
    * Localhost or private IP addresses cannot be fetched by Pinterest.
    */
-  resolvePublicImageUrl(rawUrl: string): { url: string; isPublic: boolean; warning?: string } {
+  resolvePublicImageUrl(
+    rawUrl: string,
+    opts?: { isSandboxOrDryRun?: boolean },
+  ): { url: string; isPublic: boolean; warning?: string } {
     const publicAssetBaseUrl = process.env.PUBLIC_ASSET_BASE_URL;
 
     // Handle relative paths (e.g. /uploads/creatives/...)
     let targetUrl = rawUrl;
     if (rawUrl.startsWith('/') || !rawUrl.startsWith('http')) {
-      const base = publicAssetBaseUrl || 'http://localhost:4000';
+      const base = publicAssetBaseUrl || process.env.API_URL || 'http://127.0.0.1:4000';
       targetUrl = `${base.replace(/\/+$/, '')}/${rawUrl.replace(/^\/+/, '')}`;
     }
 
@@ -78,12 +81,12 @@ export class PinPublisherService {
           return { url: parsed.toString(), isPublic: true };
         }
 
-        // In test mode or dry run, provide a valid fallback sample public image
-        if (process.env.NODE_ENV === 'test' || process.env.PINTEREST_DRY_RUN === 'true') {
+        // In test mode, dry run, or sandbox mock account, provide a valid fallback sample public image
+        if (opts?.isSandboxOrDryRun || process.env.NODE_ENV === 'test' || process.env.PINTEREST_DRY_RUN === 'true') {
           return {
             url: 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1',
             isPublic: true,
-            warning: `Local image host '${host}' replaced with public test asset for test/dry-run execution.`,
+            warning: `Local image host '${host}' replaced with public test asset for test/sandbox execution.`,
           };
         }
 
@@ -180,32 +183,7 @@ export class PinPublisherService {
       };
     }
 
-    // 4. Resolve public image URL
-    const imageResolution = this.resolvePublicImageUrl(pin.creative.imageUrl);
-    if (imageResolution.warning) {
-      this.logger.warn(`Pin ${pinId} Image Warning: ${imageResolution.warning}`);
-    }
-
-    // 5. Mark Pin and Job as PROCESSING
-    await this.prisma.$transaction(async (tx) => {
-      await tx.pin.update({
-        where: { id: pinId },
-        data: { status: PinStatus.PROCESSING },
-      });
-      if (pin.scheduledJob) {
-        await tx.scheduledJob.update({
-          where: { id: pin.scheduledJob.id },
-          data: {
-            status: JobStatus.LOCKED,
-            lockedAt: new Date(),
-            lockedBy: options.workerId || 'api-publisher',
-            attempts: { increment: 1 },
-          },
-        });
-      }
-    });
-
-    // 6. Obtain decrypted Pinterest access token (auto-refreshes if expiring)
+    // 4. Obtain decrypted Pinterest access token first so sandbox accounts never fail local-URL guard
     let accessToken: string;
     try {
       accessToken = await this.pinterestService.getValidAccessToken(pin.accountId);
@@ -230,6 +208,35 @@ export class PinPublisherService {
       throw new BadRequestException(`Pinterest authentication failed: ${err.message}`);
     }
 
+    const isDryRun = options.dryRun || process.env.PINTEREST_DRY_RUN === 'true' || accessToken.startsWith('mock_');
+
+    // 5. Resolve public image URL
+    const imageResolution = this.resolvePublicImageUrl(pin.creative.imageUrl, {
+      isSandboxOrDryRun: isDryRun,
+    });
+    if (imageResolution.warning) {
+      this.logger.warn(`Pin ${pinId} Image Warning: ${imageResolution.warning}`);
+    }
+
+    // 6. Mark Pin and Job as PROCESSING
+    await this.prisma.$transaction(async (tx) => {
+      await tx.pin.update({
+        where: { id: pinId },
+        data: { status: PinStatus.PROCESSING },
+      });
+      if (pin.scheduledJob) {
+        await tx.scheduledJob.update({
+          where: { id: pin.scheduledJob.id },
+          data: {
+            status: JobStatus.LOCKED,
+            lockedAt: new Date(),
+            lockedBy: options.workerId || 'api-publisher',
+            attempts: { increment: 1 },
+          },
+        });
+      }
+    });
+
     // 7. Check Access Tier
     const isTrialSandbox = pin.account.accessTier === AccessTier.TRIAL_SANDBOX;
     if (isTrialSandbox) {
@@ -241,9 +248,7 @@ export class PinPublisherService {
     let externalPinUrl: string;
 
     try {
-      const isDryRun = options.dryRun || process.env.PINTEREST_DRY_RUN === 'true';
-
-      if (isDryRun || accessToken.startsWith('mock_')) {
+      if (isDryRun) {
         // Safe mock / dry-run dispatch
         externalPinId = `mock_ptr_${crypto.randomBytes(8).toString('hex')}`;
         externalPinUrl = `https://www.pinterest.com/pin/${externalPinId}/`;

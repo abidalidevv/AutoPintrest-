@@ -146,7 +146,7 @@ export class AuthService {
       },
     });
 
-    // Cache in memory for $O(1)$ fast lookups
+    // Cache in memory for O(1) fast lookups while pruning expired / oversized entries
     const sessionData: AuthenticatedSession = {
       userId: user.id,
       email: user.email,
@@ -155,6 +155,16 @@ export class AuthService {
       createdAt: now,
       expiresAt: expiresAt.getTime(),
     };
+    if (this.sessions.size >= 5000) {
+      for (const [k, s] of this.sessions.entries()) {
+        if (s.expiresAt && now > s.expiresAt) this.sessions.delete(k);
+        if (this.sessions.size < 4500) break;
+      }
+      if (this.sessions.size >= 5000) {
+        const oldestKey = this.sessions.keys().next().value;
+        if (oldestKey) this.sessions.delete(oldestKey);
+      }
+    }
     this.sessions.set(rawToken, sessionData);
 
     this.auditService.logAction({

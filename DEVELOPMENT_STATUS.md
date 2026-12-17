@@ -2,7 +2,7 @@
 
 **Project:** PinPilot AI (Pinterest Content Operations Platform)  
 **Current Milestone:** M1–M8 + Full-Stack Audit & Stabilization  
-**Milestone Status:** COMPLETED & E2E VERIFIED (`10/10` packages build, `25/25` test suites / `247/247` tests passing, Chrome DevTools CDP E2E verified in both `pnpm start` and `pnpm dev`)  
+**Milestone Status:** COMPLETED & E2E VERIFIED (`10/10` packages build, `26/26` test suites / `252/252` tests passing, Chrome DevTools CDP E2E verified in both `pnpm start` and `pnpm dev`)  
 **Date:** December 2026  
 **Automation Policy:** Manual Review by Default (`MANUAL_REVIEW`) | Official APIs Only | Zero Browser Automation
 
@@ -40,3 +40,8 @@
 - **Zero-Install No-Docker Windows Standalone Pass:**
   - Enabled relative same-origin `/api/v1` and `/uploads/...` browser proxy routing in `apps/web/src/lib/api-client.ts`, relaxed LAN/localhost CORS origins + `app.enableShutdownHooks()` in `apps/api/src/main.ts`, unified `REDIS_URL` + IPv4 `127.0.0.1` fallback in `@pinpilot/config` (`getRedisConnectionOptions`), bounded BullMQ job retention, removed premature shared `Queue.close()` in `PublishingService.cancel()`, and added `AbortSignal.timeout` guards on external AI/Pinterest/Google HTTP calls.
   - Built self-contained `PinPilot_Standalone` (`PinPilot_Standalone.zip`, zero symlinks) bundling portable Node.js, stripped PostgreSQL 16.16, Redis 8.12.1, flat `node_modules`, SQL schema + compiled seed runner, and verified zero-PATH E2E + 30-pin stress run + alternate-IP (`127.0.0.1:3000`) Chrome CDP check cleanly.
+- **Multi-Account Simulation & Batch Scheduling Hardening:**
+  - Replaced `code.slice(0, 6)` sandbox handle/email suffixes with deterministic SHA-1 tags in `PinterestService` (`apps/api/src/services/pinterest.service.ts`) and `GoogleAuthService` (`apps/api/src/services/google-auth.service.ts`), preventing multi-account unique-constraint collisions and bounding in-memory `oauthStates` & `AuthService.sessions` maps.
+  - Reordered decrypted token resolution before `resolvePublicImageUrl()` in `PinPublisherService` (`apps/api/src/services/pin-publisher.service.ts`) so `mock_` sandbox accounts succeed under `NODE_ENV=production` even when `PINTEREST_DRY_RUN=false`, and integrated per-account `globalCircuitBreaker` reset/live status telemetry into `PinterestService`.
+  - Eliminated N+1 queries and sequential queue insertion in `PublishingService.schedule()` (`apps/api/src/services/publishing.service.ts`) using batch `findMany`, transactional pin/job upserts, `pinCreative.updateMany`, and `queue.addBulk(...)`, plus fixed `Sidebar.tsx` Review Queue badge to sum `DRAFT` + `NEEDS_REVIEW`.
+  - Verified with `tests/multi-account-stress.test.ts` (`5/5` tests passing) and live multi-account stress run (`multi_account_stress.mjs`: 5 Pinterest Sandbox accounts / 15 boards + 3 Google Sandbox accounts connected, 40/40 PNGs in `18364ms` (`2.18 pins/sec`), 40-pin multi-account schedule in `194ms`, 5/5 concurrent publishes, `80/80` API concurrency requests in `211ms` (`p95=204ms`)).

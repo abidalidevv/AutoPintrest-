@@ -137,92 +137,116 @@ export class PublishingService {
       : new Date(Date.now() + 5 * 60 * 1000); // 5 mins from now default
 
     const intervalMinutes = dto.intervalMinutes ?? 60; // 60 min spacing default
-    const scheduledPins = [];
+    const scheduledPins: any[] = [];
     const queue = this.getPublishingQueue();
+
+    // Batch lookup already-published pins by idempotency keys in a single query
+    const idempotencyKeys = creatives.map((c) => `pinpilot:${dto.accountId}:${board.id}:${c.id}`);
+    const existingPins = await this.prisma.pin.findMany({
+      where: { idempotencyKey: { in: idempotencyKeys } },
+      select: { idempotencyKey: true, status: true },
+    });
+    const publishedKeySet = new Set(
+      existingPins.filter((p) => p.status === PinStatus.PUBLISHED).map((p) => p.idempotencyKey),
+    );
+
+    const bulkJobsToAdd: Array<{ name: string; data: any; opts: any; jobRecordId: string; pinObj: any }> = [];
+    const creativeIdsToMarkScheduled: string[] = [];
 
     for (let i = 0; i < creatives.length; i++) {
       const creative = creatives[i]!;
       const runAt = new Date(baseTime.getTime() + i * intervalMinutes * 60 * 1000);
       const idempotencyKey = `pinpilot:${dto.accountId}:${board.id}:${creative.id}`;
 
-      // Idempotency check: see if Pin already exists
-      const existingPin = await this.prisma.pin.findUnique({
-        where: { idempotencyKey },
-      });
-
-      if (existingPin && existingPin.status === PinStatus.PUBLISHED) {
+      if (publishedKeySet.has(idempotencyKey)) {
         this.logger.warn(`Creative ${creative.id} already published to board ${board.name}. Skipping duplicate creation.`);
         continue;
       }
 
-      // Create or update Pin record in PostgreSQL
-      const pin = await this.prisma.pin.upsert({
-        where: { idempotencyKey },
-        create: {
-          creativeId: creative.id,
-          accountId: dto.accountId,
-          boardId: board.id,
-          status: dto.publishNow ? PinStatus.PROCESSING : PinStatus.SCHEDULED,
-          idempotencyKey,
-          scheduledFor: runAt,
-        },
-        update: {
-          status: dto.publishNow ? PinStatus.PROCESSING : PinStatus.SCHEDULED,
-          scheduledFor: runAt,
-          lastError: null,
-        },
+      // Create or update Pin + ScheduledJob atomically in a single transaction
+      const { pin, job } = await this.prisma.$transaction(async (tx) => {
+        const upsertedPin = await tx.pin.upsert({
+          where: { idempotencyKey },
+          create: {
+            creativeId: creative.id,
+            accountId: dto.accountId,
+            boardId: board.id,
+            status: dto.publishNow ? PinStatus.PROCESSING : PinStatus.SCHEDULED,
+            idempotencyKey,
+            scheduledFor: runAt,
+          },
+          update: {
+            status: dto.publishNow ? PinStatus.PROCESSING : PinStatus.SCHEDULED,
+            scheduledFor: runAt,
+            lastError: null,
+          },
+        });
+
+        const upsertedJob = await tx.scheduledJob.upsert({
+          where: { pinId: upsertedPin.id },
+          create: {
+            pinId: upsertedPin.id,
+            runAt,
+            status: JobStatus.PENDING,
+          },
+          update: {
+            runAt,
+            status: JobStatus.PENDING,
+          },
+        });
+
+        return { pin: upsertedPin, job: upsertedJob };
       });
 
-      // Create or update ScheduledJob record
-      const job = await this.prisma.scheduledJob.upsert({
-        where: { pinId: pin.id },
-        create: {
-          pinId: pin.id,
-          runAt,
-          status: JobStatus.PENDING,
-        },
-        update: {
-          runAt,
-          status: JobStatus.PENDING,
-        },
-      });
-
-      // Update PinCreative status to SCHEDULED
-      await this.prisma.pinCreative.update({
-        where: { id: creative.id },
-        data: { status: PinStatus.SCHEDULED },
-      });
+      creativeIdsToMarkScheduled.push(creative.id);
 
       if (dto.publishNow) {
-        // Immediately dispatch
         const result = await this.pinPublisherService.publishPin(pin.id, userId);
         scheduledPins.push({ ...pin, publishResult: result });
       } else {
-        // Enqueue to BullMQ with delay
         const delayMs = Math.max(0, runAt.getTime() - Date.now());
-        const queueJob = await queue.add(
-          'publish-pin',
-          {
+        bulkJobsToAdd.push({
+          name: 'publish-pin',
+          data: {
             pinId: pin.id,
             userId,
             accountId: dto.accountId,
             boardId: board.id,
             creativeId: creative.id,
           },
-          {
+          opts: {
             delay: delayMs,
             jobId: `publish_${pin.id}`,
             removeOnComplete: 500,
             removeOnFail: 500,
           },
-        );
-
-        await this.prisma.scheduledJob.update({
-          where: { id: job.id },
-          data: { queueJobId: queueJob.id },
+          jobRecordId: job.id,
+          pinObj: pin,
         });
+      }
+    }
 
-        scheduledPins.push(pin);
+    if (creativeIdsToMarkScheduled.length > 0) {
+      await this.prisma.pinCreative.updateMany({
+        where: { id: { in: creativeIdsToMarkScheduled } },
+        data: { status: PinStatus.SCHEDULED },
+      });
+    }
+
+    if (bulkJobsToAdd.length > 0) {
+      const addedJobs = await queue.addBulk(
+        bulkJobsToAdd.map((j) => ({ name: j.name, data: j.data, opts: j.opts })),
+      );
+      await Promise.all(
+        bulkJobsToAdd.map((entry, idx) =>
+          this.prisma.scheduledJob.update({
+            where: { id: entry.jobRecordId },
+            data: { queueJobId: addedJobs[idx]?.id || entry.opts.jobId },
+          }),
+        ),
+      );
+      for (const entry of bulkJobsToAdd) {
+        scheduledPins.push(entry.pinObj);
       }
     }
 

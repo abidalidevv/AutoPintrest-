@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
 import { EncryptionService } from '@pinpilot/shared';
-import { PinterestClient, PinterestApiError, type PinterestBoard } from '@pinpilot/integrations';
+import { PinterestClient, PinterestApiError, globalCircuitBreaker, type PinterestBoard } from '@pinpilot/integrations';
 import { PinterestAnalyticsClient, PinterestPinAnalytics } from '@pinpilot/analytics';
 import { AccessTier, type Board } from '@pinpilot/database';
 
@@ -52,6 +52,11 @@ export class PinterestService {
     const { appId, redirectUri, isConfigured } = this.getAppCredentials();
     const state = crypto.randomBytes(24).toString('hex');
     const now = Date.now();
+
+    // Evict expired OAuth state tokens to keep memory bounded under load
+    for (const [k, v] of PinterestService.oauthStates.entries()) {
+      if (v.expiresAt <= now) PinterestService.oauthStates.delete(k);
+    }
 
     // 10-minute validity
     PinterestService.oauthStates.set(state, {
@@ -124,9 +129,10 @@ export class PinterestService {
     let pinterestUser: { id: string; username: string; profile_image?: string };
     try {
       if (tokenData.access_token.startsWith('mock_')) {
+        const tag = crypto.createHash('sha1').update(`${code}:${state}`).digest('hex').slice(0, 6);
         pinterestUser = {
           id: `ptr_user_${crypto.randomBytes(6).toString('hex')}`,
-          username: `pinpilot_creator_${code.slice(0, 6)}`,
+          username: `pinpilot_creator_${tag}`,
           profile_image: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb',
         };
       } else {
@@ -214,7 +220,9 @@ export class PinterestService {
     // 6. Automatically sync initial boards
     await this.syncBoards(account.id, userId);
 
-    // 7. Record audit log
+    // 7. Reset any prior circuit breaker trip upon re-authorization and record audit log
+    globalCircuitBreaker.reset(account.id);
+
     await this.auditService.logAction({
       userId,
       action: 'PINTEREST_ACCOUNT_CONNECTED',
@@ -371,6 +379,7 @@ export class PinterestService {
       lastApiCheckAt: acc.lastApiCheckAt,
       boards: acc.boards,
       totalPinsPublished: acc._count.pins,
+      circuitBreakerState: globalCircuitBreaker.getState(acc.id).state,
     }));
   }
 
@@ -456,6 +465,8 @@ export class PinterestService {
       await tx.encryptedToken.deleteMany({ where: { pinterestAccountId: accountId } });
       await tx.pinterestAccount.delete({ where: { id: accountId } });
     });
+
+    globalCircuitBreaker.reset(accountId);
 
     await this.auditService.logAction({
       userId,
@@ -556,6 +567,9 @@ export class PinterestService {
     const { accessTier } = this.getAppCredentials();
     const connected = accounts.length > 0;
 
+    const openAccount = accounts.find((a) => a.circuitBreakerState === 'OPEN');
+    const halfOpenAccount = accounts.find((a) => a.circuitBreakerState === 'HALF_OPEN');
+
     return {
       connected,
       accountsCount: accounts.length,
@@ -569,7 +583,7 @@ export class PinterestService {
         quotaTotal: 1000,
         resetInSeconds: 3600,
       },
-      circuitBreakerStatus: 'NORMAL',
+      circuitBreakerStatus: openAccount ? 'OPEN' : halfOpenAccount ? 'HALF_OPEN' : 'NORMAL',
     };
   }
 }

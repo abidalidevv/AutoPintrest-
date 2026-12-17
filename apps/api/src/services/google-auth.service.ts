@@ -55,6 +55,10 @@ export class GoogleAuthService {
     const state = crypto.randomBytes(24).toString('hex');
     const now = Date.now();
 
+    for (const [k, v] of GoogleAuthService.oauthStates.entries()) {
+      if (v.expiresAt <= now) GoogleAuthService.oauthStates.delete(k);
+    }
+
     GoogleAuthService.oauthStates.set(state, {
       state,
       userId,
@@ -165,8 +169,9 @@ export class GoogleAuthService {
     let googleUser: { email: string; name?: string; picture?: string };
     try {
       if (tokenData.access_token.startsWith('mock_')) {
+        const tag = crypto.createHash('sha1').update(`${code}:${state}`).digest('hex').slice(0, 6);
         googleUser = {
-          email: `google.creator.${code.slice(0, 6)}@gmail.com`,
+          email: `google.creator.${tag}@gmail.com`,
           name: 'PinPilot Google Publisher',
           picture: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb',
         };
