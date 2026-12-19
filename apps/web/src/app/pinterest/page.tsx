@@ -14,6 +14,9 @@ import {
   PlusCircle,
   Radio,
   Clock,
+  KeyRound,
+  Rss,
+  Copy,
 } from 'lucide-react';
 import {
   usePinterestStatus,
@@ -36,6 +39,13 @@ export default function PinterestPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeSyncingAccountId, setActiveSyncingAccountId] = useState<string | null>(null);
   const [sandboxConnectOffer, setSandboxConnectOffer] = useState<{ state: string; redirectUri: string } | null>(null);
+  const [appIdInput, setAppIdInput] = useState('');
+  const [appSecretInput, setAppSecretInput] = useState('');
+  const [savingCredentials, setSavingCredentials] = useState(false);
+  const [directTokenInput, setDirectTokenInput] = useState('');
+  const [directAuthCodeInput, setDirectAuthCodeInput] = useState('');
+  const [usernameHintInput, setUsernameHintInput] = useState('');
+  const [connectingDirect, setConnectingDirect] = useState(false);
 
   // Check URL query parameters for OAuth callback (?code=...&state=...)
   useEffect(() => {
@@ -134,6 +144,56 @@ export default function PinterestPage() {
       },
     );
   };
+
+  const handleSaveCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appIdInput.trim() || !appSecretInput.trim()) return;
+    setSavingCredentials(true);
+    setErrorMessage(null);
+    try {
+      const res = await pinterestApi.saveCredentials(appIdInput.trim(), appSecretInput.trim());
+      setAppIdInput('');
+      setAppSecretInput('');
+      setFeedbackMessage(`Pinterest App ID (${res.maskedAppId}) & Secret saved cleanly into .env!`);
+      refetch();
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to save Pinterest App credentials.');
+    } finally {
+      setSavingCredentials(false);
+    }
+  };
+
+  const handleDirectTokenConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!directTokenInput.trim() && !directAuthCodeInput.trim()) {
+      setErrorMessage('Paste either a Pinterest Access Token (pina_...) or an OAuth Authorization Code.');
+      return;
+    }
+    setConnectingDirect(true);
+    setErrorMessage(null);
+    try {
+      const res = await pinterestApi.connectToken({
+        accessToken: directTokenInput.trim() || undefined,
+        authCode: directAuthCodeInput.trim() || undefined,
+        usernameHint: usernameHintInput.trim() || undefined,
+      });
+      setDirectTokenInput('');
+      setDirectAuthCodeInput('');
+      setUsernameHintInput('');
+      setFeedbackMessage(res.message);
+      refetch();
+      refetchAccounts();
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Direct token/code connection failed.');
+    } finally {
+      setConnectingDirect(false);
+    }
+  };
+
+  const globalRssUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/api/v1/feeds/pinterest/all.xml`
+      : 'http://localhost:4000/api/v1/feeds/pinterest/all.xml';
 
   if (isStatusLoading || isAccountsLoading) {
     return <LoadingState message="Checking Pinterest API v5 integration health from database..." />;
@@ -247,6 +307,132 @@ export default function PinterestPage() {
               )}
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Developer App Credentials & Direct Token/Code Connect */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <form
+          onSubmit={handleSaveCredentials}
+          className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-3 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+              <KeyRound className="h-4 w-4 text-red-600" />
+              Pinterest Developer App ID &amp; Secret
+            </h3>
+            <span
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                statusRes?.credentialsConfigured
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+              }`}
+            >
+              {statusRes?.credentialsConfigured ? `Configured (${statusRes.maskedAppId})` : 'Not Set'}
+            </span>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Save your Pinterest Business App credentials directly from UI instead of editing <code>.env</code> manually.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              required
+              placeholder="Pinterest App ID (e.g. 1502...)"
+              value={appIdInput}
+              onChange={(e) => setAppIdInput(e.target.value)}
+              className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-red-500"
+            />
+            <input
+              type="password"
+              required
+              placeholder="Pinterest App Secret"
+              value={appSecretInput}
+              onChange={(e) => setAppSecretInput(e.target.value)}
+              className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-red-500"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={savingCredentials}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold cursor-pointer disabled:opacity-50"
+          >
+            {savingCredentials ? 'Saving...' : 'Save App Credentials'}
+          </button>
+        </form>
+
+        <form
+          onSubmit={handleDirectTokenConnect}
+          className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-3 text-xs"
+        >
+          <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+            <Lock className="h-4 w-4 text-indigo-600" />
+            Direct Access Token or Auth Code Connect
+          </h3>
+          <p className="text-[11px] text-slate-500">
+            Have a Pinterest v5 Access Token (<code>pina_...</code>) or generated OAuth code? Connect immediately without browser redirect.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="password"
+              placeholder="Access Token (pina_...)"
+              value={directTokenInput}
+              onChange={(e) => setDirectTokenInput(e.target.value)}
+              className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-indigo-500"
+            />
+            <input
+              type="text"
+              placeholder="OR Auth Code (optional)"
+              value={directAuthCodeInput}
+              onChange={(e) => setDirectAuthCodeInput(e.target.value)}
+              className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-indigo-500"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              placeholder="Label / Account Name hint (optional)"
+              value={usernameHintInput}
+              onChange={(e) => setUsernameHintInput(e.target.value)}
+              className="flex-1 min-w-[160px] rounded-lg border border-slate-200 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-950 outline-none"
+            />
+            <button
+              type="submit"
+              disabled={connectingDirect}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {connectingDirect ? 'Verifying...' : 'Connect Direct Token'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Approved Pins Public RSS Feed for Pinterest Business Auto-Publish */}
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="space-y-1">
+          <h3 className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+            <Rss className="h-4 w-4 text-emerald-600" />
+            Pinterest Business RSS Auto-Publish Feed (No Developer Approval Wait!)
+          </h3>
+          <p className="text-emerald-800 dark:text-emerald-300">
+            Paste this RSS URL into Pinterest Settings -&gt; Bulk Create Pins -&gt; Connect RSS feed. Pair with Cloudflare R2 Public URL in Settings for public HTTPS images.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <code className="px-2.5 py-1.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-[11px] font-mono">
+            {globalRssUrl}
+          </code>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(globalRssUrl);
+              setFeedbackMessage('Copied Public RSS Auto-Publish Feed URL!');
+              setTimeout(() => setFeedbackMessage(null), 3000);
+            }}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
+          >
+            <Copy className="h-3.5 w-3.5" /> Copy RSS
+          </button>
         </div>
       </div>
 

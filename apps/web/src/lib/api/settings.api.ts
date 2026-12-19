@@ -10,15 +10,25 @@ export interface StockProviderMeta {
   license: string;
 }
 
+export interface AiProviderMeta {
+  provider: string;
+  displayName: string;
+  configured: boolean;
+  keyCount: number;
+  maskedKey: string;
+}
+
 export interface SystemSettings {
   dryRun: boolean;
   monthlyBudget: number;
   defaultTextProvider: string;
   defaultImageSource: 'auto' | 'stock' | 'ai';
   preferredStockProvider: string;
+  r2PublicUrl: string;
   maxConcurrentRenders: number;
   stockCacheTtlMinutes: number;
   parallelStockSearch: boolean;
+  aiProviders: Record<string, AiProviderMeta>;
   providers: Record<string, StockProviderMeta>;
 }
 
@@ -58,9 +68,15 @@ export interface EngineTelemetry {
 export interface UpdateSettingsInput {
   dryRun?: boolean;
   monthlyBudget?: number;
-  defaultTextProvider?: 'gemini' | 'openai';
+  defaultTextProvider?: 'auto' | 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai';
   defaultImageSource?: 'auto' | 'stock' | 'ai';
   preferredStockProvider?: string;
+  r2PublicUrl?: string;
+  groqApiKey?: string;
+  cerebrasApiKey?: string;
+  openrouterApiKey?: string;
+  geminiApiKey?: string;
+  openaiApiKey?: string;
   pexelsApiKey?: string;
   unsplashAccessKey?: string;
   pixabayApiKey?: string;
@@ -72,9 +88,18 @@ export interface UpdateSettingsInput {
 }
 
 export interface TestStockInput {
-  provider: 'pexels' | 'unsplash' | 'pixabay' | 'wikimedia' | 'flickr' | 'freepik' | 'curated';
+  provider: 'pexels' | 'unsplash' | 'pixabay' | 'openverse' | 'nasa' | 'wikimedia' | 'flickr' | 'freepik' | 'curated';
   apiKey?: string;
   query?: string;
+}
+
+export interface TestAiResult {
+  success: boolean;
+  provider: string;
+  model?: string;
+  latencyMs: number;
+  sample?: string;
+  error?: string;
 }
 
 export interface TestStockResult {
@@ -98,4 +123,6 @@ export const settingsApi = {
   getTelemetry: () => http.get<EngineTelemetry>('/settings/telemetry'),
   updateSettings: (data: UpdateSettingsInput) => http.patch<SystemSettings>('/settings', data),
   testStockProvider: (data: TestStockInput) => http.post<TestStockResult>('/settings/test-stock', data),
+  testAiProvider: (data: { provider: 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai'; apiKey?: string }) =>
+    http.post<TestAiResult>('/settings/test-ai', data),
 };

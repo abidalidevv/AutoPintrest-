@@ -2,8 +2,8 @@ import { http } from '../api-client';
 
 export type ApprovalMode =
   | 'MANUAL_REVIEW'
-  | 'AUTO_SCHEDULE_CONFIDENT'
-  | 'AUTONOMOUS';
+  | 'QUALITY_GATED'
+  | 'FULL_WORKFLOW';
 
 export interface Campaign {
   id: string;
@@ -77,7 +77,7 @@ export interface GenerateBatchInput {
   topicBrief?: string;
   targetKeywords?: string[];
   destinationUrl?: string;
-  provider?: 'openai' | 'gemini';
+  provider?: 'auto' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini';
   concurrency?: number;
   qualityThreshold?: number;
 }

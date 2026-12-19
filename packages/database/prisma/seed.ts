@@ -32,8 +32,10 @@ export async function main() {
 
   let adminUser;
   if (existingAdmin) {
+    adminUser = existingAdmin.fullName === 'PinPilot System Administrator'
+      ? await prisma.user.update({ where: { id: existingAdmin.id }, data: { fullName: 'Abid Ali' } })
+      : existingAdmin;
     console.log(`ℹ️  Admin user (${adminEmail}) already exists. Preserving existing record & credentials.`);
-    adminUser = existingAdmin;
   } else {
     const rawPassword = process.env.INITIAL_ADMIN_PASSWORD || 'PinPilotAdmin2026!';
     const passwordHash = await argon2.hash(rawPassword, {
@@ -47,7 +49,7 @@ export async function main() {
       data: {
         email: adminEmail,
         passwordHash,
-        fullName: 'PinPilot System Administrator',
+        fullName: 'Abid Ali',
         role: UserRole.OWNER,
         isActive: true,
       },
@@ -60,7 +62,9 @@ export async function main() {
   const existingOwner = await prisma.user.findUnique({ where: { email: ownerEmail } });
   let ownerUser;
   if (existingOwner) {
-    ownerUser = existingOwner;
+    ownerUser = existingOwner.fullName === 'Alex Vance (Site Owner)'
+      ? await prisma.user.update({ where: { id: existingOwner.id }, data: { fullName: 'Abid Ali' } })
+      : existingOwner;
   } else {
     const ownerHash = await argon2.hash('OwnerSecret2026!', {
       type: argon2.argon2id,
@@ -74,13 +78,14 @@ export async function main() {
         id: 'usr_demo_owner_001',
         email: ownerEmail,
         passwordHash: ownerHash,
-        fullName: 'Alex Vance (Site Owner)',
+        fullName: 'Abid Ali',
         role: UserRole.OWNER,
         isActive: true,
       },
       update: {
         email: ownerEmail,
         passwordHash: ownerHash,
+        fullName: 'Abid Ali',
         isActive: true,
       },
     });

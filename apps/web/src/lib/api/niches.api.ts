@@ -68,4 +68,15 @@ export const nichesApi = {
   delete: async (id: string): Promise<{ success: boolean; message: string }> => {
     return http.delete<{ success: boolean; message: string }>(`/niches/${id}`);
   },
+
+  autoFill: async (data: { websiteId?: string; topicHint?: string }): Promise<{
+    name: string;
+    description: string;
+    targetAudience: string;
+    keywords: string[];
+    suggestedBoardName: string;
+    providerUsed: string;
+  }> => {
+    return http.post('/niches/auto-fill', data);
+  },
 };

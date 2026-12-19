@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Layers, Lock, Mail, ArrowRight, AlertCircle, Loader2 } from 'lucide-react';
+import { Layers, Lock, Mail, ArrowRight, AlertCircle, Loader2, Zap } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 
 export default function LoginPage() {
@@ -27,6 +27,21 @@ export default function LoginPage() {
     }
   };
 
+  // Temporary convenience 1-click login button for local single-owner testing
+  const handleDirectLogin = async () => {
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await login('owner@pinpilot.local', 'OwnerSecret2026!');
+    } catch (err: any) {
+      setError(
+        err?.message || 'Direct login failed. Make sure the local API server is running.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
     <div className="flex min-h-screen items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-xl dark:border-slate-800 dark:bg-slate-900 space-y-6">
@@ -46,6 +61,35 @@ export default function LoginPage() {
             <span>{error}</span>
           </div>
         )}
+
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={handleDirectLogin}
+            disabled={isSubmitting}
+            className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg shadow-emerald-500/20 transition disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Signing In Directly...</span>
+              </>
+            ) : (
+              <>
+                <Zap className="h-4 w-4" />
+                <span>Direct Login (1-Click Enter)</span>
+              </>
+            )}
+          </button>
+
+          <div className="relative flex py-1 items-center">
+            <div className="grow border-t border-slate-200 dark:border-slate-800" />
+            <span className="shrink mx-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              or sign in manually
+            </span>
+            <div className="grow border-t border-slate-200 dark:border-slate-800" />
+          </div>
+        </div>
 
         <form onSubmit={handleLogin} className="space-y-4 text-xs">
           <div>

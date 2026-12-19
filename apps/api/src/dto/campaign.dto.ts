@@ -140,10 +140,10 @@ export class GenerateBatchDto {
   @IsString()
   destinationUrl?: string;
 
-  @ApiPropertyOptional({ example: 'openai', enum: ['openai', 'gemini'] })
+  @ApiPropertyOptional({ example: 'auto', enum: ['auto', 'groq', 'cerebras', 'openrouter', 'openai', 'gemini'] })
   @IsOptional()
   @IsString()
-  provider?: 'openai' | 'gemini';
+  provider?: 'auto' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini';
 
   @ApiPropertyOptional({ example: 3 })
   @IsOptional()

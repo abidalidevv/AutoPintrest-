@@ -1,5 +1,5 @@
 import { Worker, Job, Queue } from 'bullmq';
-import { prisma, PinStatus, BatchStatus } from '@pinpilot/database';
+import { prisma, PinStatus, BatchStatus, ApprovalMode } from '@pinpilot/database';
 import { BulkTopicIdeator, evaluateQualityGate, GeneratedConcept, stockPhotoService } from '@pinpilot/ai';
 import { loadRootEnv, resolveUploadsDir, getRedisConnectionOptions } from '@pinpilot/config';
 import { renderPinToFile, PIN_TEMPLATES } from '@pinpilot/pin-render';
@@ -25,7 +25,7 @@ export interface GenerationJobData {
   brandLogoUrl?: string;
   visualStyle?: string;
   requestedCount: number;
-  provider?: 'openai' | 'gemini';
+  provider?: 'auto' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini';
   concurrency?: number;
   qualityThreshold?: number;
 }
@@ -141,6 +141,17 @@ export class GenerationProcessor {
               if (typeof parsed.defaultImageSource === 'string') {
                 runtimeImageSource = parsed.defaultImageSource;
               }
+              if (typeof parsed.groqApiKey === 'string' && parsed.groqApiKey) process.env.GROQ_API_KEY = parsed.groqApiKey;
+              if (typeof parsed.cerebrasApiKey === 'string' && parsed.cerebrasApiKey) process.env.CEREBRAS_API_KEY = parsed.cerebrasApiKey;
+              if (typeof parsed.openrouterApiKey === 'string' && parsed.openrouterApiKey) process.env.OPENROUTER_API_KEY = parsed.openrouterApiKey;
+              if (typeof parsed.geminiApiKey === 'string' && parsed.geminiApiKey) process.env.GEMINI_API_KEY = parsed.geminiApiKey;
+              if (typeof parsed.openaiApiKey === 'string' && parsed.openaiApiKey) process.env.OPENAI_API_KEY = parsed.openaiApiKey;
+              if (typeof parsed.defaultTextProvider === 'string' && parsed.defaultTextProvider) {
+                process.env.DEFAULT_TEXT_PROVIDER = parsed.defaultTextProvider;
+              }
+              if (typeof parsed.r2PublicUrl === 'string' && parsed.r2PublicUrl) {
+                process.env.R2_PUBLIC_URL = parsed.r2PublicUrl;
+              }
             }
           }
         } catch {
@@ -148,8 +159,15 @@ export class GenerationProcessor {
         }
       }
 
+      const campaignRecord = await prisma.campaign.findUnique({
+        where: { id: campaignId },
+        select: { approvalMode: true },
+      });
+      const isAutopilotCampaign = campaignRecord?.approvalMode === ApprovalMode.FULL_WORKFLOW;
+
       // 2. Synthesize concepts using AI engine
-      const ideator = new BulkTopicIdeator(data.provider || 'openai');
+      const activeProvider = (data.provider || process.env.DEFAULT_TEXT_PROVIDER || 'auto') as any;
+      const ideator = new BulkTopicIdeator(activeProvider);
       const ideationResult = await ideator.generateConcepts({
         topicBrief: data.topicBrief,
         nicheName: data.nicheName,
@@ -193,9 +211,10 @@ export class GenerationProcessor {
 
               if (!bgImageUrl && runtimeImageSource !== 'ai') {
                 try {
+                  const searchQuery = concept.keywords?.[0] || data.topicBrief || concept.title;
                   const stock = await stockPhotoService.getBestPortraitPhoto(
-                    concept.keywords?.[0] || concept.title || data.topicBrief,
-                    data.nicheName,
+                    searchQuery,
+                    `${data.topicBrief} ${data.nicheName}`,
                     usedPhotoUrls
                   );
                   bgImageUrl = stock.portraitUrl;
@@ -239,7 +258,11 @@ export class GenerationProcessor {
                 .update(`${concept.title}-${concept.description}-${globalIdx}`)
                 .digest('hex');
 
-              // Persist PinCreative (status: DRAFT)
+              // Persist PinCreative (APPROVED automatically in Mode C FULL_WORKFLOW when quality gate passes; otherwise DRAFT)
+              const autoApprove =
+                isAutopilotCampaign &&
+                qualityEval.hardFails.length === 0 &&
+                qualityEval.totalScore >= 60;
               await prisma.pinCreative.create({
                 data: {
                   id: creativeId,
@@ -252,7 +275,7 @@ export class GenerationProcessor {
                   templateId: template.id,
                   imageUrl: publicUrl,
                   thumbnailUrl: publicUrl,
-                  status: PinStatus.DRAFT,
+                  status: autoApprove ? PinStatus.APPROVED : PinStatus.DRAFT,
                   qualityScore: qualityEval.totalScore,
                   qualityCheck: {
                     create: {

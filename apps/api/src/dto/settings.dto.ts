@@ -1,6 +1,33 @@
 import { IsString, IsOptional, IsBoolean, IsNumber, IsIn } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+const STOCK_PROVIDERS = [
+  'auto',
+  'pexels',
+  'unsplash',
+  'pixabay',
+  'openverse',
+  'nasa',
+  'wikimedia',
+  'flickr',
+  'freepik',
+  'curated',
+] as const;
+
+const TESTABLE_STOCK_PROVIDERS = [
+  'pexels',
+  'unsplash',
+  'pixabay',
+  'openverse',
+  'nasa',
+  'wikimedia',
+  'flickr',
+  'freepik',
+  'curated',
+] as const;
+
+const AI_PROVIDERS = ['auto', 'groq', 'cerebras', 'openrouter', 'gemini', 'openai'] as const;
+
 export class UpdateSettingsDto {
   @ApiPropertyOptional({ description: 'Global dry-run publishing mode' })
   @IsOptional()
@@ -12,10 +39,10 @@ export class UpdateSettingsDto {
   @IsNumber()
   monthlyBudget?: number;
 
-  @ApiPropertyOptional({ description: 'Default AI text provider', enum: ['gemini', 'openai'] })
+  @ApiPropertyOptional({ description: 'Default AI text provider', enum: AI_PROVIDERS })
   @IsOptional()
-  @IsIn(['gemini', 'openai'])
-  defaultTextProvider?: 'gemini' | 'openai';
+  @IsIn(AI_PROVIDERS)
+  defaultTextProvider?: 'auto' | 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai';
 
   @ApiPropertyOptional({ description: 'Default image generation source', enum: ['auto', 'stock', 'ai'] })
   @IsOptional()
@@ -24,11 +51,41 @@ export class UpdateSettingsDto {
 
   @ApiPropertyOptional({
     description: 'Preferred stock photo API provider',
-    enum: ['auto', 'pexels', 'unsplash', 'pixabay', 'wikimedia', 'flickr', 'freepik', 'curated'],
+    enum: STOCK_PROVIDERS,
   })
   @IsOptional()
-  @IsIn(['auto', 'pexels', 'unsplash', 'pixabay', 'wikimedia', 'flickr', 'freepik', 'curated'])
-  preferredStockProvider?: 'auto' | 'pexels' | 'unsplash' | 'pixabay' | 'wikimedia' | 'flickr' | 'freepik' | 'curated';
+  @IsIn(STOCK_PROVIDERS)
+  preferredStockProvider?: (typeof STOCK_PROVIDERS)[number];
+
+  @ApiPropertyOptional({ description: 'Public HTTPS Base URL for hosted Pin images (Cloudflare R2 / CDN)' })
+  @IsOptional()
+  @IsString()
+  r2PublicUrl?: string;
+
+  @ApiPropertyOptional({ description: 'Groq API Key(s) — comma-separated for pool' })
+  @IsOptional()
+  @IsString()
+  groqApiKey?: string;
+
+  @ApiPropertyOptional({ description: 'Cerebras API Key(s) — comma-separated for pool' })
+  @IsOptional()
+  @IsString()
+  cerebrasApiKey?: string;
+
+  @ApiPropertyOptional({ description: 'OpenRouter API Key(s) — comma-separated for pool' })
+  @IsOptional()
+  @IsString()
+  openrouterApiKey?: string;
+
+  @ApiPropertyOptional({ description: 'Google Gemini API Key(s) — comma-separated for pool' })
+  @IsOptional()
+  @IsString()
+  geminiApiKey?: string;
+
+  @ApiPropertyOptional({ description: 'OpenAI API Key(s) — comma-separated for pool' })
+  @IsOptional()
+  @IsString()
+  openaiApiKey?: string;
 
   @ApiPropertyOptional({ description: 'Pexels API Key' })
   @IsOptional()
@@ -74,10 +131,10 @@ export class UpdateSettingsDto {
 export class TestStockProviderDto {
   @ApiProperty({
     description: 'Stock provider to test',
-    enum: ['pexels', 'unsplash', 'pixabay', 'wikimedia', 'flickr', 'freepik', 'curated'],
+    enum: TESTABLE_STOCK_PROVIDERS,
   })
-  @IsIn(['pexels', 'unsplash', 'pixabay', 'wikimedia', 'flickr', 'freepik', 'curated'])
-  provider!: 'pexels' | 'unsplash' | 'pixabay' | 'wikimedia' | 'flickr' | 'freepik' | 'curated';
+  @IsIn(TESTABLE_STOCK_PROVIDERS)
+  provider!: (typeof TESTABLE_STOCK_PROVIDERS)[number];
 
   @ApiPropertyOptional({ description: 'API Key to test (if empty, tests currently configured key)' })
   @IsOptional()
@@ -88,4 +145,18 @@ export class TestStockProviderDto {
   @IsOptional()
   @IsString()
   query?: string;
+}
+
+export class TestAiProviderDto {
+  @ApiProperty({
+    description: 'AI text provider to test',
+    enum: ['groq', 'cerebras', 'openrouter', 'gemini', 'openai'],
+  })
+  @IsIn(['groq', 'cerebras', 'openrouter', 'gemini', 'openai'])
+  provider!: 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai';
+
+  @ApiPropertyOptional({ description: 'Optional API key(s) to test' })
+  @IsOptional()
+  @IsString()
+  apiKey?: string;
 }

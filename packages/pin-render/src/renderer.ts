@@ -24,78 +24,156 @@ function escapeXml(unsafe: string): string {
 }
 
 /**
- * Generates transparent SVG overlay elements (gradient vignette + typographic card)
- * to be composited over an actual high-resolution vertical photo background.
+ * Wraps text into clean whole-word lines for native SVG <text> rendering (librsvg-safe, zero foreignObject).
  */
-export function renderPinOverlaySvg(input: RenderPinInput, template: TemplateStyle): string {
+function wrapSvgLines(raw: string, maxCharsPerLine: number, maxLines: number): string[] {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const words = clean.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = word;
+      } else {
+        lines.push(word.slice(0, maxCharsPerLine - 1) + '…');
+        current = '';
+      }
+      if (lines.length >= maxLines) break;
+    }
+  }
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  }
+  // Add clean ellipsis only if words were truncated beyond maxLines
+  const consumedWords = lines.join(' ').split(/\s+/).filter(Boolean).length;
+  if (consumedWords < words.length && lines.length > 0) {
+    const lastIdx = lines.length - 1;
+    lines[lastIdx] = lines[lastIdx].replace(/[.,:;!?-]*$/, '') + '…';
+  }
+  return lines;
+}
+
+function buildPinSvgMarkup(input: RenderPinInput, template: TemplateStyle, hasBgPhoto: boolean): string {
   const width = template.width;
   const height = template.height;
-
   const accentColor = (input.brandColors && input.brandColors.length > 0) ? input.brandColors[0] : template.accentColor;
   const secondaryColor = (input.brandColors && input.brandColors.length > 1) ? input.brandColors[1] : accentColor;
 
-  const safeHeadline = escapeXml(input.headline);
-  const safeSubtitle = escapeXml(input.subtitle || '');
-  const safeDomain = escapeXml(input.domain.replace(/^https?:\/\//, '').replace(/\/$/, ''));
-  const safeBrand = escapeXml(input.brandName || safeDomain);
+  const cleanDomain = input.domain.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const brandLabel = (input.brandName || cleanDomain || 'GUIDE').trim().toUpperCase().slice(0, 28);
+  const safeBrand = escapeXml(brandLabel);
+  const safeDomain = escapeXml(cleanDomain.toLowerCase());
+
+  const headlineLines = wrapSvgLines(input.headline || 'Practical Step-by-Step Guide', 25, 3);
+  const subtitleLines = wrapSvgLines(input.subtitle || '', 42, 2);
+
+  // Dynamic pill width so site name always fits cleanly without clipping
+  const pillWidth = Math.min(540, Math.max(220, brandLabel.length * 14 + 64));
+
+  const headlineStartY = template.id === 'minimalist-typography' ? 185 : 985;
+  const lineGap = 54;
+  const subtitleStartY = headlineStartY + headlineLines.length * lineGap + 16;
+
+  const headlineTspans = headlineLines
+    .map((line, i) => `<tspan x="105" y="${headlineStartY + i * lineGap}">${escapeXml(line)}</tspan>`)
+    .join('');
+
+  const subtitleTspans = subtitleLines
+    .map((line, i) => `<tspan x="105" y="${subtitleStartY + i * 34}">${escapeXml(line)}</tspan>`)
+    .join('');
+
+  const numberMatch = input.headline.match(/\b(\d{1,2})\b/);
+  const badgeNumber = numberMatch ? numberMatch[1] : '';
+
+  const isTopBanner = template.id === 'minimalist-typography';
+  const isDarkScrim = template.id === 'headline-hero' || template.id === 'bold-contrast';
+
+  const cardBlock = isTopBanner
+    ? `
+      <!-- Top Editorial Card (photo showcase below) -->
+      <rect x="60" y="70" width="880" height="430" rx="28" fill="#ffffff" fill-opacity="0.97" filter="url(#cardDropShadow)"/>
+      <rect x="60" y="70" width="880" height="12" rx="6" fill="${accentColor}"/>
+      <text x="105" y="128" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="800" fill="${accentColor}" letter-spacing="1.5">${safeBrand}</text>
+      <text font-family="Segoe UI, Arial, sans-serif" font-size="46" font-weight="800" fill="#0f172a">
+        ${headlineTspans}
+      </text>
+      ${subtitleLines.length ? `<text font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="500" fill="#475569">${subtitleTspans}</text>` : ''}
+      <g transform="translate(60, 1370)">
+        <rect width="${Math.min(620, Math.max(260, safeDomain.length * 14 + 70))}" height="56" rx="28" fill="#0f172a" fill-opacity="0.88"/>
+        <text x="30" y="35" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#ffffff">${safeDomain}</text>
+      </g>`
+    : isDarkScrim
+      ? `
+      <!-- Top Brand Pill -->
+      <g transform="translate(60, 56)">
+        <rect width="${pillWidth}" height="52" rx="26" fill="#0f172a" fill-opacity="0.82" stroke="#ffffff" stroke-opacity="0.25" stroke-width="1.5"/>
+        <text x="${pillWidth / 2}" y="33" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#ffffff" letter-spacing="1">${safeBrand}</text>
+      </g>
+      <!-- Rich Dark Scrim Typography at Bottom -->
+      <rect x="60" y="845" width="880" height="585" rx="28" fill="#0f172a" fill-opacity="0.86" filter="url(#cardDropShadow)"/>
+      <rect x="105" y="892" width="90" height="7" rx="3.5" fill="${accentColor}"/>
+      ${badgeNumber ? `<rect x="815" y="882" width="80" height="44" rx="22" fill="${accentColor}"/><text x="855" y="911" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800" fill="#ffffff">${escapeXml(badgeNumber)}</text>` : ''}
+      <text font-family="Segoe UI, Arial, sans-serif" font-size="48" font-weight="800" fill="#ffffff">
+        ${headlineTspans}
+      </text>
+      ${subtitleLines.length ? `<text font-family="Segoe UI, Arial, sans-serif" font-size="25" font-weight="400" fill="#cbd5e1">${subtitleTspans}</text>` : ''}
+      <g transform="translate(105, 1335)">
+        <rect width="770" height="58" rx="14" fill="#ffffff" fill-opacity="0.12" stroke="#ffffff" stroke-opacity="0.2" stroke-width="1.5"/>
+        <text x="24" y="36" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#34d399">READ FULL GUIDE</text>
+        <text x="235" y="36" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="600" fill="#f8fafc">${safeDomain}</text>
+      </g>`
+      : `
+      <!-- Top Brand Pill -->
+      <g transform="translate(60, 56)">
+        <rect width="${pillWidth}" height="52" rx="26" fill="#ffffff" fill-opacity="0.95" filter="url(#cardDropShadow)"/>
+        <text x="${pillWidth / 2}" y="33" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="#0f172a" letter-spacing="0.8">${safeBrand}</text>
+      </g>
+      <!-- Clean Editorial White Lower Card -->
+      <rect x="60" y="845" width="880" height="585" rx="28" fill="#ffffff" fill-opacity="0.96" filter="url(#cardDropShadow)"/>
+      <rect x="60" y="845" width="880" height="12" rx="6" fill="${accentColor}"/>
+      ${badgeNumber ? `<rect x="820" y="880" width="76" height="44" rx="22" fill="${accentColor}"/><text x="858" y="909" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800" fill="#ffffff">${escapeXml(badgeNumber)}</text>` : ''}
+      <text font-family="Segoe UI, Arial, sans-serif" font-size="47" font-weight="800" fill="#0f172a">
+        ${headlineTspans}
+      </text>
+      ${subtitleLines.length ? `<text font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="500" fill="#475569">${subtitleTspans}</text>` : ''}
+      <g transform="translate(105, 1335)">
+        <rect width="770" height="58" rx="14" fill="#f1f5f9" stroke="#e2e8f0" stroke-width="2"/>
+        <text x="24" y="36" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="800" fill="${secondaryColor}">READ GUIDE:</text>
+        <text x="180" y="36" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="600" fill="#334155">${safeDomain}</text>
+      </g>`;
 
   return `
 <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+  <title>${escapeXml(input.headline || '')}</title>
   <defs>
     <linearGradient id="photoVignette" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#000000" stop-opacity="0.35"/>
-      <stop offset="35%" stop-color="#000000" stop-opacity="0.05"/>
-      <stop offset="55%" stop-color="#000000" stop-opacity="0.4"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.85"/>
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.28"/>
+      <stop offset="45%" stop-color="#000000" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.72"/>
     </linearGradient>
     <filter id="cardDropShadow" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#000000" flood-opacity="0.4"/>
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#000000" flood-opacity="0.35"/>
     </filter>
   </defs>
+  ${
+    hasBgPhoto
+      ? `<rect width="${width}" height="${height}" fill="url(#photoVignette)"/>`
+      : `<rect width="${width}" height="${height}" fill="${template.backgroundColor}"/>
+         ${input.imageUrl ? `<image href="${escapeXml(input.imageUrl)}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid slice"/><rect width="${width}" height="${height}" fill="url(#photoVignette)"/>` : ''}`
+  }
+  ${cardBlock}
+</svg>`.trim();
+}
 
-  <!-- Vignette Gradient over Photo Background -->
-  <rect width="${width}" height="${height}" fill="url(#photoVignette)"/>
-
-  <!-- Brand Badge at Top -->
-  <g transform="translate(60, 60)">
-    <rect width="280" height="52" rx="26" fill="#ffffff" fill-opacity="0.95" filter="url(#cardDropShadow)"/>
-    ${
-      input.brandLogoUrl
-        ? `<image href="${escapeXml(input.brandLogoUrl)}" x="20" y="8" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>
-           <text x="155" y="33" text-anchor="middle" font-family="${template.fontFamily}" font-size="18" font-weight="700" fill="#111827" letter-spacing="0.5">${safeBrand.toUpperCase()}</text>`
-        : `<text x="140" y="33" text-anchor="middle" font-family="${template.fontFamily}" font-size="18" font-weight="700" fill="#111827" letter-spacing="0.5">${safeBrand.toUpperCase()}</text>`
-    }
-  </g>
-
-  <!-- Central / Lower Typographic Card Overlay -->
-  <g transform="translate(60, 850)">
-    <rect width="880" height="520" rx="24" fill="#ffffff" fill-opacity="0.96" filter="url(#cardDropShadow)"/>
-    
-    <!-- Accent Color Top Bar -->
-    <rect x="0" y="0" width="880" height="12" rx="6" fill="${accentColor}"/>
-
-    <!-- Headline and Subtitle inside Card -->
-    <foreignObject x="50" y="50" width="780" height="320">
-      <div xmlns="http://www.w3.org/1999/xhtml" style="font-family: ${template.fontFamily}; color: ${template.textColor}; font-size: 46px; font-weight: 800; line-height: 1.25; display: flex; flex-direction: column; justify-content: center;">
-        <div>${safeHeadline}</div>
-        ${safeSubtitle ? `<div style="font-size: 24px; font-weight: 500; color: #4b5563; margin-top: 16px; line-height: 1.4;">${safeSubtitle}</div>` : ''}
-      </div>
-    </foreignObject>
-
-    <!-- Footer URL Callout -->
-    <g transform="translate(50, 420)">
-      <rect width="780" height="64" rx="16" fill="${template.backgroundColor}" stroke="#e5e7eb" stroke-width="2"/>
-      <text x="40" y="39" font-family="${template.fontFamily}" font-size="20" font-weight="700" fill="${secondaryColor}">
-        READ GUIDE:
-      </text>
-      <text x="190" y="39" font-family="${template.fontFamily}" font-size="20" font-weight="600" fill="#374151">
-        ${safeDomain}
-      </text>
-      <polygon points="730,26 742,32 730,38" fill="${secondaryColor}"/>
-    </g>
-  </g>
-</svg>
-  `.trim();
+export function renderPinOverlaySvg(input: RenderPinInput, template: TemplateStyle): string {
+  return buildPinSvgMarkup(input, template, true);
 }
 
 /**
@@ -103,85 +181,10 @@ export function renderPinOverlaySvg(input: RenderPinInput, template: TemplateSty
  */
 export function renderPinToSvg(input: RenderPinInput): RenderResult {
   const template = (input.templateId ? templateCache.get(input.templateId) : undefined) || PIN_TEMPLATES[0];
-  const width = template.width;
-  const height = template.height;
-
-  const accentColor = (input.brandColors && input.brandColors.length > 0) ? input.brandColors[0] : template.accentColor;
-  const secondaryColor = (input.brandColors && input.brandColors.length > 1) ? input.brandColors[1] : accentColor;
-
-  const safeHeadline = escapeXml(input.headline);
-  const safeSubtitle = escapeXml(input.subtitle || '');
-  const safeDomain = escapeXml(input.domain.replace(/^https?:\/\//, '').replace(/\/$/, ''));
-  const safeBrand = escapeXml(input.brandName || safeDomain);
-
-  const svg = `
-<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="overlayGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#000000" stop-opacity="0.2"/>
-      <stop offset="60%" stop-color="#000000" stop-opacity="0.6"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.9"/>
-    </linearGradient>
-    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="16" stdDeviation="24" flood-color="#000000" flood-opacity="0.35"/>
-    </filter>
-  </defs>
-
-  <!-- Background Base -->
-  <rect width="${width}" height="${height}" fill="${template.backgroundColor}"/>
-
-  ${
-    input.imageUrl
-      ? `<image href="${escapeXml(input.imageUrl)}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid slice"/>
-         <rect width="${width}" height="${height}" fill="url(#overlayGrad)"/>`
-      : `<rect width="${width}" height="${height}" fill="${template.backgroundColor}"/>`
-  }
-
-  <!-- Brand Badge at Top -->
-  <g transform="translate(60, 60)">
-    <rect width="280" height="52" rx="26" fill="#ffffff" fill-opacity="0.95" filter="url(#cardShadow)"/>
-    ${
-      input.brandLogoUrl
-        ? `<image href="${escapeXml(input.brandLogoUrl)}" x="20" y="8" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>
-           <text x="155" y="33" text-anchor="middle" font-family="${template.fontFamily}" font-size="18" font-weight="700" fill="#111827" letter-spacing="0.5">${safeBrand.toUpperCase()}</text>`
-        : `<text x="140" y="33" text-anchor="middle" font-family="${template.fontFamily}" font-size="18" font-weight="700" fill="#111827" letter-spacing="0.5">${safeBrand.toUpperCase()}</text>`
-    }
-  </g>
-
-  <!-- Central / Lower Typographic Card -->
-  <g transform="translate(60, 850)">
-    <rect width="880" height="520" rx="24" fill="#ffffff" fill-opacity="0.96" filter="url(#cardShadow)"/>
-    
-    <!-- Accent Bar -->
-    <rect x="0" y="0" width="880" height="12" rx="6" fill="${accentColor}"/>
-
-    <!-- Headline -->
-    <foreignObject x="50" y="50" width="780" height="320">
-      <div xmlns="http://www.w3.org/1999/xhtml" style="font-family: ${template.fontFamily}; color: ${template.textColor}; font-size: 46px; font-weight: 800; line-height: 1.25; display: flex; flex-direction: column; justify-content: center;">
-        <div>${safeHeadline}</div>
-        ${safeSubtitle ? `<div style="font-size: 24px; font-weight: 500; color: #4b5563; margin-top: 16px; line-height: 1.4;">${safeSubtitle}</div>` : ''}
-      </div>
-    </foreignObject>
-
-    <!-- Footer URL Callout -->
-    <g transform="translate(50, 420)">
-      <rect width="780" height="64" rx="16" fill="${template.backgroundColor}" stroke="#e5e7eb" stroke-width="2"/>
-      <text x="40" y="39" font-family="${template.fontFamily}" font-size="20" font-weight="700" fill="${secondaryColor}">
-        READ GUIDE:
-      </text>
-      <text x="190" y="39" font-family="${template.fontFamily}" font-size="20" font-weight="600" fill="#374151">
-        ${safeDomain}
-      </text>
-      <polygon points="730,26 742,32 730,38" fill="${secondaryColor}"/>
-    </g>
-  </g>
-</svg>
-  `.trim();
-
   return {
-    svg,
-    width,
-    height,
+    svg: buildPinSvgMarkup(input, template, false),
+    width: template.width,
+    height: template.height,
     mimeType: 'image/svg+xml',
   };
 }

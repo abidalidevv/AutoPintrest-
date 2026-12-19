@@ -1,5 +1,6 @@
 import { BaseStockAdapter } from './base-stock-adapter.js';
 import { StockPhoto, StockSearchOptions } from './stock-photo.types.js';
+import { ApiKeyPool } from './key-pool.js';
 
 /**
  * Pexels API Adapter
@@ -14,23 +15,23 @@ export class PexelsStockAdapter extends BaseStockAdapter {
   readonly attributionRequired = false;
   readonly rateLimitPerHour = 200;
 
-  private apiKey: string;
+  private keyPool: ApiKeyPool;
 
   constructor(apiKey?: string) {
     super();
-    this.apiKey = apiKey || process.env.PEXELS_API_KEY || '';
+    this.keyPool = new ApiKeyPool(apiKey || process.env.PEXELS_API_KEY || '');
   }
 
   get isConfigured(): boolean {
-    return Boolean(this.apiKey && this.apiKey.trim().length > 0);
+    return this.keyPool.hasKeys;
   }
 
   setApiKey(key: string): void {
-    this.apiKey = key.trim();
+    this.keyPool.setKeys(key);
   }
 
   async executeSearch(options: StockSearchOptions): Promise<StockPhoto[]> {
-    const key = options.apiKey || this.apiKey;
+    const key = options.apiKey ? options.apiKey.trim() : this.keyPool.nextKey();
     if (!key) return [];
 
     const perPage = Math.min(Math.max(options.perPage || 15, 1), 50);
@@ -54,6 +55,7 @@ export class PexelsStockAdapter extends BaseStockAdapter {
     });
 
     if (!response.ok) {
+      if (response.status === 429) this.keyPool.markRateLimited(key);
       const errorText = await response.text();
       const err: any = new Error(`Pexels API returned HTTP ${response.status}: ${errorText.slice(0, 100)}`);
       err.status = response.status;

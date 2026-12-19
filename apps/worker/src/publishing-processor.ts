@@ -2,7 +2,7 @@ import { Worker, Job } from 'bullmq';
 import crypto from 'node:crypto';
 import { prisma, PinStatus, JobStatus, AccessTier } from '@pinpilot/database';
 import { EncryptionService } from '@pinpilot/shared';
-import { PinterestClient, PinterestApiError, globalCircuitBreaker } from '@pinpilot/integrations';
+import { PinterestClient, PinterestApiError, globalCircuitBreaker, type CircuitStatus } from '@pinpilot/integrations';
 import { buildTrackedUrl } from '@pinpilot/analytics';
 import { getRedisConnection, getSharedWorkerRedis } from './generation-processor.js';
 
@@ -22,6 +22,24 @@ export class PublishingProcessor {
 
   start(): Worker {
     console.log(`[PublishingWorker] Starting BullMQ consumer on queue: '${PUBLISHING_QUEUE_NAME}'...`);
+
+    if (process.env.NODE_ENV !== 'test') {
+      void getSharedWorkerRedis().then((redis) => {
+        if (!redis) return;
+        globalCircuitBreaker.attachSyncAdapter({
+          publish: async (key: string, status: CircuitStatus) => {
+            await redis.set(`pinpilot:circuit:${key}`, JSON.stringify(status), 'EX', 900);
+          },
+          read: async (key: string) => {
+            const raw = await redis.get(`pinpilot:circuit:${key}`);
+            return raw ? (JSON.parse(raw) as CircuitStatus) : null;
+          },
+          remove: async (key: string) => {
+            await redis.del(`pinpilot:circuit:${key}`);
+          },
+        });
+      }).catch(() => {});
+    }
 
     this.worker = new Worker<PublishingJobData>(
       PUBLISHING_QUEUE_NAME,
@@ -54,11 +72,19 @@ export class PublishingProcessor {
   }
 
   private resolveImageUrl(rawUrl: string): string {
-    const publicAssetBaseUrl = process.env.PUBLIC_ASSET_BASE_URL;
+    const r2Public = (process.env.R2_PUBLIC_URL || '').trim();
+    const publicAssetBaseUrl =
+      r2Public && /^https?:\/\//i.test(r2Public)
+        ? r2Public
+        : process.env.PUBLIC_ASSET_BASE_URL;
     let targetUrl = rawUrl;
     if (rawUrl.startsWith('/') || !rawUrl.startsWith('http')) {
       const base = publicAssetBaseUrl || process.env.API_URL || 'http://127.0.0.1:4000';
-      targetUrl = `${base.replace(/\/+$/, '')}/${rawUrl.replace(/^\/+/, '')}`;
+      if (base === r2Public && rawUrl.startsWith('/uploads/')) {
+        targetUrl = `${base.replace(/\/+$/, '')}/${rawUrl.replace(/^\/uploads\//, '')}`;
+      } else {
+        targetUrl = `${base.replace(/\/+$/, '')}/${rawUrl.replace(/^\/+/, '')}`;
+      }
     }
 
     try {
@@ -134,7 +160,8 @@ export class PublishingProcessor {
       return;
     }
 
-    // Circuit breaker check
+    // Circuit breaker check (sync cross-process Redis state first)
+    await globalCircuitBreaker.syncFromStore(accountId);
     const circuit = globalCircuitBreaker.canExecute(accountId);
     if (!circuit.allowed) {
       console.warn(`[PublishingWorker] Circuit breaker open for account ${accountId}: ${circuit.reason}`);

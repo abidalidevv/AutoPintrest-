@@ -1,16 +1,20 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Target, Plus, Key, Palette, MessageSquare, AlertCircle, Trash2, CheckCircle2, Loader2 } from 'lucide-react';
-import { useNiches, useCreateNiche, useDeleteNiche } from '@/hooks';
+import { Target, Plus, Key, Palette, MessageSquare, AlertCircle, Trash2, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import { useNiches, useCreateNiche, useDeleteNiche, useWebsites } from '@/hooks';
+import { nichesApi } from '@/lib/api/niches.api';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 
 export default function NichesPage() {
   const { data: nichesRes, isLoading, error, refetch } = useNiches();
+  const { data: websitesRes } = useWebsites();
   const createNicheMutation = useCreateNiche();
   const deleteNicheMutation = useDeleteNiche();
 
   const [showAddModal, setShowAddModal] = useState(false);
+  const [selectedWebsiteId, setSelectedWebsiteId] = useState('');
+  const [isAutoFilling, setIsAutoFilling] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [targetAudience, setTargetAudience] = useState('');
@@ -21,6 +25,27 @@ export default function NichesPage() {
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const niches = nichesRes?.data ?? [];
+  const websites = websitesRes?.data ?? [];
+
+  const handleAiAutoFill = async () => {
+    setFormError(null);
+    setIsAutoFilling(true);
+    try {
+      const suggestion = await nichesApi.autoFill({
+        websiteId: selectedWebsiteId || undefined,
+        topicHint: name.trim() || undefined,
+      });
+      if (suggestion.name) setName(suggestion.name);
+      if (suggestion.description) setDescription(suggestion.description);
+      if (suggestion.targetAudience) setTargetAudience(suggestion.targetAudience);
+      if (suggestion.keywords?.length) setKeywordsInput(suggestion.keywords.join(', '));
+      if (suggestion.suggestedBoardName) setSuggestedBoardName(suggestion.suggestedBoardName);
+    } catch (err: any) {
+      setFormError(err?.message || 'AI Auto-Fill failed. You can fill all fields manually below.');
+    } finally {
+      setIsAutoFilling(false);
+    }
+  };
 
   const handleCreateNiche = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,6 +249,38 @@ export default function NichesPage() {
                 {formError}
               </div>
             )}
+
+            <div className="mb-4 p-3 rounded-lg bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200 flex items-center gap-1">
+                  <Sparkles className="h-3.5 w-3.5 text-indigo-600" /> AI Auto-Fill from Website or Topic
+                </span>
+                <span className="text-[10px] text-indigo-600 dark:text-indigo-300">Manual edit always allowed</span>
+              </div>
+              <div className="flex gap-2">
+                <select
+                  value={selectedWebsiteId}
+                  onChange={(e) => setSelectedWebsiteId(e.target.value)}
+                  className="flex-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs dark:border-indigo-900 dark:bg-slate-950 dark:text-white outline-none"
+                >
+                  <option value="">Use typed Niche Name or pick Website...</option>
+                  {websites.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.baseUrl})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAiAutoFill}
+                  disabled={isAutoFilling}
+                  className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isAutoFilling ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {isAutoFilling ? 'Filling...' : 'AI Auto-Fill'}
+                </button>
+              </div>
+            </div>
 
             <form onSubmit={handleCreateNiche} className="space-y-3 text-xs">
               <div>

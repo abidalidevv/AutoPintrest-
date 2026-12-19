@@ -10,6 +10,7 @@ import {
   computeContentHash,
   cleanHtmlText,
   validateSafeUrl,
+  safeFetch,
   SSRFSecurityError,
 } from '@pinpilot/integrations';
 
@@ -228,18 +229,19 @@ export class WebsitesService {
           const cleanWpBase = wpEndpoint.replace(/\/wp\/v2\/posts\/?$/i, '').replace(/\/$/, '');
           await validateSafeUrl(`${cleanWpBase}/wp/v2/posts`);
           const wpClient = new WordPressClient(cleanWpBase);
-          const posts = await wpClient.fetchRecentPosts(1, 10);
+          const posts = await wpClient.fetchAllRecentPosts(6, 50);
           for (const p of posts) {
             const title = cleanHtmlText(p.title?.rendered || 'Untitled Post');
             const content = cleanHtmlText(p.content?.rendered || p.excerpt?.rendered || title);
             const excerpt = cleanHtmlText(p.excerpt?.rendered || content.slice(0, 220));
+            const embeddedMedia = p._embedded?.['wp:featuredmedia']?.[0]?.source_url || null;
             if (p.link) {
               candidateItems.push({
                 canonicalUrl: p.link,
                 title,
                 excerpt,
                 content: content || excerpt || title,
-                featuredImage: p.jetpack_featured_media_url || null,
+                featuredImage: p.jetpack_featured_media_url || embeddedMedia || null,
                 publishDate: p.date ? new Date(p.date) : null,
               });
             }
@@ -252,20 +254,69 @@ export class WebsitesService {
 
       // 2. Fallback or primary RSS feed discovery
       if (candidateItems.length === 0) {
-        const rssTarget = website.rssUrl || `${website.baseUrl.replace(/\/$/, '')}/feed`;
-        await validateSafeUrl(rssTarget);
-        const parser = new RssParser();
-        const feedItems = await parser.parseFeed(rssTarget);
-        for (const item of feedItems.slice(0, 15)) {
-          const cleanDesc = cleanHtmlText(item.description || item.title);
-          candidateItems.push({
-            canonicalUrl: item.link,
-            title: cleanHtmlText(item.title),
-            excerpt: cleanDesc.slice(0, 240),
-            content: cleanDesc || item.title,
-            publishDate: item.pubDate ? new Date(item.pubDate) : null,
-          });
+        try {
+          const rssTarget = website.rssUrl || `${website.baseUrl.replace(/\/$/, '')}/feed`;
+          await validateSafeUrl(rssTarget);
+          const parser = new RssParser();
+          const feedItems = await parser.parseFeed(rssTarget);
+          for (const item of feedItems.slice(0, 100)) {
+            const cleanDesc = cleanHtmlText(item.description || item.title);
+            candidateItems.push({
+              canonicalUrl: item.link,
+              title: cleanHtmlText(item.title),
+              excerpt: cleanDesc.slice(0, 240),
+              content: cleanDesc || item.title,
+              publishDate: item.pubDate ? new Date(item.pubDate) : null,
+            });
+          }
+        } catch (rssErr: any) {
+          if (rssErr instanceof SSRFSecurityError) throw rssErr;
         }
+      }
+
+      // 3. XML Sitemap fallback / archive discovery when WP REST and RSS return 0 items
+      if (candidateItems.length === 0) {
+        const sitemapCandidates = [
+          website.sitemapUrl,
+          `${website.baseUrl.replace(/\/$/, '')}/wp-sitemap.xml`,
+          `${website.baseUrl.replace(/\/$/, '')}/sitemap.xml`,
+        ].filter(Boolean) as string[];
+
+        const pageUrls = new Set<string>();
+        for (const smUrl of sitemapCandidates) {
+          try {
+            const urls = await this.collectSitemapPageUrls(smUrl, 2);
+            for (const u of urls) {
+              if (pageUrls.size >= 40) break;
+              pageUrls.add(u);
+            }
+            if (pageUrls.size > 0) break;
+          } catch {
+            // Try next sitemap candidate
+          }
+        }
+
+        const urlList = [...pageUrls].slice(0, 25);
+        for (let i = 0; i < urlList.length; i += 4) {
+          const slice = urlList.slice(i, i + 4);
+          const extracted = await Promise.allSettled(slice.map((u) => extractArticleFromHtml(u)));
+          for (const r of extracted) {
+            if (r.status === 'fulfilled' && r.value.wordCount >= 30) {
+              candidateItems.push({
+                canonicalUrl: r.value.canonicalUrl,
+                title: r.value.title,
+                excerpt: r.value.excerpt,
+                content: r.value.content,
+                featuredImage: r.value.featuredImage,
+                publishDate: r.value.publishDate ? new Date(r.value.publishDate) : null,
+              });
+            }
+          }
+        }
+      }
+
+      if (candidateItems.length === 0) {
+        throw new Error('Could not discover posts via WordPress REST, RSS feed, or XML Sitemap.');
       }
 
       articlesFound = candidateItems.length;
@@ -448,6 +499,261 @@ export class WebsitesService {
       articleId: saved.id,
       article: saved,
       message: `Imported "${saved.title}" (${saved.wordCount} words) into library.`,
+    };
+  }
+
+  /**
+   * Probes a remote HTTP/HTTPS URL with SSRF protection to report live status (200 OK / warning / failed).
+   */
+  async probeUrl(url: string): Promise<{
+    ok: boolean;
+    state: 'ok' | 'warning' | 'failed';
+    statusCode?: number;
+    latencyMs: number;
+    message: string;
+  }> {
+    const start = Date.now();
+    const trimmed = (url || '').trim();
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return { ok: false, state: 'warning', latencyMs: 0, message: 'Invalid URL format' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, state: 'failed', latencyMs: 0, message: 'Only HTTP/HTTPS URLs supported' };
+    }
+
+    try {
+      await validateSafeUrl(trimmed);
+    } catch (err: any) {
+      return {
+        ok: false,
+        state: 'failed',
+        statusCode: 400,
+        latencyMs: Date.now() - start,
+        message: err?.message || 'Blocked unsafe URL',
+      };
+    }
+
+    try {
+      const headers = { 'User-Agent': 'PinPilot-LinkProbe/1.0' };
+      let res = await fetch(trimmed, {
+        method: 'HEAD',
+        redirect: 'follow',
+        headers,
+        signal: AbortSignal.timeout(5000),
+      });
+
+      if (res.status === 405 || res.status === 403 || res.status === 501) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          res = await fetch(trimmed, {
+            method: 'GET',
+            redirect: 'follow',
+            headers: { ...headers, Range: 'bytes=0-1023' },
+            signal: controller.signal,
+          });
+          await res.body?.cancel().catch(() => {});
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      const latencyMs = Date.now() - start;
+      if (res.ok) {
+        return {
+          ok: true,
+          state: 'ok',
+          statusCode: res.status,
+          latencyMs,
+          message: `OK (${res.status})`,
+        };
+      }
+      if (res.status === 429 || (res.status >= 300 && res.status < 400)) {
+        return {
+          ok: false,
+          state: 'warning',
+          statusCode: res.status,
+          latencyMs,
+          message: `Status ${res.status}`,
+        };
+      }
+      return {
+        ok: false,
+        state: 'failed',
+        statusCode: res.status,
+        latencyMs,
+        message: `HTTP ${res.status}`,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        state: 'failed',
+        latencyMs: Date.now() - start,
+        message: err?.name === 'TimeoutError' ? 'Timed out' : err?.message || 'Unreachable',
+      };
+    }
+  }
+
+  private async collectSitemapPageUrls(sitemapUrl: string, depth = 1): Promise<string[]> {
+    await validateSafeUrl(sitemapUrl);
+    const res = await safeFetch(sitemapUrl);
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?(https?:\/\/[^<\s\]]+)(?:\]\]>)?\s*<\/loc>/gi)].map((m) =>
+      m[1].trim(),
+    );
+
+    if (depth > 0 && /<sitemapindex/i.test(xml)) {
+      const postSitemaps = locs
+        .filter((u) => /post|article|blog|news|page/i.test(u) || !/user|author|tag|category/i.test(u))
+        .slice(0, 4);
+      const nested: string[] = [];
+      for (const child of postSitemaps) {
+        try {
+          nested.push(...(await this.collectSitemapPageUrls(child, depth - 1)));
+          if (nested.length >= 60) break;
+        } catch {}
+      }
+      return nested;
+    }
+
+    return locs.filter(
+      (u) => !/\.(xml|jpg|jpeg|png|webp|gif|pdf)(\?|$)/i.test(u) && !/\/(category|tag|author|wp-content)\//i.test(u),
+    );
+  }
+
+  /**
+   * Auto-discovers site name, canonical baseUrl, RSS feed URL, XML sitemap URL, and WordPress REST URL.
+   */
+  async autoDetect(rawInput: string): Promise<{
+    name: string;
+    domain: string;
+    baseUrl: string;
+    feedUrl: string;
+    sitemapUrl: string;
+    wpRestUrl: string;
+    detected: boolean;
+  }> {
+    const normalizedInput = /^https?:\/\//i.test(rawInput.trim())
+      ? rawInput.trim()
+      : `https://${rawInput.trim()}`;
+    const parsed = new URL(normalizedInput);
+    const baseUrl = `${parsed.protocol}//${parsed.host}`;
+    const domain = parsed.hostname.replace(/^www\./, '');
+
+    await validateSafeUrl(baseUrl);
+
+    let siteName = domain;
+    let feedUrl = '';
+    let sitemapUrl = '';
+    let wpRestUrl = '';
+    let detected = false;
+
+    try {
+      const homeRes = await safeFetch(baseUrl);
+      if (homeRes.ok) {
+        detected = true;
+        const html = await homeRes.text();
+        const ogName =
+          html.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i) ||
+          html.match(/<title[^>]*>([^<]+)<\/title>/i);
+        if (ogName?.[1]) {
+          siteName = cleanHtmlText(ogName[1]).split(/\s+[\|\-\–\—]\s+/)[0].trim().slice(0, 80) || domain;
+        }
+        const rssMatch = html.match(
+          /<link[^>]+type=["']application\/(?:rss|atom)\+xml["'][^>]+href=["']([^"']+)["']/i,
+        );
+        if (rssMatch?.[1]) {
+          feedUrl = new URL(rssMatch[1], baseUrl).toString();
+        }
+      }
+    } catch {}
+
+    const checks = await Promise.all([
+      feedUrl
+        ? Promise.resolve(feedUrl)
+        : (async () => {
+            for (const c of [`${baseUrl}/feed/`, `${baseUrl}/rss.xml`, `${baseUrl}/atom.xml`]) {
+              const p = await this.probeUrl(c);
+              if (p.ok) return c;
+            }
+            return '';
+          })(),
+      (async () => {
+        for (const s of [`${baseUrl}/wp-sitemap.xml`, `${baseUrl}/sitemap_index.xml`, `${baseUrl}/sitemap.xml`]) {
+          const p = await this.probeUrl(s);
+          if (p.ok) return s;
+        }
+        return '';
+      })(),
+      (async () => {
+        const p = await this.probeUrl(`${baseUrl}/wp-json/wp/v2/posts?per_page=1`);
+        return p.ok ? `${baseUrl}/wp-json` : '';
+      })(),
+    ]);
+
+    feedUrl = checks[0];
+    sitemapUrl = checks[1];
+    wpRestUrl = checks[2];
+
+    return {
+      name: siteName,
+      domain,
+      baseUrl,
+      feedUrl,
+      sitemapUrl,
+      wpRestUrl,
+      detected: detected || Boolean(feedUrl || sitemapUrl || wpRestUrl),
+    };
+  }
+
+  /**
+   * Bulk imports up to 100 website URLs concurrently using auto-detection (with domain fallback).
+   */
+  async bulkImport(urls: string[], userId: string, scrapeFrequencyMinutes = 60) {
+    const cleaned = [...new Set(urls.map((u) => u.trim()).filter(Boolean))].slice(0, 100);
+    const results: Array<{ url: string; domain?: string; status: 'created' | 'skipped' | 'failed'; reason?: string; websiteId?: string }> = [];
+
+    for (let i = 0; i < cleaned.length; i += 5) {
+      const batch = cleaned.slice(i, i + 5);
+      await Promise.all(
+        batch.map(async (rawUrl) => {
+          try {
+            const info = await this.autoDetect(rawUrl);
+            const existing = await this.prisma.website.findUnique({ where: { domain: info.domain } });
+            if (existing) {
+              results.push({ url: rawUrl, domain: info.domain, status: 'skipped', reason: 'Domain already registered', websiteId: existing.id });
+              return;
+            }
+            const created = await this.create(
+              {
+                name: info.name,
+                domain: info.domain,
+                baseUrl: info.baseUrl,
+                feedUrl: info.feedUrl || undefined,
+                sitemapUrl: info.sitemapUrl || undefined,
+                wpRestUrl: info.wpRestUrl || undefined,
+                scrapeFrequencyMinutes,
+              },
+              userId,
+            );
+            results.push({ url: rawUrl, domain: info.domain, status: 'created', websiteId: created.id });
+          } catch (err: any) {
+            results.push({ url: rawUrl, status: 'failed', reason: err?.message || 'Import failed' });
+          }
+        }),
+      );
+    }
+
+    return {
+      total: cleaned.length,
+      createdCount: results.filter((r) => r.status === 'created').length,
+      skippedCount: results.filter((r) => r.status === 'skipped').length,
+      failedCount: results.filter((r) => r.status === 'failed').length,
+      results,
     };
   }
 }

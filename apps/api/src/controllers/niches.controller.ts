@@ -3,7 +3,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swa
 import { NichesService } from '../services/niches.service.js';
 import { AuthGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
-import { CreateNicheDto, UpdateNicheDto } from '../dto/niche.dto.js';
+import { CreateNicheDto, UpdateNicheDto, AutoFillNicheDto } from '../dto/niche.dto.js';
 
 @ApiTags('Niches')
 @Controller('niches')
@@ -27,6 +27,16 @@ export class NichesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.nichesService.create(body, user.id);
+  }
+
+  @Post('auto-fill')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Auto-fill niche fields from a connected website or hint using AI/offline analyzer' })
+  async autoFill(
+    @Body() body: AutoFillNicheDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.nichesService.autoFill(user.id, body?.websiteId, body?.topicHint);
   }
 
   @Get(':id')

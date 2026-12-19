@@ -16,7 +16,7 @@ import {
 export const DEMO_USER: UserDto = {
   id: 'usr_demo_owner_001',
   email: 'owner@pinpilot.local',
-  fullName: 'Alex Vance (Site Owner)',
+  fullName: 'Abid Ali',
   role: 'OWNER' as any,
   isActive: true,
 };

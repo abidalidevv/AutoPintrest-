@@ -1,5 +1,6 @@
 import { BaseStockAdapter } from './base-stock-adapter.js';
 import { StockPhoto, StockSearchOptions } from './stock-photo.types.js';
+import { ApiKeyPool } from './key-pool.js';
 
 /**
  * Unsplash API Adapter
@@ -14,23 +15,23 @@ export class UnsplashStockAdapter extends BaseStockAdapter {
   readonly attributionRequired = true;
   readonly rateLimitPerHour = 50;
 
-  private accessKey: string;
+  private keyPool: ApiKeyPool;
 
   constructor(accessKey?: string) {
     super();
-    this.accessKey = accessKey || process.env.UNSPLASH_ACCESS_KEY || '';
+    this.keyPool = new ApiKeyPool(accessKey || process.env.UNSPLASH_ACCESS_KEY || '');
   }
 
   get isConfigured(): boolean {
-    return Boolean(this.accessKey && this.accessKey.trim().length > 0);
+    return this.keyPool.hasKeys;
   }
 
   setAccessKey(key: string): void {
-    this.accessKey = key.trim();
+    this.keyPool.setKeys(key);
   }
 
   async executeSearch(options: StockSearchOptions): Promise<StockPhoto[]> {
-    const key = options.apiKey || this.accessKey;
+    const key = options.apiKey ? options.apiKey.trim() : this.keyPool.nextKey();
     if (!key) return [];
 
     const perPage = Math.min(Math.max(options.perPage || 15, 1), 30);
@@ -55,6 +56,7 @@ export class UnsplashStockAdapter extends BaseStockAdapter {
     });
 
     if (!response.ok) {
+      if (response.status === 429) this.keyPool.markRateLimited(key);
       const errorText = await response.text();
       const err: any = new Error(`Unsplash API returned HTTP ${response.status}: ${errorText.slice(0, 100)}`);
       err.status = response.status;
@@ -87,7 +89,7 @@ export class UnsplashStockAdapter extends BaseStockAdapter {
     if (photo.downloadTrackingUrl && this.isConfigured) {
       try {
         await fetch(photo.downloadTrackingUrl, {
-          headers: { Authorization: `Client-ID ${this.accessKey}` },
+          headers: { Authorization: `Client-ID ${this.keyPool.primaryKey}` },
           signal: AbortSignal.timeout(4000),
         });
       } catch (err: any) {

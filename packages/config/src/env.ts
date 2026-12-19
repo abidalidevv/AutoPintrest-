@@ -68,7 +68,10 @@ const EnvSchema = z.object({
 
   OPENAI_API_KEY: z.string().optional().default(''),
   GEMINI_API_KEY: z.string().optional().default(''),
-  DEFAULT_TEXT_PROVIDER: z.string().default('gemini'),
+  GROQ_API_KEY: z.string().optional().default(''),
+  OPENROUTER_API_KEY: z.string().optional().default(''),
+  CEREBRAS_API_KEY: z.string().optional().default(''),
+  DEFAULT_TEXT_PROVIDER: z.string().default('auto'),
   DEFAULT_IMAGE_PROVIDER: z.string().default('openai'),
 
   GOOGLE_CLIENT_ID: z.string().optional().default(''),

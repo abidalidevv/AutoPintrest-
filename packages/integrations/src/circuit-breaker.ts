@@ -13,14 +13,39 @@ export interface CircuitStatus {
   lastStatusCode?: number;
 }
 
+export interface CircuitSyncAdapter {
+  publish(key: string, status: CircuitStatus): Promise<void>;
+  read(key: string): Promise<CircuitStatus | null>;
+  remove(key: string): Promise<void>;
+}
+
 export class CircuitBreaker {
   private circuits = new Map<string, CircuitStatus>();
   private failureThreshold: number;
   private cooldownPeriodMs: number;
+  private syncAdapter: CircuitSyncAdapter | null = null;
 
   constructor(options: CircuitBreakerOptions = {}) {
     this.failureThreshold = options.failureThreshold ?? 3;
     this.cooldownPeriodMs = options.cooldownPeriodMs ?? 30000;
+  }
+
+  attachSyncAdapter(adapter: CircuitSyncAdapter | null): void {
+    this.syncAdapter = adapter;
+  }
+
+  async syncFromStore(key = 'default'): Promise<CircuitStatus> {
+    if (this.syncAdapter) {
+      try {
+        const remote = await this.syncAdapter.read(key);
+        if (remote) {
+          this.circuits.set(key, remote);
+        }
+      } catch {
+        // Fallback to local state if store unavailable
+      }
+    }
+    return this.getState(key);
   }
 
   private getCircuit(key: string): CircuitStatus {
@@ -70,6 +95,9 @@ export class CircuitBreaker {
     circuit.openedAt = undefined;
     circuit.lastError = undefined;
     circuit.lastStatusCode = undefined;
+    if (this.syncAdapter) {
+      void this.syncAdapter.publish(key, { ...circuit }).catch(() => {});
+    }
   }
 
   recordFailure(status: number, message: string, key = 'default'): void {
@@ -82,6 +110,9 @@ export class CircuitBreaker {
     if (status === 401 || status === 403) {
       circuit.state = 'OPEN';
       circuit.openedAt = Date.now();
+      if (this.syncAdapter) {
+        void this.syncAdapter.publish(key, { ...circuit }).catch(() => {});
+      }
       return;
     }
 
@@ -89,6 +120,9 @@ export class CircuitBreaker {
     if (circuit.consecutiveFailures >= this.failureThreshold) {
       circuit.state = 'OPEN';
       circuit.openedAt = Date.now();
+    }
+    if (this.syncAdapter) {
+      void this.syncAdapter.publish(key, { ...circuit }).catch(() => {});
     }
   }
 
@@ -98,6 +132,9 @@ export class CircuitBreaker {
 
   reset(key = 'default'): void {
     this.circuits.delete(key);
+    if (this.syncAdapter) {
+      void this.syncAdapter.remove(key).catch(() => {});
+    }
   }
 
   resetAll(): void {

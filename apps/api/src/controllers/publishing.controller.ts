@@ -115,6 +115,12 @@ export class PublishingController {
     return this.service.resumeAll(user?.id || 'system');
   }
 
+  @Post('autopilot-run')
+  @ApiOperation({ summary: 'Trigger randomized multi-domain round-robin Autopilot scheduler for Mode C campaigns' })
+  async runAutopilot(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.runAutopilotDispatch(user?.id);
+  }
+
   @Post('export-pack')
   @ApiOperation({ summary: 'Generate ZIP/CSV export pack of scheduled and published pins' })
   exportPack(

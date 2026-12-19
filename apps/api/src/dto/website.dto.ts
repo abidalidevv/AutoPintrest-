@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsUrl, IsEnum, IsOptional, IsInt, Min, Max, IsBoolean } from 'class-validator';
+import { IsString, IsNotEmpty, IsUrl, IsEnum, IsOptional, IsInt, Min, Max, IsBoolean, IsArray, ArrayMaxSize } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PlatformType } from '@pinpilot/database';
@@ -167,4 +167,34 @@ export class ImportArticleUrlDto {
   @ApiProperty({ example: 'https://mysourdough.com/open-crumb-recipe' })
   @IsUrl({ require_tld: false }, { message: 'Must be a valid article URL' })
   url!: string;
+}
+
+export class ProbeUrlDto {
+  @ApiProperty({ example: 'https://gardencrafted.online/feed/' })
+  @IsString()
+  @IsNotEmpty()
+  url!: string;
+}
+
+export class AutoDetectWebsiteDto {
+  @ApiProperty({ example: 'https://gardencrafted.online' })
+  @IsString()
+  @IsNotEmpty()
+  url!: string;
+}
+
+export class BulkImportWebsitesDto {
+  @ApiProperty({ example: ['https://gardencrafted.online', 'https://example.com'] })
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  urls!: string[];
+
+  @ApiPropertyOptional({ default: 60 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(15)
+  @Max(1440)
+  scrapeFrequencyMinutes?: number = 60;
 }

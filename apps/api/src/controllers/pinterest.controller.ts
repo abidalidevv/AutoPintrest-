@@ -17,7 +17,11 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swa
 import { AuthGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
 import { PinterestService } from '../services/pinterest.service.js';
-import { PinterestCallbackDto } from '../dto/publishing.dto.js';
+import {
+  PinterestCallbackDto,
+  PinterestCredentialsDto,
+  PinterestTokenConnectDto,
+} from '../dto/publishing.dto.js';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from '../services/audit.service.js';
 
@@ -95,6 +99,26 @@ export class PinterestController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.service.handleOAuthCallback(body.code, body.state, user.id);
+  }
+
+  @Post('credentials')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Save Pinterest Developer App ID and App Secret cleanly into .env' })
+  async saveCredentials(
+    @Body() body: PinterestCredentialsDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.setAppCredentials(body.appId, body.appSecret, user.id);
+  }
+
+  @Post('connect-token')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Connect Pinterest account using a direct Access Token or Authorization Code' })
+  async connectWithToken(
+    @Body() body: PinterestTokenConnectDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.connectDirectToken(user.id, body);
   }
 
   @Get('accounts')

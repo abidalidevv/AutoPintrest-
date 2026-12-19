@@ -3,7 +3,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swa
 import { WebsitesService } from '../services/websites.service.js';
 import { AuthGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
-import { CreateWebsiteDto, UpdateWebsiteDto, ImportArticleUrlDto } from '../dto/website.dto.js';
+import { CreateWebsiteDto, UpdateWebsiteDto, ImportArticleUrlDto, ProbeUrlDto, AutoDetectWebsiteDto, BulkImportWebsitesDto } from '../dto/website.dto.js';
 
 @ApiTags('Websites')
 @Controller('websites')
@@ -18,6 +18,27 @@ export class WebsitesController {
   async findAll(@CurrentUser() user: AuthenticatedUser) {
     const websites = await this.websitesService.findByUser(user.id);
     return { data: websites, total: websites.length };
+  }
+
+  @Post('probe-url')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Probe a URL live with SSRF protection to check reachability' })
+  async probeUrl(@Body() body: ProbeUrlDto) {
+    return this.websitesService.probeUrl(body.url);
+  }
+
+  @Post('auto-detect')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Auto-detect site name, RSS feed, XML sitemap, and WP REST API from a domain URL' })
+  async autoDetect(@Body() body: AutoDetectWebsiteDto) {
+    return this.websitesService.autoDetect(body.url);
+  }
+
+  @Post('bulk-import')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Bulk auto-detect and register up to 100 websites' })
+  async bulkImport(@Body() body: BulkImportWebsitesDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.websitesService.bulkImport(body.urls, user.id, body.scrapeFrequencyMinutes);
   }
 
   @Post()

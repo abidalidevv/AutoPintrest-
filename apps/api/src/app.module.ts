@@ -12,6 +12,7 @@ import { AutomationController } from './controllers/automation.controller.js';
 import { AnalyticsController } from './controllers/analytics.controller.js';
 import { GoogleAuthController } from './controllers/google-auth.controller.js';
 import { SettingsController } from './controllers/settings.controller.js';
+import { FeedsController } from './controllers/feeds.controller.js';
 
 import { AuthService } from './services/auth.service.js';
 import { AuditService } from './services/audit.service.js';
@@ -48,6 +49,7 @@ import { RedisService } from './common/redis.service.js';
     AnalyticsController,
     GoogleAuthController,
     SettingsController,
+    FeedsController,
   ],
   providers: [
     PrismaService,

@@ -12,6 +12,8 @@ import {
   Trash2,
   CheckCircle2,
   Loader2,
+  Sparkles,
+  Layers,
 } from 'lucide-react';
 import {
   useWebsites,
@@ -20,7 +22,9 @@ import {
   useSyncWebsite,
   useImportUrl,
 } from '@/hooks';
+import { websitesApi } from '@/lib/api/websites.api';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
+import { UrlStatusPill } from '@/components/UrlStatusPill';
 
 export default function WebsitesPage() {
   const { data: websitesRes, isLoading, error, refetch } = useWebsites();
@@ -47,6 +51,12 @@ export default function WebsitesPage() {
   const [importError, setImportError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [feedbackVariant, setFeedbackVariant] = useState<'info' | 'warning'>('info');
+  const [isAutoDetecting, setIsAutoDetecting] = useState(false);
+  const [detectStatusNote, setDetectStatusNote] = useState<string | null>(null);
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [bulkUrlsText, setBulkUrlsText] = useState('');
+  const [isBulkImporting, setIsBulkImporting] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
 
   const websites = websitesRes?.data ?? [];
 
@@ -107,6 +117,67 @@ export default function WebsitesPage() {
       setFeedbackVariant('warning');
       setFeedbackMessage(`Sync failed: ${err?.message || 'Network error'}`);
       setTimeout(() => setFeedbackMessage(null), 5000);
+    }
+  };
+
+  const handleAutoDetect = async () => {
+    if (!baseUrl.trim()) {
+      setFormError('Enter a website domain or URL first (e.g. https://gardencrafted.online).');
+      return;
+    }
+    setFormError(null);
+    setDetectStatusNote(null);
+    setIsAutoDetecting(true);
+    try {
+      const detected = await websitesApi.autoDetect(baseUrl.trim());
+      if (detected.baseUrl) setBaseUrl(detected.baseUrl);
+      if (detected.name && !name.trim()) setName(detected.name);
+      else if (detected.name) setName(detected.name);
+      if (detected.feedUrl) setFeedUrl(detected.feedUrl);
+      if (detected.sitemapUrl) setSitemapUrl(detected.sitemapUrl);
+
+      if (detected.detected) {
+        setDetectStatusNote(
+          `Detected live site (${detected.feedUrl ? 'RSS found' : 'No RSS'}${detected.sitemapUrl ? ', Sitemap found' : ''}). All boxes remain editable.`,
+        );
+      } else {
+        setDetectStatusNote('Site reachability check inconclusive — edit boxes manually if needed.');
+      }
+    } catch (err: any) {
+      setFormError(err?.message || 'Auto-detect failed. You can still type Name, RSS & Sitemap manually.');
+    } finally {
+      setIsAutoDetecting(false);
+    }
+  };
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBulkError(null);
+    const urls = bulkUrlsText
+      .split(/[\r\n,\s]+/)
+      .map((u) => u.trim())
+      .filter((u) => u.length >= 3);
+
+    if (urls.length === 0) {
+      setBulkError('Paste at least 1 domain or URL (one per line).');
+      return;
+    }
+
+    setIsBulkImporting(true);
+    try {
+      const res = await websitesApi.bulkImport(urls.slice(0, 100));
+      await refetch();
+      setShowBulkModal(false);
+      setBulkUrlsText('');
+      setFeedbackVariant(res.failedCount > 0 ? 'warning' : 'info');
+      setFeedbackMessage(
+        `Bulk import finished: ${res.createdCount} added, ${res.skippedCount} already existed, ${res.failedCount} failed.`,
+      );
+      setTimeout(() => setFeedbackMessage(null), 6000);
+    } catch (err: any) {
+      setBulkError(err?.message || 'Bulk import failed.');
+    } finally {
+      setIsBulkImporting(false);
     }
   };
 
@@ -181,6 +252,13 @@ export default function WebsitesPage() {
               Import URL
             </button>
           )}
+          <button
+            onClick={() => setShowBulkModal(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 transition shadow-sm cursor-pointer"
+          >
+            <Layers className="h-4 w-4 text-indigo-600" />
+            Bulk Import (Up to 100)
+          </button>
           <button
             onClick={() => setShowAddModal(true)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white transition shadow-sm shadow-blue-500/20 cursor-pointer"
@@ -329,9 +407,12 @@ export default function WebsitesPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Article Canonical URL
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Article Canonical URL
+                  </label>
+                  <UrlStatusPill url={importUrl} />
+                </div>
                 <input
                   type="url"
                   required
@@ -398,20 +479,42 @@ export default function WebsitesPage() {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Canonical Base URL</label>
-                <input
-                  type="url"
-                  required
-                  placeholder="https://artisanliving.example.com"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-blue-500"
-                />
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="font-semibold">Canonical Base URL</label>
+                  <UrlStatusPill url={baseUrl} />
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    required
+                    placeholder="https://artisanliving.example.com"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    className="flex-1 rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAutoDetect}
+                    disabled={isAutoDetecting || !baseUrl.trim()}
+                    className="shrink-0 flex items-center gap-1 px-3 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold dark:bg-indigo-950/60 dark:border-indigo-900 dark:text-indigo-300 cursor-pointer disabled:opacity-50"
+                  >
+                    {isAutoDetecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                    Auto-Detect
+                  </button>
+                </div>
+                {detectStatusNote && (
+                  <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                    {detectStatusNote}
+                  </p>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-semibold mb-1">RSS/Atom Feed URL (Optional)</label>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="font-semibold">RSS/Atom Feed URL</label>
+                    <UrlStatusPill url={feedUrl} />
+                  </div>
                   <input
                     type="url"
                     placeholder="https://artisanliving.example.com/feed"
@@ -421,7 +524,10 @@ export default function WebsitesPage() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">XML Sitemap URL (Optional)</label>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="font-semibold">XML Sitemap URL</label>
+                    <UrlStatusPill url={sitemapUrl} />
+                  </div>
                   <input
                     type="url"
                     placeholder="https://artisanliving.example.com/sitemap.xml"
@@ -469,6 +575,59 @@ export default function WebsitesPage() {
                 >
                   {createWebsiteMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   Save Website
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Import 100 Websites Modal */}
+      {showBulkModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Layers className="h-4 w-4 text-indigo-600" />
+              Bulk 100-Website Auto-Detect Importer
+            </h3>
+            <p className="text-xs text-slate-500 mt-1 mb-4">
+              Paste up to 100 domain URLs (one per line). PinPilot will auto-detect each site&apos;s title, RSS feed, and XML sitemap in parallel.
+            </p>
+
+            {bulkError && (
+              <div className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs dark:bg-rose-950/40 dark:border-rose-900 dark:text-rose-400">
+                {bulkError}
+              </div>
+            )}
+
+            <form onSubmit={handleBulkImport} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold mb-1">Domain / Website URLs (1 per line)</label>
+                <textarea
+                  rows={8}
+                  required
+                  placeholder={`https://gardencrafted.online\nhttps://myhomedecorblog.com\nhttps://easypantryrecipes.net`}
+                  value={bulkUrlsText}
+                  onChange={(e) => setBulkUrlsText(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkModal(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isBulkImporting}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isBulkImporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {isBulkImporting ? 'Detecting & Importing...' : 'Auto-Detect & Import All'}
                 </button>
               </div>
             </form>

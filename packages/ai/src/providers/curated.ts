@@ -8,6 +8,14 @@ export const CURATED_PORTRAIT_PHOTOS: Record<string, string[]> = {
     'https://images.unsplash.com/photo-1567620905732-2d1ec7ab7445?auto=format&fit=crop&w=1000&h=1500&q=85',
     'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1000&h=1500&q=85',
   ],
+  garden: [
+    'https://images.unsplash.com/photo-1416879595882-3373a0480b5b?auto=format&fit=crop&w=1000&h=1500&q=85',
+    'https://images.unsplash.com/photo-1466692476868-aef1dfb1e735?auto=format&fit=crop&w=1000&h=1500&q=85',
+    'https://images.unsplash.com/photo-1463936575829-25148e1db1b8?auto=format&fit=crop&w=1000&h=1500&q=85',
+    'https://images.unsplash.com/photo-1459411552884-841db9b3cc2a?auto=format&fit=crop&w=1000&h=1500&q=85',
+    'https://images.unsplash.com/photo-1585320806297-9794b3e4eeae?auto=format&fit=crop&w=1000&h=1500&q=85',
+    'https://images.unsplash.com/photo-1591857177580-dc82b9ac4e1e?auto=format&fit=crop&w=1000&h=1500&q=85',
+  ],
   decor: [
     'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1000&h=1500&q=85',
     'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1000&h=1500&q=85',
@@ -49,6 +57,28 @@ export class CuratedStockAdapter extends BaseStockAdapter {
     let category = 'general';
 
     if (
+      q.includes('garden') ||
+      q.includes('plant') ||
+      q.includes('leaf') ||
+      q.includes('leaves') ||
+      q.includes('flower') ||
+      q.includes('herb') ||
+      q.includes('succulent') ||
+      q.includes('soil') ||
+      q.includes('balcony') ||
+      q.includes('pot') ||
+      q.includes('mildew') ||
+      q.includes('aphid') ||
+      q.includes('pest') ||
+      q.includes('compost') ||
+      q.includes('prune') ||
+      q.includes('mulch') ||
+      q.includes('seed') ||
+      q.includes('botan') ||
+      q.includes('tree')
+    ) {
+      category = 'garden';
+    } else if (
       q.includes('fit') ||
       q.includes('workout') ||
       q.includes('gym') ||

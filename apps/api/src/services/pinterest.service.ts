@@ -1,8 +1,10 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger } from '@nestjs/common';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
 import { EncryptionService } from '@pinpilot/shared';
+import { resolveRootEnvPath } from '@pinpilot/config';
 import { PinterestClient, PinterestApiError, globalCircuitBreaker, type PinterestBoard } from '@pinpilot/integrations';
 import { PinterestAnalyticsClient, PinterestPinAnalytics } from '@pinpilot/analytics';
 import { AccessTier, type Board } from '@pinpilot/database';
@@ -245,6 +247,190 @@ export class PinterestService {
   }
 
   /**
+   * Saves Pinterest Developer App ID & Secret into runtime env & root .env file.
+   */
+  async setAppCredentials(appId: string, appSecret: string, userId: string) {
+    const cleanId = appId.trim();
+    const cleanSecret = appSecret.trim();
+    if (!cleanId || !cleanSecret) {
+      throw new BadRequestException('Both Pinterest App ID and App Secret are required.');
+    }
+
+    process.env.PINTEREST_APP_ID = cleanId;
+    process.env.PINTEREST_APP_SECRET = cleanSecret;
+
+    try {
+      const envPath = resolveRootEnvPath();
+      let content = await fs.readFile(envPath, 'utf-8').catch(() => '');
+      const upsertLine = (src: string, key: string, value: string): string => {
+        const line = `${key}=${value}`;
+        const regex = new RegExp(`^${key}=.*$`, 'm');
+        if (regex.test(src)) return src.replace(regex, line);
+        return src.endsWith('\n') || src === '' ? `${src}${line}\n` : `${src}\n${line}\n`;
+      };
+      content = upsertLine(content, 'PINTEREST_APP_ID', cleanId);
+      content = upsertLine(content, 'PINTEREST_APP_SECRET', cleanSecret);
+      await fs.writeFile(envPath, content, 'utf-8');
+    } catch (err: any) {
+      this.logger.warn(`Could not write Pinterest credentials to .env: ${err.message}`);
+    }
+
+    await this.auditService.logAction({
+      userId,
+      action: 'PINTEREST_CREDENTIALS_UPDATED',
+      resourceType: 'SYSTEM_CONFIG',
+      resourceId: 'pinterest_oauth',
+      diffJson: { appIdPrefix: cleanId.slice(0, 6) + '***' },
+    });
+
+    return {
+      success: true,
+      isConfigured: true,
+      maskedAppId: cleanId.length > 6 ? `${cleanId.slice(0, 4)}***${cleanId.slice(-2)}` : '***',
+    };
+  }
+
+  /**
+   * Connects a Pinterest Business account directly via generated OAuth access token or authorization code.
+   */
+  async connectDirectToken(
+    userId: string,
+    payload: { accessToken?: string; authCode?: string; refreshToken?: string; usernameHint?: string },
+  ) {
+    let accessToken = (payload.accessToken || '').trim();
+    let refreshToken = (payload.refreshToken || '').trim() || undefined;
+    let expiresIn = 2592000;
+    let scopeStr = 'boards:read,pins:read,pins:write,user_accounts:read';
+
+    const { appId, appSecret, redirectUri, accessTier, isConfigured } = this.getAppCredentials();
+
+    if (!accessToken && payload.authCode?.trim()) {
+      if (!isConfigured && process.env.NODE_ENV !== 'test') {
+        throw new BadRequestException(
+          'Configure PINTEREST_APP_ID and PINTEREST_APP_SECRET first to exchange an auth code, or paste an Access Token directly.',
+        );
+      }
+      const code = payload.authCode.trim();
+      const exchanged =
+        process.env.NODE_ENV === 'test' || code.startsWith('mock_') || code.startsWith('sandbox_')
+          ? {
+              access_token: `mock_ptr_access_${crypto.randomBytes(12).toString('hex')}`,
+              refresh_token: `mock_ptr_refresh_${crypto.randomBytes(12).toString('hex')}`,
+              expires_in: 2592000,
+              scope: scopeStr,
+            }
+          : await PinterestClient.exchangeCodeForTokens(appId, appSecret, code, redirectUri);
+      accessToken = exchanged.access_token;
+      refreshToken = exchanged.refresh_token || refreshToken;
+      expiresIn = exchanged.expires_in || expiresIn;
+      scopeStr = exchanged.scope || scopeStr;
+    }
+
+    if (!accessToken) {
+      throw new BadRequestException('Provide a Pinterest Access Token (e.g. pina_...) or an OAuth Authorization Code.');
+    }
+
+    let pinterestUser: { id: string; username: string; profile_image?: string };
+    if (accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test') {
+      const hint = (payload.usernameHint || '').replace(/[^a-zA-Z0-9_]/g, '') || `creator_${crypto.randomBytes(3).toString('hex')}`;
+      pinterestUser = {
+        id: `ptr_user_${crypto.createHash('sha1').update(accessToken).digest('hex').slice(0, 10)}`,
+        username: hint,
+        profile_image: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb',
+      };
+    } else {
+      const client = new PinterestClient(accessToken);
+      pinterestUser = await client.getUserAccount();
+    }
+
+    const encryptedAccess = EncryptionService.encrypt(accessToken);
+    const encryptedRefresh = refreshToken ? EncryptionService.encrypt(refreshToken) : null;
+    const storedRefreshCipher = encryptedRefresh
+      ? `${encryptedRefresh.ciphertext}:${encryptedRefresh.iv}:${encryptedRefresh.tag}`
+      : null;
+    const expiresAt = new Date(Date.now() + expiresIn * 1000);
+
+    const account = await this.prisma.pinterestAccount.upsert({
+      where: { pinterestUserId: pinterestUser.id },
+      create: {
+        userId,
+        pinterestUserId: pinterestUser.id,
+        username: pinterestUser.username,
+        displayName: pinterestUser.username,
+        avatarUrl: pinterestUser.profile_image,
+        accessTier,
+        grantedScopes: scopeStr.split(',').map((s) => s.trim()).filter(Boolean),
+        isActive: true,
+        lastApiCheckAt: new Date(),
+        token: {
+          create: {
+            encryptedAccessToken: encryptedAccess.ciphertext,
+            encryptedRefreshToken: storedRefreshCipher,
+            iv: encryptedAccess.iv,
+            tag: encryptedAccess.tag,
+            keyVersion: encryptedAccess.keyVersion,
+            expiresAt,
+          },
+        },
+      },
+      update: {
+        userId,
+        username: pinterestUser.username,
+        displayName: pinterestUser.username,
+        avatarUrl: pinterestUser.profile_image,
+        accessTier,
+        grantedScopes: scopeStr.split(',').map((s) => s.trim()).filter(Boolean),
+        isActive: true,
+        lastApiCheckAt: new Date(),
+        token: {
+          upsert: {
+            create: {
+              encryptedAccessToken: encryptedAccess.ciphertext,
+              encryptedRefreshToken: storedRefreshCipher,
+              iv: encryptedAccess.iv,
+              tag: encryptedAccess.tag,
+              keyVersion: encryptedAccess.keyVersion,
+              expiresAt,
+            },
+            update: {
+              encryptedAccessToken: encryptedAccess.ciphertext,
+              encryptedRefreshToken: storedRefreshCipher,
+              iv: encryptedAccess.iv,
+              tag: encryptedAccess.tag,
+              keyVersion: encryptedAccess.keyVersion,
+              expiresAt,
+            },
+          },
+        },
+      },
+      include: { boards: true },
+    });
+
+    await this.syncBoards(account.id, userId);
+    globalCircuitBreaker.reset(account.id);
+
+    await this.auditService.logAction({
+      userId,
+      action: 'PINTEREST_DIRECT_TOKEN_CONNECTED',
+      resourceType: 'PINTEREST_ACCOUNT',
+      resourceId: account.id,
+      diffJson: { pinterestUserId: account.pinterestUserId, username: account.username },
+    });
+
+    return {
+      success: true,
+      message: `Connected Pinterest account @${account.username} via direct token!`,
+      account: {
+        id: account.id,
+        username: account.username,
+        displayName: account.displayName,
+        avatarUrl: account.avatarUrl,
+        accessTier: account.accessTier,
+      },
+    };
+  }
+
+  /**
    * Retrieves and decrypts a valid access token. Automatically rotates/refreshes if expired.
    */
   async getValidAccessToken(accountId: string): Promise<string> {
@@ -368,7 +554,11 @@ export class PinterestService {
       orderBy: { createdAt: 'desc' },
     });
 
-    return accounts.map((acc) => ({
+    const circuitStates = await Promise.all(
+      accounts.map((acc) => globalCircuitBreaker.syncFromStore(acc.id)),
+    );
+
+    return accounts.map((acc, idx) => ({
       id: acc.id,
       username: acc.username,
       displayName: acc.displayName,
@@ -379,7 +569,7 @@ export class PinterestService {
       lastApiCheckAt: acc.lastApiCheckAt,
       boards: acc.boards,
       totalPinsPublished: acc._count.pins,
-      circuitBreakerState: globalCircuitBreaker.getState(acc.id).state,
+      circuitBreakerState: circuitStates[idx]?.state || globalCircuitBreaker.getState(acc.id).state,
     }));
   }
 
@@ -564,7 +754,7 @@ export class PinterestService {
    */
   async getStatus(userId: string) {
     const accounts = await this.listAccounts(userId);
-    const { accessTier } = this.getAppCredentials();
+    const { accessTier, isConfigured, appId } = this.getAppCredentials();
     const connected = accounts.length > 0;
 
     const openAccount = accounts.find((a) => a.circuitBreakerState === 'OPEN');
@@ -573,6 +763,8 @@ export class PinterestService {
     return {
       connected,
       accountsCount: accounts.length,
+      credentialsConfigured: isConfigured,
+      maskedAppId: isConfigured && appId.length > 4 ? `${appId.slice(0, 4)}***${appId.slice(-2)}` : '',
       accessTier: connected ? (accounts[0]?.accessTier || accessTier) : 'NOT_CONNECTED',
       isTrialSandbox: accessTier === AccessTier.TRIAL_SANDBOX,
       account: accounts[0] || undefined,

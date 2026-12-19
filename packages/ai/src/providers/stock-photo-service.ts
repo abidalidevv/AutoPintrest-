@@ -11,6 +11,8 @@ import { PixabayStockAdapter } from './pixabay.js';
 import { WikimediaStockAdapter } from './wikimedia.js';
 import { FlickrStockAdapter } from './flickr.js';
 import { FreepikStockAdapter } from './freepik.js';
+import { OpenverseStockAdapter } from './openverse.js';
+import { NasaStockAdapter } from './nasa.js';
 import { CuratedStockAdapter } from './curated.js';
 import { ImageAIProvider, ImageGenerationInput, GeneratedImageResult } from '../interfaces.js';
 
@@ -41,6 +43,8 @@ export class StockPhotoService implements ImageAIProvider {
   private wikimedia: WikimediaStockAdapter;
   private flickr: FlickrStockAdapter;
   private freepik: FreepikStockAdapter;
+  private openverse: OpenverseStockAdapter;
+  private nasa: NasaStockAdapter;
   private curated: CuratedStockAdapter;
 
   private adapters: Map<StockPhotoSource, StockPhotoAdapter>;
@@ -73,12 +77,16 @@ export class StockPhotoService implements ImageAIProvider {
     this.wikimedia = new WikimediaStockAdapter();
     this.flickr = new FlickrStockAdapter(config?.flickrApiKey);
     this.freepik = new FreepikStockAdapter(config?.freepikApiKey);
+    this.openverse = new OpenverseStockAdapter();
+    this.nasa = new NasaStockAdapter();
     this.curated = new CuratedStockAdapter();
 
     this.adapters = new Map<StockPhotoSource, StockPhotoAdapter>([
       ['pexels', this.pexels],
       ['unsplash', this.unsplash],
       ['pixabay', this.pixabay],
+      ['openverse', this.openverse],
+      ['nasa', this.nasa],
       ['wikimedia', this.wikimedia],
       ['flickr', this.flickr],
       ['freepik', this.freepik],
@@ -143,7 +151,7 @@ export class StockPhotoService implements ImageAIProvider {
    */
   async searchPortraitPhotos(
     query: string,
-    options?: { perPage?: number; provider?: StockPhotoSource | 'auto'; skipCache?: boolean }
+    options?: { perPage?: number; provider?: StockPhotoSource | 'auto'; skipCache?: boolean; fallbackHint?: string }
   ): Promise<StockPhoto[]> {
     this.totalQueries++;
     const q = query.trim().toLowerCase();
@@ -177,10 +185,13 @@ export class StockPhotoService implements ImageAIProvider {
     if (photos.length === 0) {
       if (this.parallelSearchEnabled) {
         // Parallel scatter-gather across active, healthy external providers
+        const isSpaceQuery = /\b(nasa|space|planet|galaxy|stars?|cosmos|rocket|moon|mars|nebula|earth|astronomy)\b/i.test(query);
         const activeAdapters = [
           this.pexels,
           this.unsplash,
           this.pixabay,
+          this.openverse,
+          ...(isSpaceQuery ? [this.nasa] : []),
           this.wikimedia,
           this.flickr,
           this.freepik,
@@ -221,7 +232,10 @@ export class StockPhotoService implements ImageAIProvider {
 
     // 4. Guaranteed fallback to Curated pool if all external APIs fail or are unconfigured
     if (photos.length === 0) {
-      photos = await this.curated.search({ query, perPage });
+      photos = await this.curated.search({
+        query: `${query} ${options?.fallbackHint || ''}`.trim(),
+        perPage,
+      });
     }
 
     // 5. Store in bounded cache (max 500 entries) for high-speed subsequent batch generation
@@ -248,7 +262,7 @@ export class StockPhotoService implements ImageAIProvider {
     categoryHint?: string,
     usedUrlsSet?: Set<string>
   ): Promise<StockPhoto> {
-    const candidates = await this.searchPortraitPhotos(query, { perPage: 20 });
+    const candidates = await this.searchPortraitPhotos(query, { perPage: 20, fallbackHint: categoryHint });
 
     if (candidates.length > 0) {
       // Find the first candidate that hasn't been used yet in this batch
@@ -295,7 +309,7 @@ export class StockPhotoService implements ImageAIProvider {
       return { success: false, error: `Unknown provider '${provider}'.` };
     }
 
-    if (provider !== 'curated' && provider !== 'wikimedia' && (!apiKey || !apiKey.trim())) {
+    if (provider !== 'curated' && provider !== 'wikimedia' && provider !== 'openverse' && provider !== 'nasa' && (!apiKey || !apiKey.trim())) {
       if (!adapter.isConfigured) {
         return { success: false, error: `API Key for ${adapter.displayName} is empty or missing.` };
       }

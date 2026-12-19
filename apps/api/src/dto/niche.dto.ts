@@ -140,3 +140,15 @@ export class UpdateNicheDto {
   @IsString({ each: true })
   contentExclusions?: string[];
 }
+
+export class AutoFillNicheDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  websiteId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  topicHint?: string;
+}

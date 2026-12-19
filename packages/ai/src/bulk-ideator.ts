@@ -1,6 +1,9 @@
 import { TextAIProvider } from './interfaces.js';
 import { OpenAIProvider } from './providers/openai.js';
 import { GeminiProvider } from './providers/gemini.js';
+import { GroqProvider, OpenRouterProvider, CerebrasProvider } from './providers/openai-compat.js';
+
+export type TextProviderChoice = 'auto' | 'openai' | 'gemini' | 'groq' | 'openrouter' | 'cerebras';
 
 export type EditorialAngle =
   | 'HOW_TO'
@@ -18,7 +21,7 @@ export interface ConceptGenerationInput {
   brandVoice?: string;
   targetCountry?: string;
   count: number;
-  provider?: 'openai' | 'gemini';
+  provider?: TextProviderChoice;
   apiKey?: string;
   model?: string;
   concurrency?: number;
@@ -56,18 +59,73 @@ const ANGLE_PROMPT_GUIDES: Record<EditorialAngle, string> = {
 
 export class BulkTopicIdeator {
   private textProvider: TextAIProvider;
+  private preferredChoice: TextProviderChoice;
+  private explicitApiKey?: string;
 
-  constructor(providerType: 'openai' | 'gemini' = 'openai', apiKey?: string) {
-    if (providerType === 'gemini') {
-      this.textProvider = new GeminiProvider(apiKey);
-    } else {
-      this.textProvider = new OpenAIProvider(apiKey);
+  constructor(providerType: TextProviderChoice = 'auto', apiKey?: string) {
+    this.preferredChoice = providerType;
+    this.explicitApiKey = apiKey;
+    this.textProvider = this.instantiateProvider(providerType === 'auto' ? 'groq' : providerType, apiKey);
+  }
+
+  private instantiateProvider(choice: Exclude<TextProviderChoice, 'auto'>, apiKey?: string): TextAIProvider {
+    switch (choice) {
+      case 'groq':
+        return new GroqProvider(apiKey);
+      case 'cerebras':
+        return new CerebrasProvider(apiKey);
+      case 'openrouter':
+        return new OpenRouterProvider(apiKey);
+      case 'gemini':
+        return new GeminiProvider(apiKey);
+      case 'openai':
+      default:
+        return new OpenAIProvider(apiKey);
     }
+  }
+
+  private buildFailoverChain(requested?: TextProviderChoice, apiKey?: string): Array<{ name: string; provider: TextAIProvider }> {
+    const resolvedExplicit = apiKey || this.explicitApiKey;
+    if (
+      process.env.NODE_ENV === 'test' &&
+      !resolvedExplicit &&
+      process.env.RUN_LIVE_AI_TESTS !== 'true'
+    ) {
+      return [];
+    }
+
+    const primary = requested || this.preferredChoice || (process.env.DEFAULT_TEXT_PROVIDER as TextProviderChoice) || 'auto';
+    const order: Array<Exclude<TextProviderChoice, 'auto'>> = [];
+    const pushIfNew = (p: Exclude<TextProviderChoice, 'auto'>) => {
+      if (!order.includes(p)) order.push(p);
+    };
+
+    if (primary !== 'auto') pushIfNew(primary);
+    for (const candidate of ['groq', 'cerebras', 'openrouter', 'gemini', 'openai'] as const) {
+      pushIfNew(candidate);
+    }
+
+    const envKeys: Record<Exclude<TextProviderChoice, 'auto'>, string> = {
+      groq: process.env.GROQ_API_KEY || '',
+      cerebras: process.env.CEREBRAS_API_KEY || '',
+      openrouter: process.env.OPENROUTER_API_KEY || '',
+      gemini: process.env.GEMINI_API_KEY || '',
+      openai: process.env.OPENAI_API_KEY || '',
+    };
+
+    const chain: Array<{ name: string; provider: TextAIProvider }> = [];
+    for (const name of order) {
+      const key = name === primary && resolvedExplicit ? resolvedExplicit : envKeys[name];
+      if (key.trim().length > 0) {
+        chain.push({ name, provider: this.instantiateProvider(name, key) });
+      }
+    }
+    return chain;
   }
 
   /**
    * Generates N original, diverse Pinterest creative concepts for a campaign.
-   * Handles large batches (including 1,000+ items) by chunking requests.
+   * Handles large batches (including 1,000+ items) with multi-provider failover cascade.
    */
   async generateConcepts(input: ConceptGenerationInput): Promise<{
     concepts: GeneratedConcept[];
@@ -76,13 +134,10 @@ export class BulkTopicIdeator {
     model: string;
   }> {
     const requestedCount = Math.max(1, input.count);
-    const providerKey =
-      input.apiKey ||
-      (input.provider === 'gemini' ? process.env.GEMINI_API_KEY : process.env.OPENAI_API_KEY) ||
-      '';
+    const providerChain = this.buildFailoverChain(input.provider, input.apiKey);
 
-    // Fast path when no live LLM key is configured: synthesize diverse non-repetitive concepts without JSON parse retries
-    if (!providerKey.trim()) {
+    // Fast path when no live LLM key is configured: synthesize diverse non-repetitive concepts
+    if (providerChain.length === 0) {
       const fastConcepts = this.generateDeterministicFallback(input, requestedCount, 0);
       return {
         concepts: fastConcepts,
@@ -98,8 +153,8 @@ export class BulkTopicIdeator {
 
     const allConcepts: GeneratedConcept[] = [];
     let totalCostUsd = 0;
-    let providerName = this.textProvider.name;
-    let modelName = 'gpt-4o-mini';
+    let providerName = providerChain[0].name;
+    let modelName = 'ai-pool';
 
     const chunkIndices = Array.from({ length: numChunks }, (_, i) => i);
     const activeWorkers: Promise<void>[] = [];
@@ -116,21 +171,32 @@ export class BulkTopicIdeator {
         const assignedAngle = EDITORIAL_ANGLES[chunkIndex % EDITORIAL_ANGLES.length];
         const angleGuide = ANGLE_PROMPT_GUIDES[assignedAngle];
 
-        try {
-          const chunkResult = await this.generateChunk({
-            ...input,
-            count: currentChunkSize,
-            angle: assignedAngle,
-            angleGuide,
-            batchIndex: chunkIndex,
-          });
+        let generated = false;
+        // Round-robin starting offset across available live AI providers so load divides evenly!
+        for (let pOffset = 0; pOffset < providerChain.length; pOffset++) {
+          const entry = providerChain[(chunkIndex + pOffset) % providerChain.length];
+          try {
+            const chunkResult = await this.generateChunkWithProvider(entry.provider, {
+              ...input,
+              count: currentChunkSize,
+              angle: assignedAngle,
+              angleGuide,
+              batchIndex: chunkIndex,
+            });
+            if (chunkResult.concepts.length > 0) {
+              allConcepts.push(...chunkResult.concepts);
+              totalCostUsd += chunkResult.costUsd;
+              providerName = chunkResult.provider;
+              modelName = chunkResult.model;
+              generated = true;
+              break;
+            }
+          } catch (err: any) {
+            console.warn(`[BulkTopicIdeator] Provider '${entry.name}' chunk ${chunkIndex} failed (${err?.message || err}), trying next provider...`);
+          }
+        }
 
-          allConcepts.push(...chunkResult.concepts);
-          totalCostUsd += chunkResult.costUsd;
-          providerName = chunkResult.provider;
-          modelName = chunkResult.model;
-        } catch (err) {
-          console.warn(`[BulkTopicIdeator] Chunk ${chunkIndex} failed, using deterministic diverse generator:`, err);
+        if (!generated) {
           const fallbackChunk = this.generateDeterministicFallback(input, currentChunkSize, chunkIndex);
           allConcepts.push(...fallbackChunk);
           totalCostUsd += 0.0001;
@@ -154,19 +220,22 @@ export class BulkTopicIdeator {
     };
   }
 
-  private async generateChunk(params: {
-    topicBrief: string;
-    nicheName: string;
-    targetAudience?: string;
-    targetKeywords?: string[];
-    destinationUrl: string;
-    brandVoice?: string;
-    targetCountry?: string;
-    count: number;
-    angle: EditorialAngle;
-    angleGuide: string;
-    batchIndex: number;
-  }): Promise<{ concepts: GeneratedConcept[]; costUsd: number; provider: string; model: string }> {
+  private async generateChunkWithProvider(
+    provider: TextAIProvider,
+    params: {
+      topicBrief: string;
+      nicheName: string;
+      targetAudience?: string;
+      targetKeywords?: string[];
+      destinationUrl: string;
+      brandVoice?: string;
+      targetCountry?: string;
+      count: number;
+      angle: EditorialAngle;
+      angleGuide: string;
+      batchIndex: number;
+    },
+  ): Promise<{ concepts: GeneratedConcept[]; costUsd: number; provider: string; model: string }> {
     const systemPrompt = `You are an elite Pinterest SEO Strategist and Creative Director specializing in high-converting, click-worthy organic Pinterest Pins.
 Your mission is to generate ${params.count} original, distinct Pinterest Pin concepts strictly following the angle: ${params.angle} (${params.angleGuide}).
 Rules:
@@ -174,7 +243,7 @@ Rules:
 2. Headlines must be honest, engaging, and highly clickable without clickbait or false virality claims.
 3. Titles must be under 100 characters with natural search keywords.
 4. Descriptions must be 250-450 characters, rich in Pinterest search keywords with a clear, relevant call to action.
-5. Overlay headlines for the image must be short and punchy (3 to 7 words).
+5. Overlay headlines for the image must be short and punchy (3 to 8 words, natural English, no clipped words).
 6. Output pure JSON adhering to the specified format.`;
 
     const keywordsContext = params.targetKeywords?.length ? `Target Keywords: ${params.targetKeywords.join(', ')}` : '';
@@ -194,12 +263,12 @@ Batch Index: ${params.batchIndex}
 Generate exactly ${params.count} concepts as a JSON array of objects with keys:
 - title: string (under 100 chars)
 - description: string (250-450 chars)
-- overlayHeadline: string (3-7 words)
+- overlayHeadline: string (3-8 words)
 - overlaySubtitle: string (under 12 words)
-- visualSuggestion: string (composition and color instructions for the background image)
+- visualSuggestion: string (concise 2-4 visual search keywords for background photo, e.g. "potted houseplants soil" or "mini indoor garden")
 - keywords: array of 4-6 strings`;
 
-    const structuredResult = await this.textProvider.generateStructured<GeneratedConcept[]>({
+    const structuredResult = await provider.generateStructured<GeneratedConcept[]>({
       systemPrompt,
       userPrompt,
       schemaDescription: `Array of objects: [{ title, description, overlayHeadline, overlaySubtitle, visualSuggestion, keywords }]`,
@@ -244,40 +313,92 @@ Generate exactly ${params.count} concepts as a JSON array of objects with keys:
     count: number,
     offset = 0
   ): GeneratedConcept[] {
-    const list: GeneratedConcept[] = [];
-    const keywords = params.targetKeywords?.length ? params.targetKeywords : [params.nicheName, 'tips', 'guide'];
+    const cleanBrief = params.topicBrief
+      .replace(/&#8217;|&rsquo;/gi, "'")
+      .replace(/&#8216;|&lsquo;/gi, "'")
+      .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/gi, '"')
+      .replace(/&hellip;/gi, '...')
+      .replace(/&amp;|&#038;/gi, '&')
+      .replace(/\s+/g, ' ')
+      .trim();
 
-    const headlineHooks = [
-      'The Simple Guide to',
-      '5 Costly Mistakes in',
-      'The Secret Rule for',
-      'How I Mastered',
-      'Before You Try',
-      'The Definitive Checklist for',
-      'What Nobody Tells You About',
-      'Step-by-Step Walkthrough for',
-      '7 Quick Fixes for',
-      'The Ultimate Framework for',
+    // Extract clean subject forms so hooks read naturally for any blog title
+    const rawCore = cleanBrief
+      .replace(/^(how to identify and treat|how to get rid of|how to grow|how to care for|how to|why are my|what causes|tips for|guide to)\s+/i, '')
+      .replace(/:\s*a beginner['’]?s? guide$/i, '')
+      .replace(/:\s*identification.*$/i, '')
+      .trim() || cleanBrief;
+
+    const nounTopic = rawCore
+      .replace(/^(create|build|make|grow|start|treat|identify and treat|get rid of|care for|fix|choose|pick)\s+(a\s+|an\s+|your\s+)?/i, '')
+      .trim() || rawCore;
+
+    const extractTopicKeywords = (): string[] => {
+      const words = cleanBrief
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length > 3 && !/^(how|your|with|from|that|this|what|guide|tips|small|space|make|easy|best|into|avoid|common|beginner|beginners|identify|treat|causes)$/i.test(w));
+      // Put strong visual subject words (garden/plants/etc.) first for better photo relevance
+      const prioritized = [...new Set(words)].sort((a, b) => {
+        const aVis = /garden|plant|flower|herb|leaf|leaves|soil|indoor|outdoor|food|recipe|room|decor|fitness|yoga/.test(a) ? 0 : 1;
+        const bVis = /garden|plant|flower|herb|leaf|leaves|soil|indoor|outdoor|food|recipe|room|decor|fitness|yoga/.test(b) ? 0 : 1;
+        return aVis - bVis;
+      }).slice(0, 5);
+      if (prioritized.length >= 2) return [prioritized.slice(0, 2).join(' '), ...prioritized];
+      if (params.targetKeywords?.length) return params.targetKeywords;
+      return [params.nicheName || 'inspiration'];
+    };
+
+    const topicKeywords = params.targetKeywords?.length ? params.targetKeywords : extractTopicKeywords();
+
+    const clipWords = (text: string, maxLen: number): string => {
+      let out = text.trim();
+      if (out.length > maxLen) {
+        const cut = out.slice(0, maxLen);
+        const lastSpace = cut.lastIndexOf(' ');
+        out = (lastSpace > maxLen * 0.5 ? cut.slice(0, lastSpace) : cut).trim();
+      }
+      // Strip trailing dangling stop-words so headlines never end awkwardly ("...Mildew on")
+      return out
+        .replace(/\s+(on|in|for|with|and|to|a|an|the|of|your|at|by|from)$/i, '')
+        .replace(/[:|,;\-]+$/, '')
+        .trim();
+    };
+
+    const hookTemplates = [
+      () => `How to ${rawCore}`,
+      () => `5 Mistakes With ${nounTopic}`,
+      () => `Quick Guide: ${nounTopic}`,
+      () => `7 Pro Tips for ${nounTopic}`,
+      () => `Simple Steps: ${nounTopic}`,
+      () => `Easy ${nounTopic} Ideas`,
+      () => `Save This: ${nounTopic}`,
+      () => `Smart Care for ${nounTopic}`,
+      () => `Beginner Guide: ${nounTopic}`,
+      () => `Essential ${nounTopic} Tips`,
     ];
 
     const subtitleHooks = [
-      'Avoid beginner errors and get professional results faster',
-      'Step-by-step blueprint tested by thousands in the community',
-      'The exact techniques you need to know today',
-      'A complete breakdown for lasting results',
-      'Save time and frustration with these proven tips',
+      'Avoid beginner mistakes and get better results fast',
+      'Simple, proven steps you can try right at home',
+      'Save this practical checklist before you get started',
+      'Clear walkthrough with real actionable tips',
+      'Tested methods for healthy, long-lasting results',
     ];
 
+    const list: GeneratedConcept[] = [];
     for (let i = 0; i < count; i++) {
       const idx = offset * 10 + i;
       const angle = EDITORIAL_ANGLES[idx % EDITORIAL_ANGLES.length];
-      const hook = headlineHooks[idx % headlineHooks.length];
+      const hookFn = hookTemplates[idx % hookTemplates.length];
       const sub = subtitleHooks[idx % subtitleHooks.length];
-      const primaryKw = keywords[idx % keywords.length];
+      const primaryKw = topicKeywords[idx % topicKeywords.length];
 
-      const overlayHeadline = `${hook} ${params.topicBrief}`.slice(0, 48);
-      const title = `${overlayHeadline} | ${params.nicheName} Tips`.slice(0, 95);
-      const description = `Looking to master ${params.topicBrief}? Discover practical ${angle.toLowerCase().replace('_', ' ')} insights, avoid common pitfalls, and explore proven methods for ${primaryKw}. Visit our full guide for detailed instructions and actionable takeaways!`;
+      const rawOverlay = hookFn();
+      const overlayHeadline = clipWords(rawOverlay, 62);
+      const title = clipWords(rawOverlay.length <= 75 ? `${rawOverlay} — Full Guide` : rawOverlay, 95);
+      const description = `Want practical tips on ${nounTopic}? Learn proven ${angle.toLowerCase().replace('_', ' ')} steps, avoid common mistakes, and get clear answers for ${primaryKw}. Tap to read the full guide!`;
 
       list.push({
         title,
@@ -285,10 +406,10 @@ Generate exactly ${params.count} concepts as a JSON array of objects with keys:
         overlayHeadline,
         overlaySubtitle: sub,
         angle,
-        keywords: [primaryKw, params.nicheName, 'pinterest tips', 'lifestyle guide'],
-        visualSuggestion: `Vertical aesthetic photography representing ${params.nicheName} with warm lighting and clean negative space for typography`,
+        keywords: [primaryKw, ...topicKeywords.filter((k) => k !== primaryKw), 'pinterest tips'].slice(0, 5),
+        visualSuggestion: `Vertical natural photo matching ${primaryKw}`,
         destinationUrl: params.destinationUrl,
-        qualityScore: 85 + (idx % 12),
+        qualityScore: 86 + (idx % 12),
         tokenCostUsd: 0.0001,
       });
     }

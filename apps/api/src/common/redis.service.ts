@@ -1,10 +1,12 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { getRedisConnectionOptions } from '@pinpilot/config';
+import { globalCircuitBreaker, type CircuitStatus } from '@pinpilot/integrations';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
 
 const queues = new Map<string, Queue>();
 let sharedRedisClient: Redis | null = null;
+const CIRCUIT_REDIS_PREFIX = 'pinpilot:circuit:';
 
 export function getRedisConnectionConfig() {
   return getRedisConnectionOptions();
@@ -34,6 +36,21 @@ export async function getSharedRedis(): Promise<Redis | null> {
     } catch {
       return null;
     }
+  }
+
+  if (sharedRedisClient.status === 'ready') {
+    globalCircuitBreaker.attachSyncAdapter({
+      publish: async (key: string, status: CircuitStatus) => {
+        await sharedRedisClient?.set(`${CIRCUIT_REDIS_PREFIX}${key}`, JSON.stringify(status), 'EX', 900);
+      },
+      read: async (key: string) => {
+        const raw = await sharedRedisClient?.get(`${CIRCUIT_REDIS_PREFIX}${key}`);
+        return raw ? (JSON.parse(raw) as CircuitStatus) : null;
+      },
+      remove: async (key: string) => {
+        await sharedRedisClient?.del(`${CIRCUIT_REDIS_PREFIX}${key}`);
+      },
+    });
   }
 
   return sharedRedisClient.status === 'ready' ? sharedRedisClient : null;

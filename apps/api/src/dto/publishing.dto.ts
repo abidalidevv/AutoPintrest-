@@ -84,3 +84,37 @@ export class ExportPackDto {
   @IsUUID(undefined, { each: true })
   pinIds?: string[];
 }
+
+export class PinterestCredentialsDto {
+  @ApiProperty({ description: 'Pinterest Developer App ID' })
+  @IsString()
+  @IsNotEmpty()
+  appId!: string;
+
+  @ApiProperty({ description: 'Pinterest Developer App Secret' })
+  @IsString()
+  @IsNotEmpty()
+  appSecret!: string;
+}
+
+export class PinterestTokenConnectDto {
+  @ApiPropertyOptional({ description: 'Direct Pinterest OAuth v5 access token (pina_...)' })
+  @IsOptional()
+  @IsString()
+  accessToken?: string;
+
+  @ApiPropertyOptional({ description: 'Direct Pinterest authorization code to exchange with App ID/Secret' })
+  @IsOptional()
+  @IsString()
+  authCode?: string;
+
+  @ApiPropertyOptional({ description: 'Optional Pinterest refresh token' })
+  @IsOptional()
+  @IsString()
+  refreshToken?: string;
+
+  @ApiPropertyOptional({ description: 'Optional display/username label fallback' })
+  @IsOptional()
+  @IsString()
+  usernameHint?: string;
+}

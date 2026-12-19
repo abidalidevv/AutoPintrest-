@@ -122,6 +122,16 @@ export const publishingApi = {
     return http.post<{ success: boolean; isPausedAll?: boolean; message: string }>('/publishing/resume-all');
   },
 
+  runAutopilot: async (): Promise<{
+    success: boolean;
+    scheduledCount: number;
+    skippedDueToCap: number;
+    skippedDueTo24hCooldown: number;
+    message: string;
+  }> => {
+    return http.post('/publishing/autopilot-run');
+  },
+
   exportPack: async (pinIds?: string[]): Promise<{
     success: boolean;
     message: string;

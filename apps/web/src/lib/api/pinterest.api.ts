@@ -25,9 +25,11 @@ export interface PinterestAccount {
 
 export interface PinterestStatusResponse {
   connected: boolean;
+  accountsCount?: number;
+  credentialsConfigured?: boolean;
+  maskedAppId?: string;
   accessTier: string;
   isTrialSandbox?: boolean;
-  accountsCount?: number;
   account?: PinterestAccount;
   accounts?: PinterestAccount[];
   boards?: PinterestBoard[];
@@ -95,5 +97,27 @@ export const pinterestApi = {
 
   disconnect: async (accountId: string): Promise<{ success: boolean; message: string }> => {
     return http.delete<{ success: boolean; message: string }>(`/integrations/pinterest/accounts/${accountId}`);
+  },
+
+  saveCredentials: async (
+    appId: string,
+    appSecret: string,
+  ): Promise<{ success: boolean; isConfigured: boolean; maskedAppId: string }> => {
+    return http.post<{ success: boolean; isConfigured: boolean; maskedAppId: string }>(
+      '/integrations/pinterest/credentials',
+      { appId, appSecret },
+    );
+  },
+
+  connectToken: async (payload: {
+    accessToken?: string;
+    authCode?: string;
+    refreshToken?: string;
+    usernameHint?: string;
+  }): Promise<{ success: boolean; message: string; account: PinterestAccount }> => {
+    return http.post<{ success: boolean; message: string; account: PinterestAccount }>(
+      '/integrations/pinterest/connect-token',
+      payload,
+    );
   },
 };

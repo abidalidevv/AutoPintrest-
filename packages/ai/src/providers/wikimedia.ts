@@ -18,7 +18,13 @@ export class WikimediaStockAdapter extends BaseStockAdapter {
   }
 
   async executeSearch(options: StockSearchOptions): Promise<StockPhoto[]> {
-    const query = options.query.trim();
+    // Keep concise search terms so Wikimedia Commons returns clean photography
+    const rawTokens = options.query
+      .replace(/[^\w\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 2 && !/^(how|the|for|and|with|you|your|guide|tips|why|are|avoid|best|try|create)$/i.test(w))
+      .slice(0, 4);
+    const query = (rawTokens.join(' ') || options.query).trim();
     if (!query) return [];
 
     const perPage = Math.min(Math.max(options.perPage || 15, 3), 30);
@@ -30,7 +36,7 @@ export class WikimediaStockAdapter extends BaseStockAdapter {
     url.searchParams.set('gsrnamespace', '6'); // File namespace
     url.searchParams.set('gsrlimit', perPage.toString());
     url.searchParams.set('prop', 'imageinfo');
-    url.searchParams.set('iiprop', 'url|size|extmetadata|dimensions');
+    url.searchParams.set('iiprop', 'url|size|extmetadata|dimensions|mime');
     url.searchParams.set('format', 'json');
     url.searchParams.set('origin', '*');
 
@@ -60,11 +66,28 @@ export class WikimediaStockAdapter extends BaseStockAdapter {
       const info = page.imageinfo?.[0];
       if (!info || !info.url) continue;
 
+      // Skip vector/document/video/diagram files that Sharp cannot cleanly cover-crop or look unappealing
+      const lowerUrl = String(info.url).toLowerCase();
+      const mime = String(info.mime || '').toLowerCase();
+      if (
+        lowerUrl.endsWith('.svg') ||
+        lowerUrl.endsWith('.tif') ||
+        lowerUrl.endsWith('.tiff') ||
+        lowerUrl.endsWith('.pdf') ||
+        mime.includes('svg') ||
+        mime.includes('tiff') ||
+        mime.includes('pdf')
+      ) {
+        continue;
+      }
+      if (/diagram|chart|map|logo|icon|screenshot/i.test(page.title || '')) continue;
+
       const width = info.width || 1000;
       const height = info.height || 1500;
+      if (width < 450 || height < 450) continue;
 
-      // Filter for portrait / vertical preference (height >= width * 0.8)
-      if (width > height * 1.3) continue;
+      // Filter for portrait / near-square vertical preference (height >= width * 0.85)
+      if (width > height * 1.15) continue;
 
       const meta = info.extmetadata || {};
       const author = meta.Artist?.value?.replace(/<[^>]*>?/gm, '').trim() || 'Wikimedia Contributor';

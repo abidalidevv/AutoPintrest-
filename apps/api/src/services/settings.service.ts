@@ -1,8 +1,17 @@
 import { Injectable } from '@nestjs/common';
-import { stockPhotoService, EngineTelemetry } from '@pinpilot/ai';
+import {
+  stockPhotoService,
+  EngineTelemetry,
+  ApiKeyPool,
+  GroqProvider,
+  OpenRouterProvider,
+  CerebrasProvider,
+  GeminiProvider,
+  OpenAIProvider,
+} from '@pinpilot/ai';
 import { loadRootEnv, resolveRootEnvPath } from '@pinpilot/config';
 import { getSharedRedis } from '../common/redis.service.js';
-import { UpdateSettingsDto, TestStockProviderDto } from '../dto/settings.dto.js';
+import { UpdateSettingsDto, TestStockProviderDto, TestAiProviderDto } from '../dto/settings.dto.js';
 import fs from 'node:fs/promises';
 
 export const RUNTIME_SETTINGS_REDIS_KEY = 'pinpilot:runtime_settings';
@@ -17,15 +26,25 @@ export interface ProviderMeta {
   license: string;
 }
 
+export interface AiProviderMeta {
+  provider: string;
+  displayName: string;
+  configured: boolean;
+  keyCount: number;
+  maskedKey: string;
+}
+
 export interface SystemSettingsResponse {
   dryRun: boolean;
   monthlyBudget: number;
   defaultTextProvider: string;
   defaultImageSource: 'auto' | 'stock' | 'ai';
   preferredStockProvider: string;
+  r2PublicUrl: string;
   maxConcurrentRenders: number;
   stockCacheTtlMinutes: number;
   parallelStockSearch: boolean;
+  aiProviders: Record<string, AiProviderMeta>;
   providers: Record<string, ProviderMeta>;
 }
 
@@ -34,9 +53,15 @@ export class SettingsService {
   private runtimeConfig = {
     dryRun: process.env.DRY_RUN_DEFAULT !== 'false',
     monthlyBudget: parseFloat(process.env.MONTHLY_AI_BUDGET_USD || '50.00'),
-    defaultTextProvider: process.env.DEFAULT_TEXT_PROVIDER || 'gemini',
+    defaultTextProvider: process.env.DEFAULT_TEXT_PROVIDER || 'auto',
     defaultImageSource: (process.env.DEFAULT_IMAGE_SOURCE as any) || 'auto',
     preferredStockProvider: (process.env.STOCK_PHOTO_PROVIDER as any) || 'auto',
+    r2PublicUrl: process.env.R2_PUBLIC_URL || 'http://localhost:4000/uploads',
+    groqApiKey: process.env.GROQ_API_KEY || '',
+    cerebrasApiKey: process.env.CEREBRAS_API_KEY || '',
+    openrouterApiKey: process.env.OPENROUTER_API_KEY || '',
+    geminiApiKey: process.env.GEMINI_API_KEY || '',
+    openaiApiKey: process.env.OPENAI_API_KEY || '',
     pexelsApiKey: process.env.PEXELS_API_KEY || '',
     unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY || '',
     pixabayApiKey: process.env.PIXABAY_API_KEY || '',
@@ -52,9 +77,15 @@ export class SettingsService {
     this.runtimeConfig = {
       dryRun: process.env.DRY_RUN_DEFAULT !== 'false',
       monthlyBudget: parseFloat(process.env.MONTHLY_AI_BUDGET_USD || '50.00'),
-      defaultTextProvider: process.env.DEFAULT_TEXT_PROVIDER || 'gemini',
+      defaultTextProvider: process.env.DEFAULT_TEXT_PROVIDER || 'auto',
       defaultImageSource: (process.env.DEFAULT_IMAGE_SOURCE as any) || 'auto',
       preferredStockProvider: (process.env.STOCK_PHOTO_PROVIDER as any) || 'auto',
+      r2PublicUrl: process.env.R2_PUBLIC_URL || 'http://localhost:4000/uploads',
+      groqApiKey: process.env.GROQ_API_KEY || '',
+      cerebrasApiKey: process.env.CEREBRAS_API_KEY || '',
+      openrouterApiKey: process.env.OPENROUTER_API_KEY || '',
+      geminiApiKey: process.env.GEMINI_API_KEY || '',
+      openaiApiKey: process.env.OPENAI_API_KEY || '',
       pexelsApiKey: process.env.PEXELS_API_KEY || '',
       unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY || '',
       pixabayApiKey: process.env.PIXABAY_API_KEY || '',
@@ -79,9 +110,19 @@ export class SettingsService {
   }
 
   private mask(key: string): string {
-    if (!key || key.trim().length === 0) return '';
-    if (key.length <= 6) return '••••••';
-    return `${key.slice(0, 3)}••••${key.slice(-3)}`;
+    const pool = new ApiKeyPool(key);
+    return pool.maskedSummary;
+  }
+
+  private buildAiMeta(provider: string, displayName: string, rawKey: string): AiProviderMeta {
+    const pool = new ApiKeyPool(rawKey);
+    return {
+      provider,
+      displayName,
+      configured: pool.hasKeys,
+      keyCount: pool.count,
+      maskedKey: pool.maskedSummary,
+    };
   }
 
   getSettings(): SystemSettingsResponse {
@@ -91,9 +132,17 @@ export class SettingsService {
       defaultTextProvider: this.runtimeConfig.defaultTextProvider,
       defaultImageSource: this.runtimeConfig.defaultImageSource,
       preferredStockProvider: this.runtimeConfig.preferredStockProvider,
+      r2PublicUrl: this.runtimeConfig.r2PublicUrl,
       maxConcurrentRenders: this.runtimeConfig.maxConcurrentRenders,
       stockCacheTtlMinutes: this.runtimeConfig.stockCacheTtlMinutes,
       parallelStockSearch: this.runtimeConfig.parallelStockSearch,
+      aiProviders: {
+        groq: this.buildAiMeta('groq', 'Groq Cloud (Fast Pool)', this.runtimeConfig.groqApiKey),
+        cerebras: this.buildAiMeta('cerebras', 'Cerebras Inference', this.runtimeConfig.cerebrasApiKey),
+        openrouter: this.buildAiMeta('openrouter', 'OpenRouter (:free / All Models)', this.runtimeConfig.openrouterApiKey),
+        gemini: this.buildAiMeta('gemini', 'Google Gemini (AI Studio)', this.runtimeConfig.geminiApiKey),
+        openai: this.buildAiMeta('openai', 'OpenAI API', this.runtimeConfig.openaiApiKey),
+      },
       providers: {
         pexels: {
           source: 'pexels',
@@ -148,6 +197,24 @@ export class SettingsService {
           rateLimit: '1,000 requests / hour',
           monthlyQuota: 'Freepik Commercial',
           license: 'Freepik License',
+        },
+        openverse: {
+          source: 'openverse',
+          displayName: 'Openverse Commons',
+          configured: true,
+          maskedKey: 'No Key Required (Public API)',
+          rateLimit: '1,000 requests / hour',
+          monthlyQuota: '600M+ CC/PD Assets',
+          license: 'Creative Commons / CC0',
+        },
+        nasa: {
+          source: 'nasa',
+          displayName: 'NASA Image Library',
+          configured: true,
+          maskedKey: 'No Key Required (Public API)',
+          rateLimit: '1,000 requests / hour',
+          monthlyQuota: 'Unlimited Space/Science Media',
+          license: 'Public Domain (NASA)',
         },
         curated: {
           source: 'curated',
@@ -232,6 +299,36 @@ export class SettingsService {
       process.env.FREEPIK_API_KEY = dto.freepikApiKey.trim();
     }
 
+    if (dto.r2PublicUrl !== undefined) {
+      this.runtimeConfig.r2PublicUrl = dto.r2PublicUrl.trim();
+      process.env.R2_PUBLIC_URL = dto.r2PublicUrl.trim();
+    }
+
+    if (dto.groqApiKey !== undefined) {
+      this.runtimeConfig.groqApiKey = dto.groqApiKey.trim();
+      process.env.GROQ_API_KEY = dto.groqApiKey.trim();
+    }
+
+    if (dto.cerebrasApiKey !== undefined) {
+      this.runtimeConfig.cerebrasApiKey = dto.cerebrasApiKey.trim();
+      process.env.CEREBRAS_API_KEY = dto.cerebrasApiKey.trim();
+    }
+
+    if (dto.openrouterApiKey !== undefined) {
+      this.runtimeConfig.openrouterApiKey = dto.openrouterApiKey.trim();
+      process.env.OPENROUTER_API_KEY = dto.openrouterApiKey.trim();
+    }
+
+    if (dto.geminiApiKey !== undefined) {
+      this.runtimeConfig.geminiApiKey = dto.geminiApiKey.trim();
+      process.env.GEMINI_API_KEY = dto.geminiApiKey.trim();
+    }
+
+    if (dto.openaiApiKey !== undefined) {
+      this.runtimeConfig.openaiApiKey = dto.openaiApiKey.trim();
+      process.env.OPENAI_API_KEY = dto.openaiApiKey.trim();
+    }
+
     // Update stock photo service credentials
     stockPhotoService.updateCredentials({
       pexelsApiKey: this.runtimeConfig.pexelsApiKey,
@@ -282,6 +379,73 @@ export class SettingsService {
     return await stockPhotoService.testProviderKey(dto.provider as any, key, dto.query || 'living room');
   }
 
+  async testAiProvider(dto: TestAiProviderDto): Promise<{
+    success: boolean;
+    provider: string;
+    model?: string;
+    latencyMs: number;
+    sample?: string;
+    error?: string;
+  }> {
+    const start = Date.now();
+    const rawKey =
+      dto.apiKey !== undefined && dto.apiKey.trim().length > 0
+        ? dto.apiKey.trim()
+        : dto.provider === 'groq'
+          ? this.runtimeConfig.groqApiKey
+          : dto.provider === 'cerebras'
+            ? this.runtimeConfig.cerebrasApiKey
+            : dto.provider === 'openrouter'
+              ? this.runtimeConfig.openrouterApiKey
+              : dto.provider === 'gemini'
+                ? this.runtimeConfig.geminiApiKey
+                : this.runtimeConfig.openaiApiKey;
+
+    if (!rawKey || !rawKey.trim()) {
+      return {
+        success: false,
+        provider: dto.provider,
+        latencyMs: 0,
+        error: `No API key configured for ${dto.provider}.`,
+      };
+    }
+
+    try {
+      const adapter =
+        dto.provider === 'groq'
+          ? new GroqProvider(rawKey)
+          : dto.provider === 'cerebras'
+            ? new CerebrasProvider(rawKey)
+            : dto.provider === 'openrouter'
+              ? new OpenRouterProvider(rawKey)
+              : dto.provider === 'gemini'
+                ? new GeminiProvider(rawKey)
+                : new OpenAIProvider(rawKey);
+
+      const res = await adapter.generateText({
+        systemPrompt: 'Reply concisely in 2 words.',
+        userPrompt: 'Say: Connection OK',
+        maxTokens: 20,
+        temperature: 0.1,
+      });
+
+      return {
+        success: true,
+        provider: res.provider,
+        model: res.model,
+        latencyMs: Date.now() - start,
+        sample: res.text.trim().slice(0, 60) || 'OK',
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        provider: dto.provider,
+        latencyMs: Date.now() - start,
+        error: err?.message || 'AI connection failed',
+      };
+    }
+  }
+
   private async persistToEnv(): Promise<void> {
     try {
       const envPath = resolveRootEnvPath();
@@ -297,6 +461,13 @@ export class SettingsService {
         }
       };
 
+      setVar('DEFAULT_TEXT_PROVIDER', this.runtimeConfig.defaultTextProvider);
+      setVar('GROQ_API_KEY', this.runtimeConfig.groqApiKey);
+      setVar('CEREBRAS_API_KEY', this.runtimeConfig.cerebrasApiKey);
+      setVar('OPENROUTER_API_KEY', this.runtimeConfig.openrouterApiKey);
+      setVar('GEMINI_API_KEY', this.runtimeConfig.geminiApiKey);
+      setVar('OPENAI_API_KEY', this.runtimeConfig.openaiApiKey);
+      setVar('R2_PUBLIC_URL', this.runtimeConfig.r2PublicUrl);
       setVar('PEXELS_API_KEY', this.runtimeConfig.pexelsApiKey);
       setVar('UNSPLASH_ACCESS_KEY', this.runtimeConfig.unsplashAccessKey);
       setVar('PIXABAY_API_KEY', this.runtimeConfig.pixabayApiKey);

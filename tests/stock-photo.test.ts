@@ -304,7 +304,7 @@ describe('7-Provider Unified Stock Photography Engine & Telemetry', () => {
       const telemetry = service.getTelemetry();
       expect(telemetry.totalPinsRendered).toBe(2);
       expect(telemetry.avgRenderLatencyMs).toBe(500);
-      expect(telemetry.providers.length).toBe(7);
+      expect(telemetry.providers.length).toBe(9);
 
       const wikimediaStats = telemetry.providers.find((p) => p.source === 'wikimedia');
       expect(wikimediaStats).toBeDefined();

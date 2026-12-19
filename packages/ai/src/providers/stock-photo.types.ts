@@ -2,6 +2,8 @@ export type StockPhotoSource =
   | 'pexels'
   | 'unsplash'
   | 'pixabay'
+  | 'openverse'
+  | 'nasa'
   | 'wikimedia'
   | 'flickr'
   | 'freepik'

@@ -1,6 +1,7 @@
 export interface TextGenerationInput {
   systemPrompt: string;
   userPrompt: string;
+  model?: string;
   temperature?: number;
   maxTokens?: number;
 }

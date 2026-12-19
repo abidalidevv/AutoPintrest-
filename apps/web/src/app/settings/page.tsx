@@ -28,9 +28,10 @@ import {
   Sliders,
 } from 'lucide-react';
 import { useExportPack, useSettings, useUpdateSettings, useTestStockProvider, useEngineTelemetry } from '@/hooks';
+import { settingsApi } from '@/lib/api/settings.api';
 
 export default function SettingsPage() {
-  const { data: serverSettings, isLoading: isLoadingSettings } = useSettings();
+  const { data: serverSettings, isLoading: isLoadingSettings, refetch: refetchSettings } = useSettings();
   const { data: telemetry, isLoading: isLoadingTelemetry, refetch: refetchTelemetry } = useEngineTelemetry(5000);
   const updateSettingsMutation = useUpdateSettings();
   const testStockMutation = useTestStockProvider();
@@ -38,7 +39,7 @@ export default function SettingsPage() {
 
   const [dryRun, setDryRun] = useState(true);
   const [monthlyBudget, setMonthlyBudget] = useState('50.00');
-  const [textProvider, setTextProvider] = useState('gemini');
+  const [textProvider, setTextProvider] = useState('auto');
   const [imageSource, setImageSource] = useState<'auto' | 'stock' | 'ai'>('auto');
   const [preferredStock, setPreferredStock] = useState('auto');
   const [maxConcurrentRenders, setMaxConcurrentRenders] = useState(3);
@@ -59,9 +60,19 @@ export default function SettingsPage() {
   const [showFlickrKey, setShowFlickrKey] = useState(false);
   const [showFreepikKey, setShowFreepikKey] = useState(false);
 
+  // Multi-Key AI Text Provider Pools + Cloudflare R2 Public URL
+  const [groqApiKey, setGroqApiKey] = useState('');
+  const [cerebrasApiKey, setCerebrasApiKey] = useState('');
+  const [openrouterApiKey, setOpenrouterApiKey] = useState('');
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [openaiApiKey, setOpenaiApiKey] = useState('');
+  const [r2PublicUrl, setR2PublicUrl] = useState('');
+  const [testingAiProvider, setTestingAiProvider] = useState<string | null>(null);
+  const [aiTestStatus, setAiTestStatus] = useState<Record<string, { ok: boolean; msg: string }>>({});
+
   // Live Test Tool State
   const [testProvider, setTestProvider] = useState<
-    'pexels' | 'unsplash' | 'pixabay' | 'wikimedia' | 'flickr' | 'freepik' | 'curated'
+    'pexels' | 'unsplash' | 'pixabay' | 'wikimedia' | 'flickr' | 'freepik' | 'openverse' | 'nasa' | 'curated'
   >('pexels');
   const [testQuery, setTestQuery] = useState('living room');
   const [testResult, setTestResult] = useState<any | null>(null);
@@ -74,9 +85,12 @@ export default function SettingsPage() {
     if (serverSettings) {
       setDryRun(serverSettings.dryRun);
       setMonthlyBudget(serverSettings.monthlyBudget.toString());
-      setTextProvider(serverSettings.defaultTextProvider || 'gemini');
+      setTextProvider(serverSettings.defaultTextProvider || 'auto');
       setImageSource(serverSettings.defaultImageSource || 'auto');
       setPreferredStock(serverSettings.preferredStockProvider || 'auto');
+      if (serverSettings.r2PublicUrl !== undefined) {
+        setR2PublicUrl(serverSettings.r2PublicUrl || '');
+      }
       if (serverSettings.maxConcurrentRenders !== undefined) {
         setMaxConcurrentRenders(serverSettings.maxConcurrentRenders);
       }
@@ -113,6 +127,12 @@ export default function SettingsPage() {
       if (pixabayKey.trim()) payload.pixabayApiKey = pixabayKey.trim();
       if (flickrKey.trim()) payload.flickrApiKey = flickrKey.trim();
       if (freepikKey.trim()) payload.freepikApiKey = freepikKey.trim();
+      if (groqApiKey.trim()) payload.groqApiKey = groqApiKey.trim();
+      if (cerebrasApiKey.trim()) payload.cerebrasApiKey = cerebrasApiKey.trim();
+      if (openrouterApiKey.trim()) payload.openrouterApiKey = openrouterApiKey.trim();
+      if (geminiApiKey.trim()) payload.geminiApiKey = geminiApiKey.trim();
+      if (openaiApiKey.trim()) payload.openaiApiKey = openaiApiKey.trim();
+      if (r2PublicUrl.trim()) payload.r2PublicUrl = r2PublicUrl.trim();
 
       await updateSettingsMutation.mutateAsync(payload);
       setPexelsKey('');
@@ -120,10 +140,49 @@ export default function SettingsPage() {
       setPixabayKey('');
       setFlickrKey('');
       setFreepikKey('');
-      showToast('All system, stock provider & concurrency settings saved.');
+      setGroqApiKey('');
+      setCerebrasApiKey('');
+      setOpenrouterApiKey('');
+      setGeminiApiKey('');
+      setOpenaiApiKey('');
+      showToast('All system, AI pool, stock provider & R2 settings saved.');
+      refetchSettings();
       refetchTelemetry();
     } catch (err: any) {
       showToast(`Save failed: ${err?.message || 'Unknown error'}`, 'error');
+    }
+  };
+
+  const handleTestAiProvider = async (
+    provider: 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai',
+    customKey: string,
+  ) => {
+    setTestingAiProvider(provider);
+    try {
+      const res = await settingsApi.testAiProvider({
+        provider,
+        apiKey: customKey.trim() || undefined,
+      });
+      setAiTestStatus((prev) => ({
+        ...prev,
+        [provider]: {
+          ok: res.success,
+          msg: res.success ? `OK (${res.latencyMs}ms)` : res.error || 'Failed',
+        },
+      }));
+      if (res.success) {
+        showToast(`${provider.toUpperCase()} verified (${res.latencyMs}ms)!`);
+      } else {
+        showToast(`${provider.toUpperCase()}: ${res.error || 'Test failed'}`, 'error');
+      }
+    } catch (err: any) {
+      setAiTestStatus((prev) => ({
+        ...prev,
+        [provider]: { ok: false, msg: err?.message || 'Network error' },
+      }));
+      showToast(`${provider.toUpperCase()} test failed`, 'error');
+    } finally {
+      setTestingAiProvider(null);
     }
   };
 
@@ -695,6 +754,8 @@ export default function SettingsPage() {
                 <option value="unsplash">Unsplash API</option>
                 <option value="pixabay">Pixabay API</option>
                 <option value="wikimedia">Wikimedia Commons (Public)</option>
+                <option value="openverse">Openverse CC (Zero Key Free)</option>
+                <option value="nasa">NASA Image Library (Zero Key Free)</option>
                 <option value="flickr">Flickr Creative Commons</option>
                 <option value="freepik">Freepik API</option>
                 <option value="curated">Curated Offline Fallback Pool</option>
@@ -829,12 +890,19 @@ export default function SettingsPage() {
       </div>
 
       {/* CARD: AI PROVIDER & BUDGET CONTROLS */}
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <DollarSign className="h-5 w-5 text-emerald-600" /> AI Provider &amp; Cost Control
-        </h2>
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-5">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <DollarSign className="h-5 w-5 text-emerald-600" /> Multi-Key AI Text Pools &amp; Cloud Hosting
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Paste 1 or multiple API keys separated by commas to auto-split traffic, avoid 429 limits, and enable zero-cost failover.
+            </p>
+          </div>
+        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div>
             <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
               Default Text &amp; Concept AI Provider
@@ -844,7 +912,11 @@ export default function SettingsPage() {
               onChange={(e) => setTextProvider(e.target.value)}
               className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950 dark:text-white outline-none"
             >
-              <option value="gemini">Google Gemini (Recommended - 1.5 Flash)</option>
+              <option value="auto">Auto Multi-Provider Failover (Recommended)</option>
+              <option value="groq">Groq Ultra-Fast Free Pool</option>
+              <option value="cerebras">Cerebras Fast Inference Pool</option>
+              <option value="openrouter">OpenRouter Free Pool</option>
+              <option value="gemini">Google Gemini Pool</option>
               <option value="openai">OpenAI (GPT-4o / GPT-4o-mini)</option>
             </select>
           </div>
@@ -860,6 +932,69 @@ export default function SettingsPage() {
               className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950 dark:text-white outline-none"
             />
           </div>
+
+          <div>
+            <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+              Cloudflare R2 Public HTTPS Base URL
+            </label>
+            <input
+              type="url"
+              placeholder="https://pub-xxxx.r2.dev"
+              value={r2PublicUrl}
+              onChange={(e) => setR2PublicUrl(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950 dark:text-white outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Multi-Key AI Provider Pool Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+          {[
+            { id: 'groq' as const, label: 'Groq API Pool', val: groqApiKey, set: setGroqApiKey, ph: 'gsk_...,gsk_...' },
+            { id: 'cerebras' as const, label: 'Cerebras API Pool', val: cerebrasApiKey, set: setCerebrasApiKey, ph: 'csk-...' },
+            { id: 'openrouter' as const, label: 'OpenRouter API Pool', val: openrouterApiKey, set: setOpenrouterApiKey, ph: 'sk-or-v1-...' },
+            { id: 'gemini' as const, label: 'Gemini API Pool', val: geminiApiKey, set: setGeminiApiKey, ph: 'AIza...' },
+            { id: 'openai' as const, label: 'OpenAI API Pool', val: openaiApiKey, set: setOpenaiApiKey, ph: 'sk-...' },
+          ].map((item) => {
+            const meta = serverSettings?.aiProviders?.[item.id];
+            const testInfo = aiTestStatus[item.id];
+            return (
+              <div key={item.id} className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900 dark:text-white">{item.label}</span>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                      meta?.configured
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                        : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {meta?.configured ? `${meta.keyCount} key(s)` : 'Not Set'}
+                  </span>
+                </div>
+                <input
+                  type="password"
+                  placeholder={meta?.configured ? meta.maskedKey : `Comma-separated keys (${item.ph})`}
+                  value={item.val}
+                  onChange={(e) => item.set(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs outline-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-[10px] font-medium ${testInfo ? (testInfo.ok ? 'text-emerald-600' : 'text-rose-600') : 'text-slate-400'}`}>
+                    {testInfo ? testInfo.msg : meta?.configured ? 'Configured' : 'Optional'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleTestAiProvider(item.id, item.val)}
+                    disabled={testingAiProvider === item.id}
+                    className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-700 text-white dark:bg-slate-800 dark:hover:bg-slate-700 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {testingAiProvider === item.id ? 'Testing...' : 'Test Key'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300 text-xs">

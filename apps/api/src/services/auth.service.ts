@@ -61,6 +61,11 @@ export class AuthService {
           },
         });
         this.logger.log('Seeded owner@pinpilot.local into PostgreSQL.');
+      } else if (existingOwner.email === 'owner@pinpilot.local' && existingOwner.fullName === 'Alex Vance (Site Owner)') {
+        await this.prisma.user.update({
+          where: { id: existingOwner.id },
+          data: { fullName: DEMO_USER.fullName },
+        });
       } else if (existingOwner.email !== 'owner@pinpilot.local') {
         const hash = await this.hashPassword('OwnerSecret2026!');
         await this.prisma.user.upsert({

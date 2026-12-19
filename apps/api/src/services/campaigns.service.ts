@@ -234,12 +234,19 @@ export class CampaignsService {
   async generateBatch(campaignId: string, dto: GenerateBatchDto, userId: string) {
     const campaign = await this.findById(campaignId, userId);
 
-    const resolvedProvider = (dto.provider || process.env.DEFAULT_TEXT_PROVIDER || 'gemini') as 'openai' | 'gemini';
-    let articleContext: { id: string; title: string; canonicalUrl: string; tags: string[] } | null = null;
+    const resolvedProvider = (dto.provider || process.env.DEFAULT_TEXT_PROVIDER || 'auto') as any;
+    let articleContext: {
+      id: string;
+      title: string;
+      canonicalUrl: string;
+      tags: string[];
+      websiteId: string;
+      websiteName?: string;
+    } | null = null;
     if (dto.articleId) {
       const article = await this.prisma.article.findUnique({
         where: { id: dto.articleId },
-        include: { website: { select: { userId: true } } },
+        include: { website: { select: { id: true, name: true, userId: true } } },
       });
       if (!article || article.website.userId !== userId) {
         throw new ForbiddenException('Access denied: Selected article does not belong to your account.');
@@ -249,6 +256,8 @@ export class CampaignsService {
         title: article.title,
         canonicalUrl: article.canonicalUrl,
         tags: article.tags || [],
+        websiteId: article.website.id,
+        websiteName: article.website.name,
       };
     }
 
@@ -266,7 +275,14 @@ export class CampaignsService {
       ? dto.targetKeywords
       : articleContext?.tags?.length
         ? articleContext.tags
-        : (campaign.targetKeywords || []);
+        : (campaign.websiteId === articleContext?.websiteId ? campaign.targetKeywords || [] : []);
+
+    const effectiveBrandName =
+      articleContext?.websiteName || (campaign as any).website?.name || undefined;
+    const effectiveNicheName =
+      articleContext && articleContext.websiteId !== campaign.websiteId
+        ? articleContext.websiteName || 'Blog Guide'
+        : (campaign as any).niche?.name || (campaign as any).nicheName || 'General';
 
     // 1. Create GenerationBatch record in PostgreSQL
     const batch = await this.prisma.generationBatch.create({
@@ -292,11 +308,11 @@ export class CampaignsService {
         userId,
         articleId: articleContext?.id,
         topicBrief,
-        nicheName: (campaign as any).niche?.name || (campaign as any).nicheName || 'General',
+        nicheName: effectiveNicheName,
         targetAudience: campaign.audienceInstructions || undefined,
         targetKeywords,
         destinationUrl,
-        brandName: (campaign as any).website?.name || undefined,
+        brandName: effectiveBrandName,
         brandColors: campaign.brandColors,
         brandLogoUrl: campaign.brandLogoUrl || undefined,
         visualStyle: campaign.visualStyle || undefined,

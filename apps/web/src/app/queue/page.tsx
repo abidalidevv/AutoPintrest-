@@ -26,6 +26,7 @@ import {
 } from '@/hooks';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 import { resolveAssetUrl } from '@/lib/api-client';
+import { publishingApi } from '@/lib/api/publishing.api';
 
 export default function QueuePage() {
   const { data: queueRes, isLoading, error, refetch } = usePublishingQueue();
@@ -37,6 +38,7 @@ export default function QueuePage() {
 
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [activePinId, setActivePinId] = useState<string | null>(null);
+  const [runningAutopilot, setRunningAutopilot] = useState(false);
 
   const queue = queueRes?.data ?? [];
   const isPausedAll = queueRes?.isPausedAll ?? false;
@@ -101,6 +103,20 @@ export default function QueuePage() {
     }
   };
 
+  const handleRunAutopilot = async () => {
+    setRunningAutopilot(true);
+    try {
+      const res = await publishingApi.runAutopilot();
+      setActionFeedback(res.message);
+      refetch();
+      setTimeout(() => setActionFeedback(null), 5000);
+    } catch (err: any) {
+      alert(`Autopilot run failed: ${err?.message}`);
+    } finally {
+      setRunningAutopilot(false);
+    }
+  };
+
   if (isLoading) {
     return <LoadingState message="Fetching worker execution queue from database..." />;
   }
@@ -143,7 +159,16 @@ export default function QueuePage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleRunAutopilot}
+            disabled={runningAutopilot}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-xs font-semibold text-white shadow-sm cursor-pointer disabled:opacity-50"
+          >
+            <Sparkles className="h-4 w-4" />
+            {runningAutopilot ? 'Scheduling...' : 'Run Autopilot Round-Robin'}
+          </button>
+
           <button
             onClick={handleExportPack}
             disabled={exportPackMutation.isPending || queue.length === 0}

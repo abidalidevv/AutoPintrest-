@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException 
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
 import { CreateNicheDto, UpdateNicheDto } from '../dto/niche.dto.js';
+import { GroqProvider, CerebrasProvider, OpenRouterProvider, GeminiProvider, OpenAIProvider } from '@pinpilot/ai';
 
 @Injectable()
 export class NichesService {
@@ -163,5 +164,81 @@ export class NichesService {
     });
 
     return { success: true, message: `Niche '${id}' deleted successfully.` };
+  }
+
+  /**
+   * Auto-generates Niche metadata (name, description, audience, keywords, board) from a user's website/articles
+   * using any configured AI key pool with deterministic offline fallback.
+   */
+  async autoFill(userId: string, websiteId?: string, topicHint?: string) {
+    const website = websiteId
+      ? await this.prisma.website.findFirst({ where: { id: websiteId, userId }, include: { articles: { take: 8, orderBy: { createdAt: 'desc' } } } })
+      : await this.prisma.website.findFirst({ where: { userId }, include: { articles: { take: 8, orderBy: { createdAt: 'desc' } } }, orderBy: { createdAt: 'desc' } });
+
+    const sampleTitles = (website?.articles || []).map((a) => a.title).filter(Boolean);
+    const contextText = [
+      website ? `Website: ${website.name} (${website.domain})` : '',
+      topicHint ? `Topic Hint: ${topicHint}` : '',
+      sampleTitles.length ? `Recent Articles:\n- ${sampleTitles.join('\n- ')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const providers = [
+      { key: process.env.GROQ_API_KEY, make: () => new GroqProvider() },
+      { key: process.env.CEREBRAS_API_KEY, make: () => new CerebrasProvider() },
+      { key: process.env.OPENROUTER_API_KEY, make: () => new OpenRouterProvider() },
+      { key: process.env.GEMINI_API_KEY, make: () => new GeminiProvider() },
+      { key: process.env.OPENAI_API_KEY, make: () => new OpenAIProvider() },
+    ].filter((p) => (p.key || '').trim().length > 0);
+
+    for (const entry of providers) {
+      try {
+        const ai = entry.make();
+        const res = await ai.generateStructured<{
+          name: string;
+          description: string;
+          targetAudience: string;
+          keywords: string[];
+          suggestedBoardName: string;
+        }>({
+          systemPrompt: 'You are a Pinterest SEO strategist. Generate concise niche metadata in valid JSON.',
+          userPrompt: `Analyze this website context and generate Pinterest Niche fields:\n${contextText || 'General Lifestyle & Blog'}`,
+          schemaDescription: '{ "name": string, "description": string, "targetAudience": string, "keywords": string[6], "suggestedBoardName": string }',
+          validator: (raw: any) => ({
+            name: String(raw?.name || website?.name || topicHint || 'Blog Niche').trim(),
+            description: String(raw?.description || `Helpful tips and practical guides for ${website?.name || topicHint || 'readers'}.`).trim(),
+            targetAudience: String(raw?.targetAudience || 'Engaged Pinterest readers looking for practical guides and inspiration').trim(),
+            keywords: Array.isArray(raw?.keywords) ? raw.keywords.map(String).slice(0, 8) : [],
+            suggestedBoardName: String(raw?.suggestedBoardName || `${website?.name || 'Featured'} Tips & Guides`).trim(),
+          }),
+        });
+        if (res.data?.name && res.data.keywords.length > 0) {
+          return { ...res.data, providerUsed: res.usage.provider };
+        }
+      } catch {
+        // Cascade cleanly to next provider or deterministic fallback
+      }
+    }
+
+    // Deterministic offline fallback from website name & article headings
+    const words = `${website?.name || ''} ${topicHint || ''} ${sampleTitles.join(' ')}`
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 3 && !/^(how|your|with|from|that|this|what|guide|tips|small|space|make|easy|best|online|http|https)$/i.test(w));
+    const uniqueKw = [...new Set(words)].slice(0, 6);
+    const label = website?.name || topicHint || 'Evergreen Blog Tips';
+
+    return {
+      name: `${label} & Practical Guides`,
+      description: sampleTitles.length
+        ? `Curated how-to guides and inspiration covering ${sampleTitles[0]}.`
+        : `High-value visual guides and tutorials for ${label}.`,
+      targetAudience: `Home & lifestyle enthusiasts interested in ${uniqueKw.slice(0, 3).join(', ') || label}`,
+      keywords: uniqueKw.length > 0 ? uniqueKw : [label.toLowerCase(), 'tips', 'how to guide', 'checklist'],
+      suggestedBoardName: `${label} Ideas & Guides`,
+      providerUsed: 'offline-analyzer',
+    };
   }
 }

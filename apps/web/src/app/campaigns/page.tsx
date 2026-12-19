@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Megaphone, Plus, PauseCircle, PlayCircle, Trash2, CheckCircle2, Loader2, Sparkles, Layers } from 'lucide-react';
+import { Megaphone, Plus, PauseCircle, PlayCircle, Trash2, CheckCircle2, Loader2, Sparkles, Layers, Copy } from 'lucide-react';
 import {
   useCampaigns,
   useCreateCampaign,
@@ -13,6 +13,7 @@ import {
   useNiches,
 } from '@/hooks';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
+import { UrlStatusPill } from '@/components/UrlStatusPill';
 import { ApprovalMode } from '@/lib/api/campaigns.api';
 
 export default function CampaignsPage() {
@@ -47,7 +48,7 @@ export default function CampaignsPage() {
   // Generate batch modal state
   const [batchCount, setBatchCount] = useState(50);
   const [batchBrief, setBatchBrief] = useState('');
-  const [batchProvider, setBatchProvider] = useState<'openai' | 'gemini'>('openai');
+  const [batchProvider, setBatchProvider] = useState<'auto' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini'>('auto');
 
   const campaigns = campaignsRes?.data ?? [];
   const websites = websitesRes?.data ?? [];
@@ -253,6 +254,18 @@ export default function CampaignsPage() {
               <div className="flex items-center gap-3 shrink-0">
                 <button
                   onClick={() => {
+                    const url = `${window.location.origin}/api/v1/feeds/pinterest/${camp.id}.xml`;
+                    navigator.clipboard?.writeText(url);
+                    setFeedbackMessage(`Copied RSS Auto-Publish Feed for '${camp.name}'!`);
+                    setTimeout(() => setFeedbackMessage(null), 3500);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 cursor-pointer"
+                  title="Copy Campaign RSS Auto-Publish Feed"
+                >
+                  <Copy className="h-3.5 w-3.5" /> RSS
+                </button>
+                <button
+                  onClick={() => {
                     setMonitorCampaignId(camp.id);
                     setFeedbackMessage(`Viewing live generation batches for '${camp.name}'.`);
                     setTimeout(() => setFeedbackMessage(null), 3000);
@@ -407,29 +420,28 @@ export default function CampaignsPage() {
 
               <div>
                 <label className="block font-semibold mb-1">AI Provider Engine</label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setBatchProvider('openai')}
-                    className={`py-2 px-3 rounded-lg border text-xs font-semibold text-left cursor-pointer ${
-                      batchProvider === 'openai'
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'
-                        : 'border-slate-200 dark:border-slate-800'
-                    }`}
-                  >
-                    OpenAI (GPT-4o-mini)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBatchProvider('gemini')}
-                    className={`py-2 px-3 rounded-lg border text-xs font-semibold text-left cursor-pointer ${
-                      batchProvider === 'gemini'
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'
-                        : 'border-slate-200 dark:border-slate-800'
-                    }`}
-                  >
-                    Google Gemini (Flash)
-                  </button>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {[
+                    { id: 'auto' as const, name: 'Auto Failover (Recommended)' },
+                    { id: 'groq' as const, name: 'Groq Pool' },
+                    { id: 'cerebras' as const, name: 'Cerebras Pool' },
+                    { id: 'openrouter' as const, name: 'OpenRouter Pool' },
+                    { id: 'gemini' as const, name: 'Google Gemini' },
+                    { id: 'openai' as const, name: 'OpenAI GPT-4o-mini' },
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setBatchProvider(item.id)}
+                      className={`py-2 px-3 rounded-lg border text-xs font-semibold text-left cursor-pointer ${
+                        batchProvider === item.id
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      {item.name}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -485,7 +497,10 @@ export default function CampaignsPage() {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">Destination Website URL (Outbound Target Link)</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="font-semibold">Destination Website URL (Outbound Target Link)</label>
+                  <UrlStatusPill url={destinationUrl} />
+                </div>
                 <input
                   type="url"
                   placeholder="https://mybakingbrand.com/sourdough-guide"
@@ -533,6 +548,33 @@ export default function CampaignsPage() {
                   onChange={(e) => setTargetKeywords(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-blue-500"
                 />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Approval Workflow</label>
+                  <select
+                    value={approvalMode}
+                    onChange={(e) => setApprovalMode(e.target.value as ApprovalMode)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-blue-500"
+                  >
+                    <option value="MANUAL_REVIEW">Mode A: Manual Review (Safest)</option>
+                    <option value="QUALITY_GATED">Mode B: Quality-Gated Drafts</option>
+                    <option value="FULL_WORKFLOW">Mode C: Zero-Manual 24/7 Autopilot</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Daily Pin Cap / Account</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={dailyPinBudget}
+                    onChange={(e) => setDailyPinBudget(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-blue-500"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

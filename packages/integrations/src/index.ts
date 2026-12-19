@@ -9,3 +9,4 @@ export * from './rate-limiter.js';
 export * from './scheduler.js';
 export * from './publisher.js';
 export * from './reconciler.js';
+export * from './autopilot-planner.js';

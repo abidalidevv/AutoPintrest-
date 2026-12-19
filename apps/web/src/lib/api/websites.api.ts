@@ -42,6 +42,14 @@ export interface UpdateWebsiteInput {
   isActive?: boolean;
 }
 
+export interface ProbeUrlResult {
+  ok: boolean;
+  state: 'ok' | 'warning' | 'failed';
+  statusCode?: number;
+  latencyMs: number;
+  message: string;
+}
+
 export interface WebsiteListResponse {
   data: Website[];
   total: number;
@@ -80,5 +88,31 @@ export const websitesApi = {
       `/websites/${id}/import-url`,
       { url },
     );
+  },
+
+  probeUrl: async (url: string): Promise<ProbeUrlResult> => {
+    return http.post<ProbeUrlResult>('/websites/probe-url', { url });
+  },
+
+  autoDetect: async (url: string): Promise<{
+    name: string;
+    domain: string;
+    baseUrl: string;
+    feedUrl: string;
+    sitemapUrl: string;
+    wpRestUrl: string;
+    detected: boolean;
+  }> => {
+    return http.post('/websites/auto-detect', { url });
+  },
+
+  bulkImport: async (urls: string[], scrapeFrequencyMinutes = 60): Promise<{
+    total: number;
+    createdCount: number;
+    skippedCount: number;
+    failedCount: number;
+    results: Array<{ url: string; domain?: string; status: string; reason?: string }>;
+  }> => {
+    return http.post('/websites/bulk-import', { urls, scrapeFrequencyMinutes });
   },
 };

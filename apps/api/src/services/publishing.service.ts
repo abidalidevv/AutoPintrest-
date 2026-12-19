@@ -11,8 +11,8 @@ import { getSharedQueue, getSharedRedis, getRedisConnectionConfig } from '../com
 import { AuditService } from './audit.service.js';
 import { PinPublisherService } from './pin-publisher.service.js';
 import { SchedulePinsDto, PublishingQueryDto } from '../dto/publishing.dto.js';
-import { PinStatus, JobStatus } from '@pinpilot/database';
-import { generateExportPack, ExportPinItem } from '@pinpilot/integrations';
+import { PinStatus, JobStatus, ApprovalMode } from '@pinpilot/database';
+import { generateExportPack, ExportPinItem, planAutopilotRoundRobin } from '@pinpilot/integrations';
 
 export const PUBLISHING_QUEUE_NAME = 'pin-publishing';
 export const PUBLISHING_PAUSED_REDIS_KEY = 'pinpilot:publishing_paused';
@@ -536,6 +536,183 @@ export class PublishingService {
       totalItems: pack.totalItems,
       csvContent: pack.csvContent,
       jsonManifest: pack.jsonManifest,
+    };
+  }
+
+  /**
+   * Randomized Multi-Domain Round-Robin 24h Delayed Autopilot Scheduler.
+   * Gathers unscheduled APPROVED creatives in FULL_WORKFLOW campaigns, interleaves domains,
+   * and distributes dispatches across connected Pinterest accounts within safe daily caps.
+   */
+  async runAutopilotDispatch(userId?: string) {
+    if (await this.readPauseStateFromRedis()) {
+      return {
+        success: true,
+        scheduledCount: 0,
+        skippedDueToCap: 0,
+        skippedDueTo24hCooldown: 0,
+        message: 'Publishing is currently paused globally.',
+      };
+    }
+
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const accounts = await this.prisma.pinterestAccount.findMany({
+      where: {
+        isActive: true,
+        ...(userId ? { userId } : {}),
+      },
+      include: {
+        boards: { where: { isSyncActive: true }, orderBy: { createdAt: 'asc' } },
+        pins: {
+          where: { createdAt: { gte: since24h }, status: { not: PinStatus.CANCELLED } },
+          include: { creative: { select: { destinationUrl: true } } },
+        },
+      },
+    });
+
+    const usableAccounts = accounts.filter((a) => a.boards.length > 0);
+    if (usableAccounts.length === 0) {
+      return {
+        success: true,
+        scheduledCount: 0,
+        skippedDueToCap: 0,
+        skippedDueTo24hCooldown: 0,
+        message: 'No active Pinterest account with synced boards available for Autopilot.',
+      };
+    }
+
+    const approvedCreatives = await this.prisma.pinCreative.findMany({
+      where: {
+        status: PinStatus.APPROVED,
+        campaign: {
+          isActive: true,
+          approvalMode: ApprovalMode.FULL_WORKFLOW,
+          ...(userId ? { userId } : {}),
+        },
+        pins: { none: {} },
+      },
+      include: {
+        campaign: {
+          select: {
+            id: true,
+            userId: true,
+            websiteId: true,
+            dailyPinCap: true,
+            boardMappings: { select: { boardId: true }, orderBy: { isDefault: 'desc' }, take: 1 },
+          },
+        },
+      },
+      take: 250,
+    });
+
+    const plan = planAutopilotRoundRobin(
+      approvedCreatives.map((c) => ({
+        id: c.id,
+        campaignId: c.campaignId,
+        userId: c.campaign.userId,
+        websiteId: c.campaign.websiteId,
+        destinationUrl: c.destinationUrl,
+        boardId: c.campaign.boardMappings[0]?.boardId || null,
+        dailyCap: c.campaign.dailyPinCap,
+      })),
+      usableAccounts.map((a) => ({
+        accountId: a.id,
+        userId: a.userId,
+        defaultBoardId: a.boards[0]!.id,
+        boardIds: a.boards.map((b) => b.id),
+        pinsScheduledLast24h: a.pins.length,
+        dailySafeCap: 15,
+        recentDestinationUrls24h: a.pins.map((p) => p.creative.destinationUrl).filter(Boolean),
+      })),
+    );
+
+    if (plan.assignments.length === 0) {
+      return {
+        success: true,
+        scheduledCount: 0,
+        skippedDueToCap: plan.skippedDueToCap,
+        skippedDueTo24hCooldown: plan.skippedDueTo24hCooldown,
+        message: 'No eligible Autopilot pins ready to schedule (check daily safe caps, 24h URL cooldown, or approved inventory).',
+      };
+    }
+
+    const queue = this.getPublishingQueue();
+    const bulkJobs: Array<{ name: string; data: any; opts: any; jobRecordId: string }> = [];
+    const creativeIds: string[] = [];
+
+    for (const item of plan.assignments) {
+      const idempotencyKey = `pinpilot:${item.accountId}:${item.boardId}:${item.creativeId}`;
+      const { pin, job } = await this.prisma.$transaction(async (tx) => {
+        const upsertedPin = await tx.pin.upsert({
+          where: { idempotencyKey },
+          create: {
+            creativeId: item.creativeId,
+            accountId: item.accountId,
+            boardId: item.boardId,
+            status: PinStatus.SCHEDULED,
+            idempotencyKey,
+            scheduledFor: item.scheduledFor,
+          },
+          update: {
+            status: PinStatus.SCHEDULED,
+            scheduledFor: item.scheduledFor,
+            lastError: null,
+          },
+        });
+        const upsertedJob = await tx.scheduledJob.upsert({
+          where: { pinId: upsertedPin.id },
+          create: { pinId: upsertedPin.id, runAt: item.scheduledFor, status: JobStatus.PENDING },
+          update: { runAt: item.scheduledFor, status: JobStatus.PENDING },
+        });
+        return { pin: upsertedPin, job: upsertedJob };
+      });
+
+      creativeIds.push(item.creativeId);
+      bulkJobs.push({
+        name: 'publish-pin',
+        data: {
+          pinId: pin.id,
+          userId: item.userId,
+          accountId: item.accountId,
+          boardId: item.boardId,
+          creativeId: item.creativeId,
+        },
+        opts: {
+          delay: item.delayMs,
+          jobId: `publish_${pin.id}`,
+          removeOnComplete: 500,
+          removeOnFail: 500,
+        },
+        jobRecordId: job.id,
+      });
+    }
+
+    if (creativeIds.length > 0) {
+      await this.prisma.pinCreative.updateMany({
+        where: { id: { in: creativeIds } },
+        data: { status: PinStatus.SCHEDULED },
+      });
+    }
+
+    if (bulkJobs.length > 0) {
+      const added = await queue.addBulk(bulkJobs.map((j) => ({ name: j.name, data: j.data, opts: j.opts })));
+      await Promise.all(
+        bulkJobs.map((entry, idx) =>
+          this.prisma.scheduledJob.update({
+            where: { id: entry.jobRecordId },
+            data: { queueJobId: added[idx]?.id || entry.opts.jobId },
+          }),
+        ),
+      );
+    }
+
+    return {
+      success: true,
+      scheduledCount: bulkJobs.length,
+      skippedDueToCap: plan.skippedDueToCap,
+      skippedDueTo24hCooldown: plan.skippedDueTo24hCooldown,
+      message: `Autopilot scheduled ${bulkJobs.length} pin(s) across domains in randomized round-robin order.`,
     };
   }
 }

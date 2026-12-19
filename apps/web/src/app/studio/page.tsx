@@ -50,7 +50,7 @@ function StudioContent() {
 
   const [selectedArticleId, setSelectedArticleId] = useState<string>('');
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
-  const [selectedProvider, setSelectedProvider] = useState<'gemini' | 'openai'>('gemini');
+  const [selectedProvider, setSelectedProvider] = useState<'auto' | 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai'>('auto');
   const [conceptCount, setConceptCount] = useState(5);
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
   const [selectedCreativeId, setSelectedCreativeId] = useState<string>('');
@@ -67,11 +67,20 @@ function StudioContent() {
     }
   }, [articles, initialArticleId, selectedArticleId]);
 
+  const activeArticle = articles.find((a) => a.id === selectedArticleId) || articles[0];
+
   useEffect(() => {
-    if (campaigns.length > 0 && !selectedCampaignId) {
-      setSelectedCampaignId(campaigns[0].id);
+    if (campaigns.length > 0) {
+      const matching = activeArticle
+        ? campaigns.find((c) => c.websiteId === activeArticle.websiteId)
+        : undefined;
+      if (matching) {
+        setSelectedCampaignId(matching.id);
+      } else if (!selectedCampaignId) {
+        setSelectedCampaignId(campaigns[0].id);
+      }
     }
-  }, [campaigns, selectedCampaignId]);
+  }, [campaigns, activeArticle?.websiteId, selectedCampaignId]);
 
   const { data: batchesRes } = useCampaignBatches(selectedCampaignId);
   const latestBatch = activeBatchId
@@ -84,7 +93,6 @@ function StudioContent() {
     }
   }, [latestBatch?.status, latestBatch?.generatedCount, refetchCreatives]);
 
-  const activeArticle = articles.find((a) => a.id === selectedArticleId) || articles[0];
   const articleCreatives = creatives.filter((c) => c.articleId === selectedArticleId);
   const displayCreatives = articleCreatives.length > 0 ? articleCreatives : creatives;
   const activeCreative =
@@ -303,10 +311,14 @@ function StudioContent() {
                   <label className="text-[11px] font-semibold text-slate-500 block mb-1">AI Provider</label>
                   <select
                     value={selectedProvider}
-                    onChange={(e) => setSelectedProvider(e.target.value as 'gemini' | 'openai')}
+                    onChange={(e) => setSelectedProvider(e.target.value as any)}
                     className="w-full bg-transparent text-xs font-bold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
                   >
-                    <option value="gemini">Google Gemini</option>
+                    <option value="auto">Auto Multi-Provider Failover</option>
+                    <option value="groq">Groq Ultra-Fast Pool</option>
+                    <option value="cerebras">Cerebras Fast Pool</option>
+                    <option value="openrouter">OpenRouter Free Pool</option>
+                    <option value="gemini">Google Gemini Pool</option>
                     <option value="openai">OpenAI GPT-4o Mini</option>
                   </select>
                 </div>
@@ -370,8 +382,8 @@ function StudioContent() {
                 <>
                   {/* Split Preview: Visual Image (Left) + Editable Copy (Right) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                    {/* Visual Card (2:3 Aspect Ratio) */}
-                    <div className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border border-slate-200 shadow-md dark:border-slate-800 group bg-slate-100 dark:bg-slate-800">
+                    {/* Visual Card (2:3 Aspect Ratio — shows actual rendered 1000x1500 PNG cleanly without double overlay) */}
+                    <div className="relative aspect-[2/3] w-full rounded-xl overflow-hidden border border-slate-200 shadow-md dark:border-slate-800 bg-slate-100 dark:bg-slate-800">
                       {activeCreative.imageUrl ? (
                         <img
                           src={resolveAssetUrl(activeCreative.imageUrl)}
@@ -383,16 +395,6 @@ function StudioContent() {
                           2:3 GRAPHIC CANVAS
                         </div>
                       )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent flex flex-col justify-end p-5">
-                        <div className="bg-white/95 backdrop-blur-sm rounded-lg p-3 shadow-lg">
-                          <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider block">
-                            PINPILOT AI
-                          </span>
-                          <h4 className="text-xs font-bold text-slate-900 line-clamp-2 mt-0.5 leading-snug">
-                            {activeCreative.title}
-                          </h4>
-                        </div>
-                      </div>
                     </div>
 
                     {/* Copy Details */}

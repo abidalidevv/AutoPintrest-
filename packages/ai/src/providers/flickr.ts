@@ -1,5 +1,6 @@
 import { BaseStockAdapter } from './base-stock-adapter.js';
 import { StockPhoto, StockSearchOptions } from './stock-photo.types.js';
+import { ApiKeyPool } from './key-pool.js';
 
 /**
  * Flickr Creative Commons API Adapter
@@ -14,23 +15,23 @@ export class FlickrStockAdapter extends BaseStockAdapter {
   readonly attributionRequired = true;
   readonly rateLimitPerHour = 3600;
 
-  private apiKey: string;
+  private keyPool: ApiKeyPool;
 
   constructor(apiKey?: string) {
     super();
-    this.apiKey = apiKey || process.env.FLICKR_API_KEY || '';
+    this.keyPool = new ApiKeyPool(apiKey || process.env.FLICKR_API_KEY || '');
   }
 
   get isConfigured(): boolean {
-    return Boolean(this.apiKey && this.apiKey.trim().length > 0);
+    return this.keyPool.hasKeys;
   }
 
   setApiKey(key: string): void {
-    this.apiKey = key.trim();
+    this.keyPool.setKeys(key);
   }
 
   async executeSearch(options: StockSearchOptions): Promise<StockPhoto[]> {
-    const key = options.apiKey || this.apiKey;
+    const key = options.apiKey ? options.apiKey.trim() : this.keyPool.nextKey();
     if (!key) return [];
 
     const query = options.query.trim();

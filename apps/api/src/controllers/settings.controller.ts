@@ -1,7 +1,7 @@
 import { Controller, Get, Patch, Post, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { SettingsService } from '../services/settings.service.js';
-import { UpdateSettingsDto, TestStockProviderDto } from '../dto/settings.dto.js';
+import { UpdateSettingsDto, TestStockProviderDto, TestAiProviderDto } from '../dto/settings.dto.js';
 import { AuthGuard } from '../guards/auth.guard.js';
 
 @ApiTags('Settings')
@@ -37,5 +37,12 @@ export class SettingsController {
   @ApiResponse({ status: 200, description: 'Stock provider test executed' })
   testStockProvider(@Body() dto: TestStockProviderDto) {
     return this.settingsService.testStockProvider(dto);
+  }
+
+  @Post('test-ai')
+  @ApiOperation({ summary: 'Test AI text provider API key live' })
+  @ApiResponse({ status: 200, description: 'AI provider test executed' })
+  testAiProvider(@Body() dto: TestAiProviderDto) {
+    return this.settingsService.testAiProvider(dto);
   }
 }
