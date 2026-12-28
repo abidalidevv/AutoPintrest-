@@ -5,13 +5,13 @@
 [![NestJS](https://img.shields.io/badge/NestJS-11-red.svg)](https://nestjs.com/)
 [![Turborepo](https://img.shields.io/badge/Turborepo-2.x-red.svg)](https://turbo.build/)
 [![Prisma](https://img.shields.io/badge/Prisma-6.x-emerald.svg)](https://www.prisma.io/)
-[![Vitest](https://img.shields.io/badge/Tests-306%20Passing-brightgreen.svg)](vitest.dev)
+[![Vitest](https://img.shields.io/badge/Tests-307%20Passing-brightgreen.svg)](vitest.dev)
 [![Security](https://img.shields.io/badge/Security-AES--256--GCM%20%7C%20Argon2id-blueviolet.svg)](#security-architecture)
 [![Documentation](https://img.shields.io/badge/Documentation-Visual%20Roman%20Urdu%20Guide-blue.svg)](docs/PinPilot_User_Guide.html)
 
 **PinPilot AI** is a complete, self-hosted, organic content operations platform designed to generate high-converting Pinterest Pins via the **official Pinterest API v5**, with automated quality gates and real AdSense/GA4 traffic/revenue attribution.
 
-> **System Status:** Milestones M1–M8 & Phases 0–9 Audit Repairs are verified (`36/36` test files, `306/306` tests passing on PostgreSQL 16 + Redis 8, `10/10` Turborepo packages building, and Zero-PATH `PinPilot_Standalone.zip` end-to-end verified). See [docs/PinPilot_User_Guide.html](docs/PinPilot_User_Guide.html), [ANTIGRAVITY_HANDOVER.md](ANTIGRAVITY_HANDOVER.md), and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+> **System Status:** Milestones M1–M8 & Phases 0–9 Audit Repairs are verified (`36/36` test files, `307/307` tests passing on PostgreSQL 16 + Redis 8, `10/10` Turborepo packages building, and Zero-PATH `PinPilot_Standalone.zip` end-to-end verified). See [docs/PinPilot_User_Guide.html](docs/PinPilot_User_Guide.html), [ANTIGRAVITY_HANDOVER.md](ANTIGRAVITY_HANDOVER.md), and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ---
 

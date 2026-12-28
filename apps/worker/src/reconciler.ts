@@ -148,28 +148,41 @@ export async function repairQueues(db: PrismaClient, queues: Queues, now: Date, 
   return count;
 }
 
+let sharedReconcileQueues: { publishing: Queue; generation: Queue } | null = null;
+
+export async function closeReconcilerQueues(): Promise<void> {
+  if (!sharedReconcileQueues) return;
+  const current = sharedReconcileQueues;
+  sharedReconcileQueues = null;
+  await Promise.allSettled([current.publishing.close(), current.generation.close()]);
+}
+
 export async function reconcileOrphanedJobs(): Promise<number> {
   if (process.env.NODE_ENV === 'test') return 0;
   let count = 0;
   const now = new Date();
   try {
     count = await recoverExpired(prisma, now);
-    const connection = {
-      ...getRedisConnectionOptions(),
-      maxRetriesPerRequest: 1,
-      connectTimeout: 2000,
-      commandTimeout: 3000,
-      retryStrategy: () => null,
-    };
-    const publishing = new Queue('pin-publishing', { connection });
-    const generation = new Queue('pin-generation', { connection });
-    try {
-      await Promise.all([publishing.waitUntilReady(), generation.waitUntilReady()]);
-      count += await repairQueues(prisma, { publishing, generation }, now);
-    } finally {
-      await Promise.allSettled([publishing.close(), generation.close()]);
+    if (!sharedReconcileQueues) {
+      const connection = {
+        ...getRedisConnectionOptions(),
+        maxRetriesPerRequest: 1,
+        connectTimeout: 2000,
+        commandTimeout: 3000,
+        retryStrategy: (times: number) => Math.min(times * 500, 3000),
+      };
+      sharedReconcileQueues = {
+        publishing: new Queue('pin-publishing', { connection }),
+        generation: new Queue('pin-generation', { connection }),
+      };
     }
+    await Promise.all([
+      sharedReconcileQueues.publishing.waitUntilReady(),
+      sharedReconcileQueues.generation.waitUntilReady(),
+    ]);
+    count += await repairQueues(prisma, sharedReconcileQueues, now);
   } catch {
+    await closeReconcilerQueues();
     console.warn('[Worker] Recovery incomplete. Will retry on the next sweep.');
   }
   return count;

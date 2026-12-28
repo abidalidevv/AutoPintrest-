@@ -1,4 +1,5 @@
 import { safeFetch } from '../ssrf-guard.js';
+import { cleanHtmlText } from '../extractor.js';
 
 export interface FeedItem {
   title: string;
@@ -32,9 +33,9 @@ export class RssParser {
 
       const stripCdata = (str?: string | null) => (str ? str.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1').trim() : '');
 
-      const title = stripCdata(titleMatch?.[1]);
+      const title = cleanHtmlText(stripCdata(titleMatch?.[1]));
       const link = stripCdata(linkMatch?.[1]);
-      const description = stripCdata(descMatch?.[1]);
+      const description = cleanHtmlText(stripCdata(descMatch?.[1]));
 
       if (title && link) {
         items.push({

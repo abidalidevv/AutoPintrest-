@@ -444,7 +444,30 @@ Generate exactly ${params.count} concepts as a JSON array of objects with keys:
       if (seenKeys.has(dedupeKey)) continue;
       seenKeys.add(dedupeKey);
 
-      const description = `Looking for reliable tips on ${nounTopic} (${primaryKw})? Follow these ${angle.toLowerCase().replace('_', ' ')} steps, avoid common mistakes, and explore ${sub.toLowerCase()}. Read the full guide now!`;
+      const descriptionTemplates: Record<EditorialAngle, string[]> = {
+        HOW_TO: [
+          `Follow this clear walkthrough for ${nounTopic} and save these actionable steps for your next weekend project. ${sub}.`,
+          `Want dependable results with ${nounTopic}? Walk through each practical stage inside the full guide and avoid beginner guesswork.`,
+        ],
+        LISTICLE: [
+          `Explore the top ${nounTopic} ideas and overlooked essentials in one visual checklist. Tap through to read the complete breakdown.`,
+          `Avoid common setbacks when planning ${nounTopic} — save these smart pointers and see every tip in our step-by-step article.`,
+        ],
+        PROBLEM_SOLUTION: [
+          `Struggling with ${nounTopic}? See what causes the most frequent issues and how to fix them cleanly at home. ${sub}.`,
+          `Spot the root cause behind ${nounTopic} challenges and apply simple, tested fixes straight from the full guide.`,
+        ],
+        INSPIRATIONAL: [
+          `Save this fresh inspiration for ${nounTopic} and discover practical ideas you can adapt to your own space today.`,
+          `Looking for creative ways to upgrade ${nounTopic}? Tap to explore realistic ideas, helpful notes, and visual examples.`,
+        ],
+        COMMERCIAL: [
+          `Compare smart options before investing in ${nounTopic} tools or supplies. ${sub} — read our full comparison guide.`,
+          `Make confident choices for ${nounTopic} with clear recommendations, practical pros and cons, and setup tips inside.`,
+        ],
+      };
+      const anglePool = descriptionTemplates[angle];
+      const description = anglePool[(idx + subIdx) % anglePool.length]!;
 
       list.push({
         title,

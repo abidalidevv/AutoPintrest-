@@ -2,7 +2,7 @@
 
 ## 29 December 2026 - Phases 0–9 Complete (Code & Verification)
 
-All 10 phases (`00.1–09.6`) from [the audit roadmap](../../roadmap_issues.md) have been implemented and verified across **36/36 Vitest suites (`306/306` tests)**, **10/10 monorepo build**, real isolated PostgreSQL 16 migrations + schema diff, real isolated Redis 8 kill/restart persistence, and clean-PATH standalone ZIP verification (`test_usb_standalone.ps1`). See [AUDIT_LOG.md](AUDIT_LOG.md#29-december-2026---phases-49-completion--full-suite-verification).
+All 10 phases (`00.1–09.6`) from [the audit roadmap](../../roadmap_issues.md) have been implemented and verified across **36/36 Vitest suites (`307/307` tests)**, **10/10 monorepo build**, real isolated PostgreSQL 16 migrations + schema diff, real isolated Redis 8 kill/restart persistence, and clean-PATH standalone ZIP verification (`test_usb_standalone.ps1`). See [AUDIT_LOG.md](AUDIT_LOG.md#29-december-2026---phases-49-completion--full-suite-verification).
 
 - [x] **Phases 0–3**: Backup/recovery, forward schema parity, disconnect retention, dispatch safety gates, multi-account OAuth isolation, and reservation/recovery limits.
 - [x] **Phase 4 (`04.1–04.4`)**: Explicit 2-step preview/confirm CSV export (`ExternalDeliveryService`) and verified site RSS feeds.

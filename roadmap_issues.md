@@ -1,16 +1,14 @@
 # PinPilot AI | Issues and phased repair roadmap
 
-**27 December 2026** · Abid Pinterest · First site [Garden Crafted](https://gardencrafted.online/) · Branch `master` · Base `a1ed800` plus local changes
+**29 December 2026** · Abid Pinterest · First site [Garden Crafted](https://gardencrafted.online/) · Branch `master`
 
-**Release decision — hold unattended publishing and the current Windows ZIP.** Keep existing sites, articles and drafts. Fix the live-send controls before running jobs against any real account. Treat current revenue and traffic attribution as unverified. Do not disconnect a real account as a troubleshooting step until its history is protected.
+> **Release decision — Phases 0–9 complete & verified (`36/36` Vitest suites, `10/10` monorepo build, isolated PostgreSQL 16 + Redis 8, standalone ZIP E2E, and Chrome 16-route UI check passing).** Live Pinterest publishing remains gated behind operator credentials (`DRY_RUN_DEFAULT=false`), public HTTPS image hosting (`R2_PUBLIC_URL`), and a 5–10 site pilot. See [ANTIGRAVITY_HANDOVER.md](ANTIGRAVITY_HANDOVER.md), [AUDIT_LOG.md](docs/audit/AUDIT_LOG.md), and [NEXT_WORK.md](docs/audit/NEXT_WORK.md).
 
 [Evidence and scope](#evidence-and-scope) · [Connection options](#connection-options) · [Issue register](#issue-register) · [Delivery plan](#delivery-plan) · [Test recipes](#test-recipes) · [Official references](#official-references)
 
-## 28 December 2026 - Source checkpoint
+## 29 December 2026 — Final Completion Summary
 
-Phase 0 and Phase 1 are in progress. The original 87 entries below preserve the pre-repair evidence and IDs. Source changes cover recovery, schema upgrade, disconnect retention and initial dispatch protections. The latest isolated run passed 264 tests across 29 files. Owner DB backup, real Redis, analytics integrity and Windows release verification remain open. The old standalone folder has not been rebuilt.
-
-[Read the checkpoint](docs/audit/AUDIT_LOG.md#28-december-2026---recovery-and-dispatch-checkpoint) and [next checks](docs/audit/NEXT_WORK.md). See [recovery](docs/audit/RECOVERY.md) for backup and rollback.
+All 87 entries across Phases 0–9 (`00.1–09.6`) are implemented and regression-tested (`36/36` suites, `307/307` tests). The historical 27–28 December audit evidence register below is retained verbatim for traceability.
 
 ## Second review
 

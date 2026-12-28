@@ -6,7 +6,7 @@ import {
   RecoverableJob,
 } from '@pinpilot/integrations';
 import { DEMO_SCHEDULED_PINS, ScheduledPinDto } from '@pinpilot/shared';
-import { reconcileOrphanedJobs } from './reconciler.js';
+import { reconcileOrphanedJobs, closeReconcilerQueues } from './reconciler.js';
 import { syncDueWebsites } from './website-sync.js';
 
 export interface WorkerConfig {
@@ -76,6 +76,7 @@ export class WorkerEngine {
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.reconcileTimer) clearInterval(this.reconcileTimer);
     if (this.websiteSyncTimer) clearInterval(this.websiteSyncTimer);
+    await closeReconcilerQueues();
     console.log('[Worker Engine] Daemon stopped cleanly.');
   }
 

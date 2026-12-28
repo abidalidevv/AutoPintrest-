@@ -16,6 +16,17 @@ import {
   SSRFSecurityError,
 } from '@pinpilot/integrations';
 
+function isUtilityPageUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    const p = u.pathname.toLowerCase();
+    if (p === '' || p === '/') return true;
+    return /\/(sitemap|html-sitemap|sitemap-index|privacy-policy|privacy|terms|terms-of-service|terms-and-conditions|disclaimer|editorial-policy|corrections-policy|cookie-policy|affiliate-disclosure|disclosure|advertising-policy|gdpr|ccpa|copyright|dmca|about|about-us|contact|contact-us|advertise|cart|checkout|my-account|wp-admin|wp-login|category|tag|author|wp-content|feed)(\/|$)/i.test(p);
+  } catch {
+    return false;
+  }
+}
+
 @Injectable()
 export class WebsitesService {
   private readonly syncInFlight = new Map<string, Promise<any>>();
@@ -266,7 +277,7 @@ export class WebsitesService {
         author?: string | null;
         publishDate?: Date | null;
       }) => {
-        if (!item.canonicalUrl) return;
+        if (!item.canonicalUrl || isUtilityPageUrl(item.canonicalUrl)) return;
         let identityKey = item.canonicalUrl.trim();
         try {
           identityKey = linkIdentity(item.canonicalUrl);
@@ -428,14 +439,13 @@ export class WebsitesService {
               wordCount,
               contentHash,
               healthStatus: 'HEALTHY',
-            },
-          });
-          await this.prisma.articleVersion.create({
-            data: {
-              articleId: created.id,
-              contentHash,
-              title: item.title,
-              content: item.content,
+              versions: {
+                create: {
+                  contentHash,
+                  title: item.title,
+                  content: item.content,
+                },
+              },
             },
           });
           existingByIdentity.set(idKey, {
@@ -723,7 +733,8 @@ export class WebsitesService {
 
     if (depth > 0 && /<sitemapindex/i.test(xml)) {
       const postSitemaps = locs
-        .filter((u) => /post|article|blog|news|page/i.test(u) || !/user|author|tag|category/i.test(u))
+        .filter((u) => /post|article|blog|news/i.test(u) || !/user|author|tag|category/i.test(u))
+        .sort((a, b) => (/posts-post|post-sitemap/i.test(a) ? 0 : 1) - (/posts-post|post-sitemap/i.test(b) ? 0 : 1))
         .slice(0, 15);
       const nested: string[] = [];
       for (const child of postSitemaps) {
@@ -736,7 +747,7 @@ export class WebsitesService {
     }
 
     return locs.filter(
-      (u) => !/\.(xml|jpg|jpeg|png|webp|gif|pdf)(\?|$)/i.test(u) && !/\/(category|tag|author|wp-content)\//i.test(u),
+      (u) => !/\.(xml|jpg|jpeg|png|webp|gif|pdf)(\?|$)/i.test(u) && !isUtilityPageUrl(u),
     );
   }
 

@@ -84,16 +84,14 @@ export class AnalyticsService {
       },
     });
 
-    // 4. AI Generation Costs (Text, Image & Infrastructure)
-    const batches = await this.prisma.generationBatch.findMany({
+    // 4. AI Generation Costs (Text, Image & Infrastructure) aggregated directly in PostgreSQL
+    const batchCostAgg = await this.prisma.generationBatch.aggregate({
       where: batchWhere,
-      select: { tokenCostUsd: true, imageCostUsd: true },
+      _sum: { tokenCostUsd: true, imageCostUsd: true },
     });
 
-    const aiComputeCost = batches.reduce(
-      (sum, b) => sum + (b.tokenCostUsd || 0) + (b.imageCostUsd || 0),
-      0,
-    );
+    const aiComputeCost =
+      Number(batchCostAgg._sum.tokenCostUsd || 0) + Number(batchCostAgg._sum.imageCostUsd || 0);
 
     const totalPinterestImpressions = pinterestAggregate._sum.impressions || 0;
     const totalOutboundClicks = pinterestAggregate._sum.outboundClicks || 0;
@@ -229,6 +227,8 @@ export class AnalyticsService {
     const [creatives, earnings] = await Promise.all([
       this.prisma.pinCreative.findMany({
         where: { pins: { some: pins } },
+        orderBy: { updatedAt: 'desc' },
+        take: 500,
         select: {
           id: true, title: true, imageUrl: true, destinationUrl: true, campaignId: true,
           pins: { where: pins, select: { analytics: {
@@ -431,13 +431,18 @@ export class AnalyticsService {
       if (page.length === 0) break;
       cursorId = page[page.length - 1]!.id;
 
-      for (const pin of page) {
-        try {
-          await this.pinterestService.syncPinAnalytics(pin.id, startDate, endDate, userId);
-          syncedPins++;
-        } catch (err: any) {
-          this.logger.warn(`Could not sync Pinterest analytics for pin ${pin.id}: ${err.message}`);
-        }
+      for (let i = 0; i < page.length; i += 4) {
+        const chunk = page.slice(i, i + 4);
+        const settled = await Promise.allSettled(
+          chunk.map((pin) => this.pinterestService.syncPinAnalytics(pin.id, startDate, endDate, userId)),
+        );
+        settled.forEach((res, idx) => {
+          if (res.status === 'fulfilled') {
+            syncedPins++;
+          } else {
+            this.logger.warn(`Could not sync Pinterest analytics for pin ${chunk[idx]!.id}: ${res.reason?.message || res.reason}`);
+          }
+        });
       }
       if (page.length < 50) break;
     }

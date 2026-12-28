@@ -4,7 +4,7 @@
 
 ## Read first | Phases 4–9 source & standalone completion | 29 December 2026
 
-**Phases 4, 5, 6, 7, 8, and 9 are implemented, built (`10/10` monorepo build), and verified across all 36 Vitest test suites (`306/306` passing) against fresh isolated PostgreSQL 16 and Redis 8 (including Redis kill/restart persistence recovery and BullMQ queue idempotency).**
+**Phases 4, 5, 6, 7, 8, and 9 are implemented, built (`10/10` monorepo build), and verified across all 36 Vitest test suites (`307/307` passing) against fresh isolated PostgreSQL 16 and Redis 8 (including Redis kill/restart persistence recovery and BullMQ queue idempotency).**
 
 ### Phases 4–9 completed deliverables
 

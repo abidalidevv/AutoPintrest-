@@ -12,20 +12,32 @@ import {
 /**
  * Periodically syncs active websites whose importFrequencyMin schedule is due.
  */
-export async function syncDueWebsites(now = new Date(), limit = 10): Promise<number> {
+function isUtilityPageUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    const p = u.pathname.toLowerCase();
+    if (p === '' || p === '/') return true;
+    return /\/(sitemap|html-sitemap|sitemap-index|privacy-policy|privacy|terms|terms-of-service|terms-and-conditions|disclaimer|editorial-policy|corrections-policy|cookie-policy|affiliate-disclosure|disclosure|advertising-policy|gdpr|ccpa|copyright|dmca|about|about-us|contact|contact-us|advertise|cart|checkout|my-account|wp-admin|wp-login|category|tag|author|wp-content|feed)(\/|$)/i.test(p);
+  } catch {
+    return false;
+  }
+}
+
+export async function syncDueWebsites(now = new Date(), limit = 25): Promise<number> {
   const candidates = await prisma.website.findMany({
     where: { isActive: true },
     orderBy: [{ lastSyncAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
     take: limit,
   });
 
+  const dueSites = candidates.filter((website) => {
+    const freqMs = Math.max(website.importFrequencyMin || 60, 5) * 60_000;
+    return !website.lastSyncAt || website.lastSyncAt.getTime() + freqMs <= now.getTime();
+  });
+
   let syncedCount = 0;
 
-  for (const website of candidates) {
-    const freqMs = Math.max(website.importFrequencyMin || 60, 5) * 60_000;
-    if (website.lastSyncAt && website.lastSyncAt.getTime() + freqMs > now.getTime()) {
-      continue;
-    }
+  const syncSingleWebsite = async (website: (typeof dueSites)[number]): Promise<boolean> => {
 
     const syncLog = await prisma.websiteSync.create({
       data: { websiteId: website.id, status: 'SYNCING' },
@@ -47,7 +59,7 @@ export async function syncDueWebsites(now = new Date(), limit = 10): Promise<num
           const wpClient = new WordPressClient(cleanWpBase);
           const res = await wpClient.fetchPostsWithResume({ startPage: 1, maxPages: 10, perPage: 50, allowPartial: true });
           for (const p of res.posts) {
-            if (!p.link) continue;
+            if (!p.link || isUtilityPageUrl(p.link)) continue;
             const title = cleanHtmlText(p.title?.rendered || 'Untitled Post');
             const content = cleanHtmlText(p.content?.rendered || p.excerpt?.rendered || title);
             const excerpt = cleanHtmlText(p.excerpt?.rendered || content.slice(0, 220));
@@ -74,6 +86,7 @@ export async function syncDueWebsites(now = new Date(), limit = 10): Promise<num
           await validateSafeUrl(rssTarget);
           const feedItems = await new RssParser().parseFeed(rssTarget);
           for (const item of feedItems.slice(0, 100)) {
+            if (!item.link || isUtilityPageUrl(item.link)) continue;
             const key = linkIdentity(item.link);
             if (!items.has(key)) {
               const desc = cleanHtmlText(item.description || item.title);
@@ -106,7 +119,7 @@ export async function syncDueWebsites(now = new Date(), limit = 10): Promise<num
         const found = existingByKey.get(key);
 
         if (!found) {
-          const created = await prisma.article.create({
+          await prisma.article.create({
             data: {
               websiteId: website.id,
               canonicalUrl: item.canonicalUrl,
@@ -118,10 +131,10 @@ export async function syncDueWebsites(now = new Date(), limit = 10): Promise<num
               wordCount,
               contentHash,
               healthStatus: 'HEALTHY',
+              versions: {
+                create: { contentHash, title: item.title, content: item.content },
+              },
             },
-          });
-          await prisma.articleVersion.create({
-            data: { articleId: created.id, contentHash, title: item.title, content: item.content },
           });
           articlesNew++;
         } else if (found.contentHash !== contentHash) {
@@ -168,7 +181,7 @@ export async function syncDueWebsites(now = new Date(), limit = 10): Promise<num
         where: { id: website.id },
         data: { lastSyncAt: new Date(), lastSyncError: null },
       });
-      syncedCount++;
+      return true;
     } catch (err: any) {
       await prisma.websiteSync.update({
         where: { id: syncLog.id },
@@ -178,6 +191,15 @@ export async function syncDueWebsites(now = new Date(), limit = 10): Promise<num
         where: { id: website.id },
         data: { lastSyncAt: new Date(), lastSyncError: err?.message || 'Scheduled sync error' },
       });
+      return false;
+    }
+  };
+
+  for (let i = 0; i < dueSites.length; i += 3) {
+    const chunk = dueSites.slice(i, i + 3);
+    const settled = await Promise.allSettled(chunk.map((site) => syncSingleWebsite(site)));
+    for (const res of settled) {
+      if (res.status === 'fulfilled' && res.value) syncedCount++;
     }
   }
 

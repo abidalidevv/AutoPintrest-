@@ -299,7 +299,67 @@ export function renderPinToSvg(input: RenderPinInput): RenderResult {
 const IMAGE_BUFFER_CACHE = new Map<string, Buffer>();
 const FAILED_IMAGE_COOLDOWN = new Map<string, number>();
 const MAX_IMAGE_CACHE_SIZE = 80;
+const MAX_FAILED_CACHE_SIZE = 500;
 const FAILED_URL_TTL_MS = 60_000;
+
+function isBlockedImageHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host === '::1' ||
+    host === '0.0.0.0' ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    host === '169.254.169.254' ||
+    host.startsWith('169.254.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^fe80:/i.test(host) ||
+    /^f[cd][0-9a-f]{2}:/i.test(host) ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function recordFailedImageUrl(url: string): void {
+  if (FAILED_IMAGE_COOLDOWN.size >= MAX_FAILED_CACHE_SIZE) {
+    const oldest = FAILED_IMAGE_COOLDOWN.keys().next().value;
+    if (oldest) FAILED_IMAGE_COOLDOWN.delete(oldest);
+  }
+  FAILED_IMAGE_COOLDOWN.set(url, Date.now());
+}
+
+async function fetchPublicImageSafely(initialUrl: string, maxRedirects = 3): Promise<Response> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Blocked non-HTTP image protocol.');
+    }
+    if (isBlockedImageHost(parsed.hostname)) {
+      throw new Error('Blocked private/loopback image host.');
+    }
+    const res = await fetch(currentUrl, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      await res.body?.cancel().catch(() => {});
+      if (!location || hop === maxRedirects) {
+        throw new Error(`Exceeded image redirect limit (${res.status}).`);
+      }
+      currentUrl = new URL(location, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Exceeded image redirect limit.');
+}
 
 /**
  * Converts a styled 2:3 Pinterest Pin into an optimized 1000 x 1500 PNG binary Buffer.
@@ -342,22 +402,7 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
             if (failedAt && Date.now() - failedAt < FAILED_URL_TTL_MS) {
               bgBuffer = null;
             } else {
-              const u = new URL(input.imageUrl);
-              const host = u.hostname.toLowerCase();
-              const blockedHost =
-                host === 'localhost' ||
-                host.startsWith('127.') ||
-                host.startsWith('10.') ||
-                host.startsWith('192.168.') ||
-                host === '169.254.169.254' ||
-                /^172\.(1[6-9]|2\d|3[01])\./.test(host);
-              if (blockedHost) {
-                throw new Error('Blocked private/loopback image host.');
-              }
-              const res = await fetch(input.imageUrl, {
-                redirect: 'error',
-                signal: AbortSignal.timeout(4500),
-              });
+              const res = await fetchPublicImageSafely(input.imageUrl, 3);
               if (res.ok && Number(res.headers.get('content-length') || '0') <= 10 * 1024 * 1024) {
                 const arr = await res.arrayBuffer();
                 if (arr.byteLength <= 10 * 1024 * 1024) {
@@ -369,7 +414,8 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
                   IMAGE_BUFFER_CACHE.set(input.imageUrl, bgBuffer);
                 }
               } else {
-                FAILED_IMAGE_COOLDOWN.set(input.imageUrl, Date.now());
+                await res.body?.cancel().catch(() => {});
+                recordFailedImageUrl(input.imageUrl);
               }
             }
           }
@@ -387,7 +433,7 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
       }
     } catch (err: any) {
       if (input.imageUrl.startsWith('http://') || input.imageUrl.startsWith('https://')) {
-        FAILED_IMAGE_COOLDOWN.set(input.imageUrl, Date.now());
+        recordFailedImageUrl(input.imageUrl);
       }
       console.warn(`[renderPinToPng] Background image fetch error (${input.imageUrl.slice(0, 50)}): ${err.message}`);
       bgBuffer = null;

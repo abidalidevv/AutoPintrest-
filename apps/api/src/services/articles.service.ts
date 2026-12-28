@@ -150,7 +150,7 @@ export class ArticlesService {
   async analyzeArticle(id: string, userId: string) {
     const article = await this.findById(id, userId);
 
-    const provider = (process.env.DEFAULT_TEXT_PROVIDER === 'openai' ? 'openai' : 'gemini') as 'openai' | 'gemini';
+    const provider = (process.env.DEFAULT_TEXT_PROVIDER || 'auto') as any;
     const ideator = new BulkTopicIdeator(provider);
     const seedKeywords = [
       ...(article.tags || []),
@@ -164,8 +164,12 @@ export class ArticlesService {
       destinationUrl: article.canonicalUrl,
       count: 5,
       provider,
+      allowFailover: true,
       concurrency: 2,
     });
+
+    const resolvedProvider = ideation.provider || String(provider);
+    const resolvedModel = ideation.model || `${resolvedProvider}-concept-engine`;
 
     const primaryKeywords = Array.from(
       new Set([
@@ -187,9 +191,9 @@ export class ArticlesService {
         contentAngles: ideation.concepts as any,
         claimsToVerify: [],
         recommendedBoard: article.categories[0] || article.website?.name || 'Featured Ideas',
-        rawJson: { provider, concepts: ideation.concepts, costUsd: ideation.totalTokenCostUsd } as any,
-        provider,
-        model: ideation.concepts[0]?.angle ? `${provider}-concept-engine` : 'semantic-fallback',
+        rawJson: { provider: resolvedProvider, model: resolvedModel, concepts: ideation.concepts, costUsd: ideation.totalTokenCostUsd } as any,
+        provider: resolvedProvider,
+        model: resolvedModel,
         concepts: {
           create: ideation.concepts.map((concept) => ({
             angleType: concept.angle || 'listicle',

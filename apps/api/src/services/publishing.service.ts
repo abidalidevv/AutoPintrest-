@@ -407,6 +407,7 @@ export class PublishingService {
         board: { select: { id: true, name: true } },
       },
       orderBy: { scheduledFor: 'asc' },
+      take: 500,
     });
 
     return {

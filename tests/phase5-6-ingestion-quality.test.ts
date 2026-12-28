@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import dns from 'dns/promises';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveUploadsDir } from '../packages/config/src/index.js';
@@ -11,6 +12,7 @@ import { CampaignsService } from '../apps/api/src/services/campaigns.service.js'
 import { CreativesService } from '../apps/api/src/services/creatives.service.js';
 import { GenerationProcessor } from '../apps/worker/src/generation-processor.js';
 import { WordPressClient } from '../packages/integrations/src/index.js';
+import { RssParser } from '../packages/integrations/src/rss/parser.js';
 import {
   renderPinToSvg,
   renderPinToPng,
@@ -367,6 +369,101 @@ describe('Phase 5 & Phase 6: Archive Ingestion, Article Grounding, Distinct Rend
     expect(updated?.status).toBe(PinStatus.DRAFT);
     expect(updated?.templateId).not.toBe(oldTemplate);
     expect(updated?.imageUrl).not.toBe(oldImage);
+    expect(updated?.thumbnailUrl).toContain('-thumb.png');
     expect((updated?.mediaAssets.length || 0)).toBeGreaterThanOrEqual(2);
+  });
+
+  it('Bottleneck & copy audit: cleans RSS entities, generates natural descriptions without parenthetical tokens, and uses configured text provider', async () => {
+    const originalFetch = globalThis.fetch;
+    const dnsSpy = vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    globalThis.fetch = (async () =>
+      new Response(
+        `<?xml version="1.0" encoding="UTF-8"?><rss><channel><item><title>Beginner&#8217;s Garden &amp; Soil Guide&hellip;</title><link>https://gardencrafted.example/soil-guide</link><description>&lt;p&gt;Tips for &amp;#8217;organic&amp;#8217; soil&lt;/p&gt;</description></item></channel></rss>`,
+        { status: 200, headers: { 'Content-Type': 'application/xml' } },
+      )) as any;
+
+    try {
+      const parser = new RssParser();
+      const parsed = await parser.parseFeed('https://gardencrafted.example/feed');
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0]?.title).toBe("Beginner\u2019s Garden & Soil Guide...");
+      expect(parsed[0]?.description).toContain("Tips for \u2019organic\u2019 soil");
+    } finally {
+      dnsSpy.mockRestore();
+      globalThis.fetch = originalFetch;
+    }
+
+    const ideator = new BulkTopicIdeator('auto');
+    const concepts = ideator.generateDeterministicFallback(
+      {
+        topicBrief: 'How to Create a Mini Garden in a Small Space: A Beginner&#8217;s Guide',
+        nicheName: 'Home Gardening',
+        targetKeywords: ['garden', 'balcony plants'],
+        destinationUrl: 'https://gardencrafted.example/mini-garden',
+      },
+      10,
+      0,
+    );
+    expect(concepts).toHaveLength(10);
+    for (const c of concepts) {
+      expect(c.title).not.toContain('&#8217;');
+      expect(c.description).not.toMatch(/\((garden|balcony plants)\)/i);
+      expect(c.description.toLowerCase()).not.toContain('problem solution steps');
+    }
+
+    const analyzed = await articles.analyzeArticle(article1Id, userId);
+    expect(analyzed.success).toBe(true);
+    expect(analyzed.analysis.model).toContain('offline-engine');
+
+    // Utility pages (/sitemap/, /privacy-policy/) must be skipped during website sync
+    const wpFetchOrig = globalThis.fetch;
+    const dnsSpy2 = vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    globalThis.fetch = (async (input: any) => {
+      const url = typeof input === 'string' ? input : input.url;
+      if (url.includes('/wp-json/wp/v2/posts')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              link: `https://gardencrafted.example/sitemap/`,
+              title: { rendered: 'Sitemap — Garden crafted' },
+              content: { rendered: '<p>Site map links</p>' },
+              excerpt: { rendered: '' },
+              date: '2026-12-28T00:00:00Z',
+            },
+            {
+              id: 2,
+              link: `https://gardencrafted.example/privacy-policy/`,
+              title: { rendered: 'Privacy Policy' },
+              content: { rendered: '<p>Privacy terms</p>' },
+              excerpt: { rendered: '' },
+              date: '2026-12-28T00:00:00Z',
+            },
+            {
+              id: 3,
+              link: `https://gardencrafted.example/herb-container-care/`,
+              title: { rendered: 'Herb Container Care Guide' },
+              content: { rendered: '<p>Terracotta herb watering and sunlight schedule for balconies.</p>' },
+              excerpt: { rendered: 'Herb container watering guide' },
+              date: '2026-12-28T00:00:00Z',
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'x-wp-totalpages': '1' } },
+        );
+      }
+      return new Response('', { status: 404 });
+    }) as any;
+    try {
+      const syncRes = await websites.syncWebsite(site1Id, userId);
+      expect(syncRes.success).toBe(true);
+      const siteArticles = await articles.findByUser(userId, site1Id, 50, 0);
+      const urls = siteArticles.data.map((row: any) => row.canonicalUrl);
+      expect(urls.some((u: string) => u.includes('/herb-container-care/'))).toBe(true);
+      expect(urls.some((u: string) => u.includes('/sitemap/'))).toBe(false);
+      expect(urls.some((u: string) => u.includes('/privacy-policy/'))).toBe(false);
+    } finally {
+      dnsSpy2.mockRestore();
+      globalThis.fetch = wpFetchOrig;
+    }
   });
 });

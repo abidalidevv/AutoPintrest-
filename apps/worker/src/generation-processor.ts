@@ -6,7 +6,7 @@ import { renderPinToFile, renderPinThumbnailFromPng, computePerceptualHash, PIN_
 import { Redis } from 'ioredis';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { mkdir, readFile, statfs } from 'node:fs/promises';
+import { mkdir, readFile, statfs, unlink } from 'node:fs/promises';
 
 loadRootEnv();
 const RUNTIME_SETTINGS_REDIS_KEY = 'pinpilot:runtime_settings';
@@ -128,8 +128,10 @@ export class GenerationProcessor {
     const leaseOwner = crypto.randomUUID();
     const lease = () => ({ heartbeatAt: new Date(), leaseUntil: new Date(Date.now() + 120000) });
     const batch = await prisma.generationBatch.update({
-      where: { id: batchId, campaignId, userId, status: BatchStatus.QUEUED,
-        OR: [{ queueJobId: job.id ?? '' }, { queueJobId: null }] },
+      where: {
+        id: batchId, campaignId, userId, status: BatchStatus.QUEUED,
+        OR: [{ queueJobId: job.id ?? '' }, { queueJobId: null }]
+      },
       data: { status: BatchStatus.PROCESSING, leaseOwner, ...lease() },
       include: { creatives: { select: { batchIndex: true } } },
     });
@@ -155,7 +157,7 @@ export class GenerationProcessor {
             if (rawSettings) {
               const parsed = JSON.parse(rawSettings);
               const secrets = readPrivateSettings();
-              for (const name of ['GROQ_API_KEY','CEREBRAS_API_KEY','OPENROUTER_API_KEY','GEMINI_API_KEY','OPENAI_API_KEY']) {
+              for (const name of ['GROQ_API_KEY', 'CEREBRAS_API_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY']) {
                 if (secrets[name] !== undefined) process.env[name] = secrets[name];
               }
               stockPhotoService.updateCredentials({
@@ -223,21 +225,23 @@ export class GenerationProcessor {
       const ideator = new BulkTopicIdeator(activeProvider);
       const ideationResult = (batch.conceptPlan as unknown as Awaited<ReturnType<typeof ideator.generateConcepts>> | null)
         ?? await ideator.generateConcepts({
-        topicBrief: data.topicBrief,
-        nicheName: data.nicheName,
-        targetAudience: data.targetAudience,
-        targetKeywords: data.targetKeywords,
-        destinationUrl: data.destinationUrl,
-        brandVoice: data.visualStyle,
-        count: requestedCount,
-        provider: data.provider,
-        allowFailover: data.allowFailover,
-        concurrency: data.concurrency || 3,
-      });
+          topicBrief: data.topicBrief,
+          nicheName: data.nicheName,
+          targetAudience: data.targetAudience,
+          targetKeywords: data.targetKeywords,
+          destinationUrl: data.destinationUrl,
+          brandVoice: data.visualStyle,
+          count: requestedCount,
+          provider: data.provider,
+          allowFailover: data.allowFailover,
+          concurrency: data.concurrency || 3,
+        });
 
       if (!batch.conceptPlan) await prisma.generationBatch.update({
-        where: owned(), data: { conceptPlan: JSON.parse(JSON.stringify(ideationResult)),
-          tokenCostUsd: ideationResult.totalTokenCostUsd, ...lease() },
+        where: owned(), data: {
+          conceptPlan: JSON.parse(JSON.stringify(ideationResult)),
+          tokenCostUsd: ideationResult.totalTokenCostUsd, ...lease()
+        },
       });
       const concepts = ideationResult.concepts;
       let generatedCount = finished.size;
@@ -246,9 +250,9 @@ export class GenerationProcessor {
       // Ground quality evaluation in real article content & historical campaign creatives (cross-batch dedup)
       const sourceArticle = data.articleId
         ? await prisma.article.findUnique({
-            where: { id: data.articleId },
-            select: { id: true, title: true, excerpt: true, content: true, healthStatus: true },
-          })
+          where: { id: data.articleId },
+          select: { id: true, title: true, excerpt: true, content: true, healthStatus: true },
+        })
         : null;
       const articleText = sourceArticle
         ? `${sourceArticle.title} ${sourceArticle.excerpt ?? ''} ${sourceArticle.content}`.trim()
@@ -361,7 +365,7 @@ export class GenerationProcessor {
 
               // Compute SHA-256 and perceptual dHash for visual duplicate prevention + render 300x450 thumbnail
               const pngBuffer = await readFile(outputFilePath);
-              await renderPinThumbnailFromPng(pngBuffer, thumbFilePath).catch(() => {});
+              await renderPinThumbnailFromPng(pngBuffer, thumbFilePath).catch(() => { });
               const sha256Hash = crypto.createHash('sha256').update(pngBuffer).digest('hex');
               const phash = await computePerceptualHash(pngBuffer);
 
@@ -440,6 +444,7 @@ export class GenerationProcessor {
 
               generatedCount++;
             } catch (itemErr: any) {
+              await Promise.allSettled([unlink(outputFilePath), unlink(thumbFilePath)]);
               console.warn(`[GenerationWorker] Failed generating creative #${globalIdx}:`, itemErr.message);
               failedCount++;
             }
@@ -511,7 +516,8 @@ export class GenerationProcessor {
 
       await prisma.generationBatch.updateMany({
         where: owned(),
-        data: { leaseOwner: null, leaseUntil: null,
+        data: {
+          leaseOwner: null, leaseUntil: null,
           status: BatchStatus.FAILED,
           errorDetails: err.message || 'Unknown batch error',
         },
@@ -569,135 +575,145 @@ export class GenerationProcessor {
         existing.campaign.niche.name,
         usedUrls,
       );
-    } catch {}
+    } catch { }
 
-    const regenKey = `${creativeId}-regen-${crypto.randomBytes(4).toString('hex')}.png`;
+    const regenBase = `${creativeId}-regen-${crypto.randomBytes(4).toString('hex')}`;
+    const regenKey = `${regenBase}.png`;
+    const regenThumbKey = `${regenBase}-thumb.png`;
     const folder = existing.batchId || 'regenerated';
     const outputFilePath = path.join(resolveUploadsDir(), 'creatives', folder, regenKey);
+    const thumbFilePath = path.join(resolveUploadsDir(), 'creatives', folder, regenThumbKey);
     const publicUrl = `/uploads/creatives/${folder}/${regenKey}`;
+    const thumbUrl = `/uploads/creatives/${folder}/${regenThumbKey}`;
 
-    const renderResult = await renderPinToFile(
-      {
-        templateId: nextTemplate.id,
-        headline: concept.overlayHeadline,
-        subtitle: concept.overlaySubtitle,
-        domain: existing.destinationUrl,
-        brandName: existing.campaign.website?.name || existing.campaign.niche.name,
-        brandColors: existing.campaign.brandColors,
-        brandLogoUrl: existing.campaign.brandLogoUrl || undefined,
-        imageUrl: selectedStock?.portraitUrl,
-      },
-      outputFilePath,
-    );
+    try {
+      const renderResult = await renderPinToFile(
+        {
+          templateId: nextTemplate.id,
+          headline: concept.overlayHeadline,
+          subtitle: concept.overlaySubtitle,
+          domain: existing.destinationUrl,
+          brandName: existing.campaign.website?.name || existing.campaign.niche.name,
+          brandColors: existing.campaign.brandColors,
+          brandLogoUrl: existing.campaign.brandLogoUrl || undefined,
+          imageUrl: selectedStock?.portraitUrl,
+        },
+        outputFilePath,
+      );
 
-    const pngBuffer = await readFile(outputFilePath);
-    const sha256Hash = crypto.createHash('sha256').update(pngBuffer).digest('hex');
-    const phash = await computePerceptualHash(pngBuffer);
-    const articleText = existing.article
-      ? `${existing.article.title} ${existing.article.excerpt ?? ''} ${existing.article.content}`
-      : topicBrief;
+      const pngBuffer = await readFile(outputFilePath);
+      const renderedThumb = await renderPinThumbnailFromPng(pngBuffer, thumbFilePath).then(() => true).catch(() => false);
+      const sha256Hash = crypto.createHash('sha256').update(pngBuffer).digest('hex');
+      const phash = await computePerceptualHash(pngBuffer);
+      const articleText = existing.article
+        ? `${existing.article.title} ${existing.article.excerpt ?? ''} ${existing.article.content}`
+        : topicBrief;
 
-    const qualityEval = evaluateQualityGate(
-      {
-        title: concept.title,
-        description: concept.description,
-        destinationUrl: existing.destinationUrl,
-        articleText,
-        primaryKeyword: concept.keywords?.[0],
-        imageDimensions: { width: renderResult.width, height: renderResult.height },
-        isDestinationHealthy: true,
-        isDuplicateText: concept.title.trim().toLowerCase() === existing.title.trim().toLowerCase(),
-      },
-      existing.campaign.qualityThreshold || 80,
-    );
-
-    const altText = [
-      concept.overlayHeadline || concept.title,
-      selectedStock?.alt,
-      selectedStock?.attributionRequired ? `Photo by ${selectedStock.photographer} (${selectedStock.license})` : undefined,
-    ]
-      .filter(Boolean)
-      .join(' — ')
-      .slice(0, 480);
-
-    await prisma.$transaction(async (tx) => {
-      await tx.pinCreative.update({
-        where: { id: creativeId, status: PinStatus.REGENERATE_REQUIRED },
-        data: {
+      const qualityEval = evaluateQualityGate(
+        {
           title: concept.title,
           description: concept.description,
-          altText,
-          templateId: nextTemplate.id,
-          imageUrl: publicUrl,
-          thumbnailUrl: publicUrl,
-          qualityScore: qualityEval.totalScore,
-          status: qualityEval.hardFails.length > 0 ? PinStatus.NEEDS_REVIEW : PinStatus.DRAFT,
-          rejectionReason: null,
+          destinationUrl: existing.destinationUrl,
+          articleText,
+          primaryKeyword: concept.keywords?.[0],
+          imageDimensions: { width: renderResult.width, height: renderResult.height },
+          isDestinationHealthy: true,
+          isDuplicateText: concept.title.trim().toLowerCase() === existing.title.trim().toLowerCase(),
         },
-      });
-      await tx.qualityCheck.upsert({
-        where: { creativeId },
-        create: {
-          creativeId,
-          totalScore: qualityEval.totalScore,
-          relevanceScore: qualityEval.relevanceScore,
-          accuracyScore: qualityEval.accuracyScore,
-          visualScore: qualityEval.visualScore,
-          copyScore: qualityEval.copyScore,
-          keywordScore: qualityEval.keywordScore,
-          originalityScore: qualityEval.originalityScore,
-          technicalScore: qualityEval.technicalScore,
-          hardFails: qualityEval.hardFails,
-          reasons: [
-            ...qualityEval.reasons,
-            selectedStock
-              ? `Image mode: stock:${selectedStock.source} | Photo by ${selectedStock.photographer} (${selectedStock.license})`
-              : 'Image mode: svg-fallback',
-          ],
-        },
-        update: {
-          totalScore: qualityEval.totalScore,
-          relevanceScore: qualityEval.relevanceScore,
-          accuracyScore: qualityEval.accuracyScore,
-          visualScore: qualityEval.visualScore,
-          copyScore: qualityEval.copyScore,
-          keywordScore: qualityEval.keywordScore,
-          originalityScore: qualityEval.originalityScore,
-          technicalScore: qualityEval.technicalScore,
-          hardFails: qualityEval.hardFails,
-          reasons: [
-            ...qualityEval.reasons,
-            selectedStock
-              ? `Image mode: stock:${selectedStock.source} | Photo by ${selectedStock.photographer} (${selectedStock.license})`
-              : 'Image mode: svg-fallback',
-          ],
-        },
-      });
-      await tx.mediaAsset.create({
-        data: {
-          creativeId,
-          storageKey: `creatives/${folder}/${regenKey}`,
-          publicUrl,
-          mimeType: 'image/png',
-          fileSize: renderResult.fileSize,
-          width: renderResult.width,
-          height: renderResult.height,
-          sha256Hash,
-          phash,
-        },
-      });
-      await tx.auditLog.create({
-        data: {
-          userId: existing.campaign.userId,
-          action: 'CREATIVE_REGENERATED',
-          resourceType: 'CREATIVE',
-          resourceId: creativeId,
-          diffJson: { previousTemplate: existing.templateId, nextTemplate: nextTemplate.id, phash },
-        },
-      });
-    });
+        existing.campaign.qualityThreshold || 80,
+      );
 
-    return { regenerated: true, creativeId };
+      const altText = [
+        concept.overlayHeadline || concept.title,
+        selectedStock?.alt,
+        selectedStock?.attributionRequired ? `Photo by ${selectedStock.photographer} (${selectedStock.license})` : undefined,
+      ]
+        .filter(Boolean)
+        .join(' — ')
+        .slice(0, 480);
+
+      await prisma.$transaction(async (tx) => {
+        await tx.pinCreative.update({
+          where: { id: creativeId, status: PinStatus.REGENERATE_REQUIRED },
+          data: {
+            title: concept.title,
+            description: concept.description,
+            altText,
+            templateId: nextTemplate.id,
+            imageUrl: publicUrl,
+            thumbnailUrl: renderedThumb ? thumbUrl : publicUrl,
+            qualityScore: qualityEval.totalScore,
+            status: qualityEval.hardFails.length > 0 ? PinStatus.NEEDS_REVIEW : PinStatus.DRAFT,
+            rejectionReason: null,
+          },
+        });
+        await tx.qualityCheck.upsert({
+          where: { creativeId },
+          create: {
+            creativeId,
+            totalScore: qualityEval.totalScore,
+            relevanceScore: qualityEval.relevanceScore,
+            accuracyScore: qualityEval.accuracyScore,
+            visualScore: qualityEval.visualScore,
+            copyScore: qualityEval.copyScore,
+            keywordScore: qualityEval.keywordScore,
+            originalityScore: qualityEval.originalityScore,
+            technicalScore: qualityEval.technicalScore,
+            hardFails: qualityEval.hardFails,
+            reasons: [
+              ...qualityEval.reasons,
+              selectedStock
+                ? `Image mode: stock:${selectedStock.source} | Photo by ${selectedStock.photographer} (${selectedStock.license})`
+                : 'Image mode: svg-fallback',
+            ],
+          },
+          update: {
+            totalScore: qualityEval.totalScore,
+            relevanceScore: qualityEval.relevanceScore,
+            accuracyScore: qualityEval.accuracyScore,
+            visualScore: qualityEval.visualScore,
+            copyScore: qualityEval.copyScore,
+            keywordScore: qualityEval.keywordScore,
+            originalityScore: qualityEval.originalityScore,
+            technicalScore: qualityEval.technicalScore,
+            hardFails: qualityEval.hardFails,
+            reasons: [
+              ...qualityEval.reasons,
+              selectedStock
+                ? `Image mode: stock:${selectedStock.source} | Photo by ${selectedStock.photographer} (${selectedStock.license})`
+                : 'Image mode: svg-fallback',
+            ],
+          },
+        });
+        await tx.mediaAsset.create({
+          data: {
+            creativeId,
+            storageKey: `creatives/${folder}/${regenKey}`,
+            publicUrl,
+            mimeType: 'image/png',
+            fileSize: renderResult.fileSize,
+            width: renderResult.width,
+            height: renderResult.height,
+            sha256Hash,
+            phash,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            userId: existing.campaign.userId,
+            action: 'CREATIVE_REGENERATED',
+            resourceType: 'CREATIVE',
+            resourceId: creativeId,
+            diffJson: { previousTemplate: existing.templateId, nextTemplate: nextTemplate.id, phash },
+          },
+        });
+      });
+
+      return { regenerated: true, creativeId };
+    } catch (regenErr) {
+      await Promise.allSettled([unlink(outputFilePath), unlink(thumbFilePath)]);
+      throw regenErr;
+    }
   }
 
   /**
@@ -714,12 +730,15 @@ export class GenerationProcessor {
       select: { id: true },
     });
     let count = 0;
-    for (const item of due) {
-      try {
-        const res = await this.regenerateCreativeById(item.id);
-        if (res.regenerated) count++;
-      } catch (err: any) {
-        console.warn(`[GenerationWorker] Regeneration failed for ${item.id}:`, err?.message || err);
+    for (let i = 0; i < due.length; i += 2) {
+      const slice = due.slice(i, i + 2);
+      const settled = await Promise.allSettled(slice.map((item) => this.regenerateCreativeById(item.id)));
+      for (const r of settled) {
+        if (r.status === 'fulfilled' && r.value.regenerated) {
+          count++;
+        } else if (r.status === 'rejected') {
+          console.warn('[GenerationWorker] Regeneration failed:', r.reason?.message || r.reason);
+        }
       }
     }
     return count;
