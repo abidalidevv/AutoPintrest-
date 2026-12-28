@@ -28,7 +28,7 @@ describe('Pin Graphic Template Renderer', () => {
     expect(result.svg).toContain('viewBox="0 0 1000 1500"');
     expect(result.svg).toContain('The Ultimate Sourdough Starter Revival Guide');
     expect(result.svg).toContain('ARTISAN HEARTH BAKERY');
-    expect(result.svg).toContain('artisanhearthbakery.com');
+    expect(result.svg.toLowerCase()).toContain('artisanhearthbakery.com');
   });
 
   it('escapes unsafe XML/HTML entities to prevent XSS or SVG injection', () => {

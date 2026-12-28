@@ -85,6 +85,10 @@ export class GeminiProvider implements TextAIProvider {
       }
     }
 
+    if (!lastError && this.keyPool.hasKeys) {
+      const retryMs = this.keyPool.retryAfterMs();
+      throw new Error(`Gemini API keys are temporarily cooling down (retry after ${retryMs}ms).`);
+    }
     throw lastError || new Error('Gemini API request failed');
   }
 

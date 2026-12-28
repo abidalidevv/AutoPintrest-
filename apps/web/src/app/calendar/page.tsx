@@ -12,35 +12,43 @@ import {
   Sparkles,
   Loader2,
 } from 'lucide-react';
-import { usePublishingCalendar, useExportPack } from '@/hooks';
+import { usePublishingCalendar, useExternalReceipts } from '@/hooks';
+import { publishingApi } from '@/lib/api/publishing.api';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 
 export default function CalendarPage() {
   const { data: calendarRes, isLoading, error, refetch } = usePublishingCalendar();
-  const exportPackMutation = useExportPack();
+  const { data: receiptsRes } = useExternalReceipts();
+  const [downloadingBatch, setDownloadingBatch] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   const scheduledSlots = calendarRes?.scheduledSlots ?? [];
+  const receipts = receiptsRes?.data ?? [];
 
-  const handleExportPack = async () => {
+  const handleDownloadLatestCsv = async () => {
+    const latest = receipts[0];
+    if (!latest) return;
+    setDownloadingBatch(true);
     try {
-      const res = await exportPackMutation.mutateAsync();
+      const res = await publishingApi.downloadReceiptCsv(latest.batchId);
       if (res.csvContent) {
         const blob = new Blob([res.csvContent], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `pinpilot-calendar-export-${Date.now()}.csv`;
+        a.download = `pinpilot-bulk-export-${latest.batchId.slice(0, 8)}.csv`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       }
-      setFeedbackMessage(res.message || `Exported ${res.totalItems} scheduled pins to CSV.`);
+      setFeedbackMessage(`Downloaded Pinterest 8-column CSV (${res.totalItems} item(s)) from confirmed receipt.`);
       setTimeout(() => setFeedbackMessage(null), 5000);
     } catch (err: any) {
-      alert(`Export failed: ${err?.message || 'Unknown error'}`);
+      alert(`CSV download failed: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setDownloadingBatch(false);
     }
   };
 
@@ -82,18 +90,27 @@ export default function CalendarPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={handleExportPack}
-            disabled={exportPackMutation.isPending}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 shadow-sm cursor-pointer disabled:opacity-50"
+          <Link
+            href="/creatives"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-xs font-semibold text-white shadow-sm"
           >
-            {exportPackMutation.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
-            ) : (
-              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-            )}
-            Export Bulk CSV &amp; ZIP
-          </button>
+            <FileSpreadsheet className="h-4 w-4" />
+            Export Selected CSV / RSS
+          </Link>
+          {receipts.length > 0 && (
+            <button
+              onClick={handleDownloadLatestCsv}
+              disabled={downloadingBatch}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              {downloadingBatch ? (
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-600" />
+              ) : (
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+              )}
+              Re-download Last Receipt CSV
+            </button>
+          )}
         </div>
       </div>
 

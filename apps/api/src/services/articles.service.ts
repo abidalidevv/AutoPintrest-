@@ -12,29 +12,53 @@ export class ArticlesService {
     private readonly auditService: AuditService = new AuditService(prisma),
   ) {}
 
-  async findByUser(userId: string, websiteId?: string, limit = 50, offset = 0) {
-    const articles = await this.prisma.article.findMany({
-      where: {
-        website: { userId },
-        ...(websiteId ? { websiteId } : {}),
-        isDeleted: false,
-      },
-      include: {
-        website: { select: { id: true, name: true, domain: true } },
-        _count: { select: { creatives: true, analyses: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-      take: Math.min(limit, 100),
-      skip: offset,
-    });
+  async findByUser(userId: string, websiteId?: string, limit = 50, offset = 0, search?: string) {
+    const cleanSearch = (search || '').trim();
+    const take = Math.min(Math.max(Number(limit) || 50, 1), 100);
+    const skip = Math.max(Number(offset) || 0, 0);
+    const where: any = {
+      website: { userId },
+      ...(websiteId ? { websiteId } : {}),
+      isDeleted: false,
+      ...(cleanSearch
+        ? {
+            OR: [
+              { title: { contains: cleanSearch, mode: 'insensitive' } },
+              { canonicalUrl: { contains: cleanSearch, mode: 'insensitive' } },
+              { categories: { hasSome: [cleanSearch] } },
+            ],
+          }
+        : {}),
+    };
 
-    const total = await this.prisma.article.count({
-      where: {
-        website: { userId },
-        ...(websiteId ? { websiteId } : {}),
-        isDeleted: false,
-      },
-    });
+    const [articles, total] = await Promise.all([
+      this.prisma.article.findMany({
+        where,
+        select: {
+          id: true,
+          websiteId: true,
+          canonicalUrl: true,
+          title: true,
+          excerpt: true,
+          author: true,
+          publishDate: true,
+          featuredImage: true,
+          categories: true,
+          tags: true,
+          wordCount: true,
+          contentHash: true,
+          healthStatus: true,
+          createdAt: true,
+          updatedAt: true,
+          website: { select: { id: true, name: true, domain: true } },
+          _count: { select: { creatives: true, analyses: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take,
+        skip,
+      }),
+      this.prisma.article.count({ where }),
+    ]);
 
     return {
       data: articles.map((a) => ({

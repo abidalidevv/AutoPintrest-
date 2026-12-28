@@ -94,6 +94,12 @@ function buildPinSvgMarkup(input: RenderPinInput, template: TemplateStyle, hasBg
 
   const isTopBanner = template.id === 'minimalist-typography';
   const isDarkScrim = template.id === 'headline-hero' || template.id === 'bold-contrast';
+  const isEditorial = template.id === 'editorial-magazine';
+  const isChecklist = template.id === 'checklist';
+  const isNumbered = template.id === 'numbered-list';
+  const isStepByStep = template.id === 'step-by-step';
+  const isBeforeAfter = template.id === 'before-after';
+  const isCollage = template.id === 'photo-collage';
 
   const cardBlock = isTopBanner
     ? `
@@ -109,6 +115,106 @@ function buildPinSvgMarkup(input: RenderPinInput, template: TemplateStyle, hasBg
         <rect width="${Math.min(620, Math.max(260, safeDomain.length * 14 + 70))}" height="56" rx="28" fill="#0f172a" fill-opacity="0.88"/>
         <text x="30" y="35" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#ffffff">${safeDomain}</text>
       </g>`
+    : isEditorial
+      ? `
+      <!-- Editorial Magazine Masthead Band -->
+      <rect x="44" y="44" width="912" height="1412" fill="none" stroke="#fafaf9" stroke-opacity="0.7" stroke-width="3"/>
+      <rect x="60" y="64" width="880" height="390" rx="8" fill="#fafaf9" fill-opacity="0.96" filter="url(#cardDropShadow)"/>
+      <line x1="100" y1="115" x2="900" y2="115" stroke="${accentColor}" stroke-width="3"/>
+      <text x="500" y="102" text-anchor="middle" font-family="Georgia, serif" font-size="19" font-weight="700" fill="${accentColor}" letter-spacing="4">${safeBrand}</text>
+      <text font-family="Georgia, serif" font-size="45" font-weight="700" fill="#1c1917">
+        ${headlineLines.map((line, i) => `<tspan x="105" y="${178 + i * 54}">${escapeXml(line)}</tspan>`).join('')}
+      </text>
+      ${subtitleLines.length ? `<text font-family="Georgia, serif" font-size="22" font-style="italic" fill="#57534e">${subtitleLines.map((line, i) => `<tspan x="105" y="${360 + i * 30}">${escapeXml(line)}</tspan>`).join('')}</text>` : ''}
+      <rect x="60" y="1370" width="880" height="60" rx="6" fill="#1c1917" fill-opacity="0.92"/>
+      <text x="500" y="1408" text-anchor="middle" font-family="Georgia, serif" font-size="21" font-weight="700" fill="#fafaf9" letter-spacing="1.5">READ THE ISSUE AT ${safeDomain.toUpperCase()}</text>`
+    : isChecklist
+      ? `
+      <!-- Checklist Action Card -->
+      <g transform="translate(60, 56)">
+        <rect width="${Math.max(260, pillWidth)}" height="52" rx="10" fill="${accentColor}" filter="url(#cardDropShadow)"/>
+        <text x="${Math.max(260, pillWidth) / 2}" y="33" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="#ffffff" letter-spacing="1.2">CHECKLIST • ${safeBrand}</text>
+      </g>
+      <rect x="60" y="790" width="880" height="645" rx="24" fill="#ffffff" fill-opacity="0.97" filter="url(#cardDropShadow)"/>
+      <rect x="60" y="790" width="14" height="645" rx="7" fill="${accentColor}"/>
+      <text font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="800" fill="#1e293b">
+        ${headlineLines.map((line, i) => `<tspan x="108" y="${862 + i * 52}">${escapeXml(line)}</tspan>`).join('')}
+      </text>
+      <g transform="translate(108, 1065)">
+        <rect width="785" height="58" rx="12" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5"/>
+        <circle cx="34" cy="29" r="15" fill="${accentColor}"/><text x="34" y="35" text-anchor="middle" font-size="18" font-weight="800" fill="#ffffff">✓</text>
+        <text x="66" y="35" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#14532d">${escapeXml((subtitleLines[0] || 'Proven prep steps checked').slice(0, 48))}</text>
+      </g>
+      <g transform="translate(108, 1138)">
+        <rect width="785" height="58" rx="12" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1.5"/>
+        <circle cx="34" cy="29" r="15" fill="${accentColor}"/><text x="34" y="35" text-anchor="middle" font-size="18" font-weight="800" fill="#ffffff">✓</text>
+        <text x="66" y="35" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#14532d">${escapeXml((subtitleLines[1] || 'Save this pin for quick reference').slice(0, 48))}</text>
+      </g>
+      <g transform="translate(108, 1342)">
+        <rect width="785" height="56" rx="12" fill="#0f172a"/>
+        <text x="392" y="35" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#ffffff">FULL CHECKLIST: ${safeDomain}</text>
+      </g>`
+    : isNumbered
+      ? `
+      <!-- Numbered Listicle Callout Badge -->
+      <rect x="60" y="870" width="880" height="560" rx="28" fill="#fffbeb" fill-opacity="0.97" filter="url(#cardDropShadow)" stroke="${accentColor}" stroke-width="3"/>
+      <circle cx="500" cy="870" r="68" fill="${accentColor}" filter="url(#cardDropShadow)"/>
+      <text x="500" y="892" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="56" font-weight="900" fill="#ffffff">${escapeXml(badgeNumber || '5')}</text>
+      <text x="500" y="982" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="${accentColor}" letter-spacing="2">${safeBrand}</text>
+      <text text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="45" font-weight="800" fill="#78350f">
+        ${headlineLines.map((line, i) => `<tspan x="500" y="${1048 + i * 54}">${escapeXml(line)}</tspan>`).join('')}
+      </text>
+      ${subtitleLines.length ? `<text text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="500" fill="#92400e">${subtitleLines.map((line, i) => `<tspan x="500" y="${1238 + i * 32}">${escapeXml(line)}</tspan>`).join('')}</text>` : ''}
+      <rect x="140" y="1338" width="720" height="56" rx="28" fill="#78350f"/>
+      <text x="500" y="1373" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#fef3c7">${safeDomain}</text>`
+    : isStepByStep
+      ? `
+      <!-- Step-by-Step Vertical Rail Card -->
+      <rect x="60" y="820" width="880" height="610" rx="26" fill="#f0fdf4" fill-opacity="0.97" filter="url(#cardDropShadow)"/>
+      <line x1="138" y1="905" x2="138" y2="1280" stroke="${accentColor}" stroke-width="5" stroke-dasharray="10,8"/>
+      <circle cx="138" cy="905" r="28" fill="${accentColor}"/><text x="138" y="914" text-anchor="middle" font-size="24" font-weight="900" fill="#ffffff">1</text>
+      <circle cx="138" cy="1100" r="28" fill="${accentColor}"/><text x="138" y="1109" text-anchor="middle" font-size="24" font-weight="900" fill="#ffffff">2</text>
+      <circle cx="138" cy="1280" r="28" fill="${accentColor}"/><text x="138" y="1289" text-anchor="middle" font-size="24" font-weight="900" fill="#ffffff">3</text>
+      <text x="195" y="882" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="${accentColor}" letter-spacing="1.5">STEP-BY-STEP • ${safeBrand}</text>
+      <text font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="800" fill="#14532d">
+        ${headlineLines.map((line, i) => `<tspan x="195" y="${945 + i * 52}">${escapeXml(line)}</tspan>`).join('')}
+      </text>
+      ${subtitleLines.length ? `<text font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="500" fill="#166534">${subtitleLines.map((line, i) => `<tspan x="195" y="${1140 + i * 34}">${escapeXml(line)}</tspan>`).join('')}</text>` : ''}
+      <rect x="195" y="1335" width="690" height="56" rx="14" fill="#14532d"/>
+      <text x="540" y="1370" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700" fill="#dcfce7">FOLLOW FULL WALKTHROUGH • ${safeDomain}</text>`
+    : isBeforeAfter
+      ? `
+      <!-- Before & After Contrast Card -->
+      <g transform="translate(60, 56)">
+        <rect width="190" height="48" rx="24" fill="#0f172a" fill-opacity="0.88"/>
+        <text x="95" y="31" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="800" fill="#fca5a5">BEFORE</text>
+        <rect x="206" width="190" height="48" rx="24" fill="${accentColor}"/>
+        <text x="301" y="31" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="800" fill="#ffffff">AFTER FIX</text>
+      </g>
+      <rect x="60" y="855" width="880" height="575" rx="24" fill="#0f172a" fill-opacity="0.93" filter="url(#cardDropShadow)"/>
+      <rect x="60" y="855" width="440" height="14" fill="#ef4444"/>
+      <rect x="500" y="855" width="440" height="14" fill="#10b981"/>
+      <text x="105" y="925" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="800" fill="#34d399" letter-spacing="1.4">${safeBrand}</text>
+      <text font-family="Segoe UI, Arial, sans-serif" font-size="47" font-weight="800" fill="#ffffff">
+        ${headlineTspans}
+      </text>
+      ${subtitleLines.length ? `<text font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="400" fill="#cbd5e1">${subtitleTspans}</text>` : ''}
+      <rect x="105" y="1335" width="770" height="56" rx="12" fill="${accentColor}"/>
+      <text x="490" y="1370" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="800" fill="#ffffff">COMPARE RESULTS ON ${safeDomain.toUpperCase()}</text>`
+    : isCollage
+      ? `
+      <!-- Center Floating Collage Overlay Card -->
+      <line x1="50" y1="500" x2="950" y2="500" stroke="#ffffff" stroke-opacity="0.55" stroke-width="6"/>
+      <line x1="50" y1="1020" x2="950" y2="1020" stroke="#ffffff" stroke-opacity="0.55" stroke-width="6"/>
+      <rect x="85" y="535" width="830" height="450" rx="28" fill="#ffffff" fill-opacity="0.96" filter="url(#cardDropShadow)"/>
+      <rect x="330" y="513" width="340" height="44" rx="22" fill="${accentColor}"/>
+      <text x="500" y="542" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800" fill="#ffffff" letter-spacing="1.2">${safeBrand}</text>
+      <text text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="45" font-weight="800" fill="#18181b">
+        ${headlineLines.map((line, i) => `<tspan x="500" y="${640 + i * 54}">${escapeXml(line)}</tspan>`).join('')}
+      </text>
+      ${subtitleLines.length ? `<text text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="23" font-weight="500" fill="#52525b">${subtitleLines.map((line, i) => `<tspan x="500" y="${828 + i * 32}">${escapeXml(line)}</tspan>`).join('')}</text>` : ''}
+      <rect x="210" y="910" width="580" height="48" rx="24" fill="#18181b"/>
+      <text x="500" y="941" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="700" fill="#ffffff">${safeDomain}</text>`
     : isDarkScrim
       ? `
       <!-- Top Brand Pill -->
@@ -236,15 +342,32 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
             if (failedAt && Date.now() - failedAt < FAILED_URL_TTL_MS) {
               bgBuffer = null;
             } else {
-              const res = await fetch(input.imageUrl, { signal: AbortSignal.timeout(4500) });
-              if (res.ok) {
+              const u = new URL(input.imageUrl);
+              const host = u.hostname.toLowerCase();
+              const blockedHost =
+                host === 'localhost' ||
+                host.startsWith('127.') ||
+                host.startsWith('10.') ||
+                host.startsWith('192.168.') ||
+                host === '169.254.169.254' ||
+                /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+              if (blockedHost) {
+                throw new Error('Blocked private/loopback image host.');
+              }
+              const res = await fetch(input.imageUrl, {
+                redirect: 'error',
+                signal: AbortSignal.timeout(4500),
+              });
+              if (res.ok && Number(res.headers.get('content-length') || '0') <= 10 * 1024 * 1024) {
                 const arr = await res.arrayBuffer();
-                bgBuffer = Buffer.from(arr);
-                if (IMAGE_BUFFER_CACHE.size >= MAX_IMAGE_CACHE_SIZE) {
-                  const oldestKey = IMAGE_BUFFER_CACHE.keys().next().value;
-                  if (oldestKey) IMAGE_BUFFER_CACHE.delete(oldestKey);
+                if (arr.byteLength <= 10 * 1024 * 1024) {
+                  bgBuffer = Buffer.from(arr);
+                  if (IMAGE_BUFFER_CACHE.size >= MAX_IMAGE_CACHE_SIZE) {
+                    const oldestKey = IMAGE_BUFFER_CACHE.keys().next().value;
+                    if (oldestKey) IMAGE_BUFFER_CACHE.delete(oldestKey);
+                  }
+                  IMAGE_BUFFER_CACHE.set(input.imageUrl, bgBuffer);
                 }
-                IMAGE_BUFFER_CACHE.set(input.imageUrl, bgBuffer);
               } else {
                 FAILED_IMAGE_COOLDOWN.set(input.imageUrl, Date.now());
               }
@@ -313,4 +436,45 @@ export async function renderPinToFile(
     height: 1500,
     fileSize: pngBuffer.byteLength,
   };
+}
+
+/**
+ * Generates a lightweight 300x450 grid thumbnail PNG from an already rendered 1000x1500 Pin buffer.
+ */
+export async function renderPinThumbnailFromPng(
+  pngBuffer: Buffer,
+  outputPath: string,
+  width = 300,
+  height = 450,
+): Promise<{ filePath: string; width: number; height: number; fileSize: number }> {
+  const thumb = await sharp(pngBuffer).resize(width, height, { fit: 'cover' }).png({ quality: 82 }).toBuffer();
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await fs.writeFile(outputPath, thumb);
+  return {
+    filePath: outputPath,
+    width,
+    height,
+    fileSize: thumb.byteLength,
+  };
+}
+
+/**
+ * Computes a 64-bit difference hash (dHash) visual similarity signature for near-duplicate PNG detection.
+ */
+export async function computePerceptualHash(buffer: Buffer): Promise<string> {
+  const { data } = await sharp(buffer)
+    .resize(9, 8, { fit: 'fill' })
+    .grayscale()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  let bits = 0n;
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const left = data[row * 9 + col] ?? 0;
+      const right = data[row * 9 + col + 1] ?? 0;
+      bits = (bits << 1n) | (left > right ? 1n : 0n);
+    }
+  }
+  return bits.toString(16).padStart(16, '0');
 }

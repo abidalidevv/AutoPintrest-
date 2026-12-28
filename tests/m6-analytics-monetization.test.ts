@@ -367,49 +367,32 @@ describe('Milestone M6: Pinterest Analytics, GA4, AdSense & Profit Dashboard', (
   // SUITE 4: REVENUE ATTRIBUTION LEDGER & AUDIT INTEGRITY (CRITICAL)
   // =========================================================================
   describe('4. Attribution Ledger & Revenue Rules (Zero Double-Counting)', () => {
-    it('reconciles Pinterest clicks, GA4 sessions, and AdSense revenue into balanced ledger', async () => {
-      const ledger = await analyticsService.getAttributionLedger(userA.id, {
-        startDate: '2026-11-01',
-        endDate: '2026-11-24',
-        websiteId: websiteAId,
+    it('reads actual Pinterest counts twice without creating revenue or persisting allocations', async () => {
+      const where = { pinId: { in: [pinA1Id, pinA2Id] } };
+      const before = await prisma.pinAttributionDaily.findMany({ where });
+      const metrics = await prisma.pinterestAnalyticsDaily.aggregate({ where, _sum: { outboundClicks: true } });
+      const read = () => analyticsService.getAttributionLedger(userA.id, {
+        startDate: '2026-11-01', endDate: '2026-11-24', websiteId: websiteAId,
       });
-
+      const ledger = await read();
+      expect((await read()).summary).toEqual(ledger.summary);
+      expect(ledger.summary.totalPinterestOutboundClicks).toBe(metrics._sum.outboundClicks);
       expect(ledger.entries.length).toBeGreaterThan(0);
-      expect(ledger.summary).toBeDefined();
-
-      // Metric Segregation: Outbound clicks and GA4 sessions must not be forced identical
-      const firstEntry = ledger.entries[0];
-      expect(firstEntry.pinterestOutboundClicks).toBeDefined();
-      expect(firstEntry.ga4Sessions).toBeDefined();
-
-      // Mandatory ESTIMATED ALLOCATION label
-      expect(firstEntry.revenueAttributionType).toBe('ESTIMATED_ALLOCATION');
-      expect(ledger.summary.revenueLabel).toBe('ESTIMATED ALLOCATION');
-
-      // Zero double-counting check: Sum of all creative revenues must equal total site revenue
-      const sumAllocated = ledger.entries.reduce(
-        (sum, e) => sum + e.estimatedAllocatedRevenueUsd,
-        0,
-      );
-      expect(Math.abs(sumAllocated - ledger.summary.totalSiteAdSenseRevenueUsd)).toBeLessThanOrEqual(0.05);
-
-      // Net profit calculation: allocatedRevenue - totalCost
-      for (const entry of ledger.entries) {
-        const expectedProfit = Number((entry.estimatedAllocatedRevenueUsd - entry.totalCostUsd).toFixed(2));
-        expect(entry.estimatedNetProfitUsd).toBeCloseTo(expectedProfit, 1);
-      }
+      expect(ledger.entries.every(e => e.ga4Sessions === null && e.estimatedAllocatedRevenueUsd === null)).toBe(true);
+      expect(ledger.summary.revenueLabel).toBe('UNAVAILABLE');
+      expect(await prisma.pinAttributionDaily.findMany({ where })).toEqual(before);
     });
 
-    it('persists reconciled daily entries to PinAttributionDaily in PostgreSQL', async () => {
-      const savedAttributions = await prisma.pinAttributionDaily.findMany({
-        where: { pinId: { in: [pinA1Id, pinA2Id] } },
-      });
-
-      expect(savedAttributions.length).toBeGreaterThan(0);
-      const firstAttr = savedAttributions[0];
-      expect(firstAttr.revenueAttributionType).toBe('ESTIMATED_ALLOCATION');
-      expect(firstAttr.ga4Sessions).toBeGreaterThan(0);
-      expect(Number(firstAttr.estimatedAllocatedRevenueUsd)).toBeGreaterThan(0);
+    it('excludes old simulated receipts from reads and sync even with stored clicks', async () => {
+      const pin = await prisma.pin.findUniqueOrThrow({ where: { id: pinA1Id } });
+      try {
+        await prisma.pin.update({ where: { id: pin.id }, data: { externalPinId: 'mock_ptr_' + pin.id } });
+        expect((await analyticsService.getOverview(userA.id)).totalOutboundClicks).toBe(0);
+        expect((await analyticsService.getTopPins(userA.id)).some(p => p.pinId === pin.id)).toBe(false);
+        await expect(pinterestService.syncPinAnalytics(pin.id, '2026-11-01', '2026-11-24', userA.id)).rejects.toThrow(/receipt/i);
+      } finally {
+        await prisma.pin.update({ where: { id: pin.id }, data: { externalPinId: pin.externalPinId } });
+      }
     });
   });
 
@@ -451,7 +434,7 @@ describe('Milestone M6: Pinterest Analytics, GA4, AdSense & Profit Dashboard', (
       expect(pt.adSenseRevenue).toBeDefined();
     });
 
-    it('GET /analytics/top-pins returns ranked pins with outbound clicks and estimated revenue', async () => {
+    it('GET /analytics/top-pins returns ranked pins without inferred revenue', async () => {
       const topPins = await analyticsController.getTopPins(5, userA as any);
 
       expect(Array.isArray(topPins)).toBe(true);
@@ -460,8 +443,8 @@ describe('Milestone M6: Pinterest Analytics, GA4, AdSense & Profit Dashboard', (
       expect(top.pinId).toBeDefined();
       expect(top.title).toBeDefined();
       expect(top.outboundClicks).toBeGreaterThan(0);
-      expect(top.estimatedAttributedRevenueUsd).toBeGreaterThan(0);
-      expect(top.revenueLabel).toBe('ESTIMATED ALLOCATION');
+      expect(top.estimatedAttributedRevenueUsd).toBeNull();
+      expect(top.revenueLabel).toBe('UNAVAILABLE');
     });
 
     it('GET /analytics/top-campaigns returns rollup performance per campaign', async () => {
@@ -472,7 +455,7 @@ describe('Milestone M6: Pinterest Analytics, GA4, AdSense & Profit Dashboard', (
       const camp = topCampaigns[0];
       expect(camp.campaignId).toBe(campaignAId);
       expect(camp.name).toBe('Holiday Appetizers 2026');
-      expect(camp.revenueLabel).toBe('ESTIMATED ALLOCATION');
+      expect(camp.revenueLabel).toBe('UNAVAILABLE');
     });
 
     it('POST /analytics/sync triggers multi-channel synchronization and audit logging', async () => {

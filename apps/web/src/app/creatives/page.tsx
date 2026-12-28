@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { publishingApi } from '@/lib/api/publishing.api';
 import Link from 'next/link';
 import {
   Images,
@@ -111,8 +112,25 @@ export default function CreativesPage() {
   const [scheduleBoardId, setScheduleBoardId] = useState('');
   const [scheduleDateTime, setScheduleDateTime] = useState('');
   const [scheduleIntervalMin, setScheduleIntervalMin] = useState(60);
+  const [confirmRoute, setConfirmRoute] = useState(false);
   const [schedulePublishNow, setSchedulePublishNow] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [preview, setPreview] = useState<{ key: string; slots: { creativeId: string; scheduledFor: string }[] } | null>(null);
   const [scheduleFeedback, setScheduleFeedback] = useState<string | null>(null);
+
+  // External CSV / RSS Export Modal State
+  const [exportCreativeIds, setExportCreativeIds] = useState<string[] | null>(null);
+  const [exportChannel, setExportChannel] = useState<'CSV' | 'RSS'>('CSV');
+  const [exportBoardName, setExportBoardName] = useState('');
+  const [exportDateTime, setExportDateTime] = useState('');
+  const [exportIntervalMin, setExportIntervalMin] = useState(60);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportPreview, setExportPreview] = useState<{
+    previewId: string;
+    headers: string[];
+    rows: string[][];
+    websiteId: string;
+  } | null>(null);
 
   const creatives = creativesRes?.data ?? [];
   const total = creativesRes?.total ?? 0;
@@ -202,9 +220,10 @@ export default function CreativesPage() {
   };
 
   const openScheduleModal = (ids: string[]) => {
-    const defaultAcc = pinterestAccounts[0];
-    setScheduleAccountId(defaultAcc?.id || '');
-    setScheduleBoardId(defaultAcc?.boards?.[0]?.id || '');
+    setPreview(null);
+    setConfirmRoute(false);
+    setScheduleAccountId('');
+    setScheduleBoardId('');
     const inFiveMins = new Date(Date.now() + 5 * 60 * 1000);
     const localIso = new Date(inFiveMins.getTime() - inFiveMins.getTimezoneOffset() * 60000)
       .toISOString()
@@ -215,6 +234,10 @@ export default function CreativesPage() {
     setScheduleCreativeIds(ids);
   };
 
+  const scheduleKey = JSON.stringify([scheduleCreativeIds, scheduleAccountId, scheduleBoardId, scheduleDateTime,
+    scheduleIntervalMin, confirmRoute, schedulePublishNow]);
+  const slots = preview?.key === scheduleKey ? preview.slots : null;
+
   const handleScheduleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scheduleCreativeIds || scheduleCreativeIds.length === 0) return;
@@ -223,20 +246,110 @@ export default function CreativesPage() {
       return;
     }
     try {
-      const res = await schedulePinsMutation.mutateAsync({
+      const request = {
         creativeIds: scheduleCreativeIds,
         accountId: scheduleAccountId,
         boardId: scheduleBoardId,
+        confirmRoute,
         scheduledFor: schedulePublishNow ? undefined : new Date(scheduleDateTime).toISOString(),
         intervalMinutes: Number(scheduleIntervalMin),
         publishNow: schedulePublishNow,
-      });
+      };
+      if (!schedulePublishNow && !slots) {
+        setPreviewBusy(true);
+        try {
+          const result = await publishingApi.schedule({ ...request, preview: true });
+          setPreview({ key: scheduleKey, slots: result.pins });
+        } finally {
+          setPreviewBusy(false);
+        }
+        return;
+      }
+      const res = await schedulePinsMutation.mutateAsync(request);
       setScheduleCreativeIds(null);
       setSelectedIds([]);
       setScheduleFeedback(res.message || `Scheduled ${res.count} Pin(s) into Publishing Queue!`);
       setTimeout(() => setScheduleFeedback(null), 6000);
     } catch (err: any) {
       alert(`Scheduling failed: ${err?.message || 'Only SELECTED or APPROVED creatives can be scheduled.'}`);
+    }
+  };
+
+  const resolveCreativeWebsiteId = (c: PinCreative) =>
+    c.campaign?.website?.id || campaigns.find((camp) => camp.id === c.campaignId)?.websiteId;
+
+  const openExportModal = (ids: string[]) => {
+    const selectedCreatives = creatives.filter((c) => ids.includes(c.id));
+    const siteIds = new Set(selectedCreatives.map(resolveCreativeWebsiteId).filter(Boolean));
+    if (siteIds.size !== 1) {
+      alert('Select approved creatives belonging to ONE website for CSV/RSS export.');
+      return;
+    }
+    const inTenMins = new Date(Date.now() + 10 * 60 * 1000);
+    const localIso = new Date(inTenMins.getTime() - inTenMins.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 16);
+    setExportCreativeIds(ids);
+    setExportChannel('CSV');
+    setExportBoardName('');
+    setExportDateTime(localIso);
+    setExportIntervalMin(60);
+    setExportPreview(null);
+  };
+
+  const handleExportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!exportCreativeIds || exportCreativeIds.length === 0) return;
+    const selectedCreatives = creatives.filter((c) => exportCreativeIds.includes(c.id));
+    const websiteId = selectedCreatives[0] ? resolveCreativeWebsiteId(selectedCreatives[0]) : undefined;
+    if (!websiteId) {
+      alert('Could not determine website ID for selected creatives.');
+      return;
+    }
+    setExportBusy(true);
+    try {
+      const payload = {
+        websiteId,
+        creativeIds: exportCreativeIds,
+        boardName: exportBoardName.trim(),
+        channel: exportChannel,
+        scheduledFor: new Date(exportDateTime).toISOString(),
+        intervalMinutes: Number(exportIntervalMin),
+        previewId: exportPreview?.previewId,
+      };
+      const res = await publishingApi.exportPack(payload);
+      if (res.preview && res.previewId) {
+        setExportPreview({
+          previewId: res.previewId,
+          headers: res.headers,
+          rows: res.rows,
+          websiteId,
+        });
+      } else if (res.confirmed) {
+        if (exportChannel === 'CSV' && res.csvContent) {
+          const blob = new Blob([res.csvContent], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `pinpilot-pinterest-bulk-${(res.batchId || 'export').slice(0, 8)}.csv`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }
+        setExportCreativeIds(null);
+        setSelectedIds([]);
+        setExportPreview(null);
+        refetch();
+        setScheduleFeedback(
+          res.message || `Confirmed ${exportChannel} release (${res.totalItems} items).`,
+        );
+        setTimeout(() => setScheduleFeedback(null), 6000);
+      }
+    } catch (err: any) {
+      alert(`Export failed: ${err?.message || 'Verification failed.'}`);
+    } finally {
+      setExportBusy(false);
     }
   };
 
@@ -473,6 +586,13 @@ export default function CreativesPage() {
                 Schedule ({selectedIds.length})
               </button>
               <button
+                onClick={() => openExportModal(selectedIds)}
+                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-sm flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV / RSS ({selectedIds.length})
+              </button>
+              <button
                 onClick={() => handleBulkAction('REGENERATE')}
                 disabled={bulkActionMutation.isPending}
                 className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition"
@@ -520,6 +640,7 @@ export default function CreativesPage() {
           {creatives.map((c) => {
             const isSelected = selectedIds.includes(c.id);
             const fullImageUrl = getFullImageUrl(c.imageUrl);
+            const cardImageUrl = getFullImageUrl(c.thumbnailUrl || c.imageUrl);
 
             return (
               <div
@@ -536,9 +657,9 @@ export default function CreativesPage() {
                     onClick={() => openInspectModal(c)}
                     className="relative aspect-[2/3] w-full overflow-hidden bg-slate-100 dark:bg-slate-800 cursor-pointer"
                   >
-                    {fullImageUrl ? (
+                    {cardImageUrl ? (
                       <img
-                        src={fullImageUrl}
+                        src={cardImageUrl}
                         alt={c.title}
                         className="h-full w-full object-cover group-hover:scale-105 transition duration-300"
                         loading="lazy"
@@ -657,6 +778,7 @@ export default function CreativesPage() {
           {creatives.map((c) => {
             const isSelected = selectedIds.includes(c.id);
             const fullImageUrl = getFullImageUrl(c.imageUrl);
+            const cardImageUrl = getFullImageUrl(c.thumbnailUrl || c.imageUrl);
 
             return (
               <div
@@ -681,8 +803,8 @@ export default function CreativesPage() {
                     onClick={() => openInspectModal(c)}
                     className="h-16 w-11 rounded overflow-hidden bg-slate-100 shrink-0 cursor-pointer"
                   >
-                    {fullImageUrl ? (
-                      <img src={fullImageUrl} alt={c.title} className="h-full w-full object-cover" />
+                    {cardImageUrl ? (
+                      <img src={cardImageUrl} alt={c.title} className="h-full w-full object-cover" />
                     ) : (
                       <div className="h-full w-full flex items-center justify-center text-[9px] text-slate-400 font-bold">
                         PIN
@@ -1068,7 +1190,7 @@ export default function CreativesPage() {
       {/* SCHEDULE TO PINTEREST MODAL */}
       {scheduleCreativeIds && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Calendar className="h-5 w-5 text-rose-600" />
@@ -1105,14 +1227,15 @@ export default function CreativesPage() {
                     onChange={(e) => {
                       const accId = e.target.value;
                       setScheduleAccountId(accId);
-                      const acc = pinterestAccounts.find((a) => a.id === accId);
-                      setScheduleBoardId(acc?.boards?.[0]?.id || '');
+                      setScheduleBoardId('');
+                      setConfirmRoute(false);
                     }}
                     className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
                   >
+                      <option value="">Choose an account</option>
                     {pinterestAccounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        @{acc.username} ({acc.accessTier})
+                      <option key={acc.id} value={acc.id} disabled={acc.boardsStale || !['AUTHORIZED', 'SIMULATED'].includes(acc.connectionState ?? '')}>
+                        @{acc.username} ({acc.boardsStale ? 'Sync boards first' : acc.connectionState})
                       </option>
                     ))}
                   </select>
@@ -1125,9 +1248,10 @@ export default function CreativesPage() {
                   <select
                     required
                     value={scheduleBoardId}
-                    onChange={(e) => setScheduleBoardId(e.target.value)}
+                    onChange={(e) => { setScheduleBoardId(e.target.value); setConfirmRoute(false); }}
                     className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
                   >
+                      <option value="">Choose a board</option>
                     {(pinterestAccounts.find((a) => a.id === scheduleAccountId)?.boards || []).map((board) => (
                       <option key={board.id} value={board.id}>
                         {board.name} ({board.privacy})
@@ -1136,21 +1260,35 @@ export default function CreativesPage() {
                   </select>
                 </div>
 
+                  <div className="rounded-lg border border-slate-200 p-3 space-y-2 dark:border-slate-700">
+                    {Array.from(new Set(creatives.filter(c => scheduleCreativeIds.includes(c.id)).map(c =>
+                      [c.campaign?.website?.domain, c.campaign?.niche?.name, c.campaign?.name].filter(Boolean).join(' / ')
+                    ))).map(name => <p key={name} className="font-semibold">{name}</p>)}
+                  <label className="flex gap-2 items-start">
+                      <input type="checkbox" checked={confirmRoute}
+                        disabled={!scheduleBoardId || !scheduleCreativeIds.every(id => creatives.some(c => c.id === id))}
+                        onChange={e => setConfirmRoute(e.target.checked)} />
+                      <span>Save this account and board for this campaign. Only the owner can add a route. Leave unchecked for a previously confirmed route.</span>
+                    </label>
+                  </div>
+
+              {scheduleCreativeIds.length === 1 && (
                 <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={schedulePublishNow}
+                    <input
+                      type="checkbox"
+                      checked={schedulePublishNow}
                     onChange={(e) => setSchedulePublishNow(e.target.checked)}
                     className="rounded border-slate-300"
                   />
-                  Publish First Pin Immediately
-                </label>
+                Publish this Pin immediately
+              </label>)}
+              <p className="text-sm">The first send uses your local time. Leave at least 30 minutes between Pins on one account and 24 hours between links to the same article across accounts. Campaign limits also apply.</p>
 
                 {!schedulePublishNow && (
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                        Start Date &amp; Time
+                      First send (local time)
                       </label>
                       <input
                         type="datetime-local"
@@ -1166,8 +1304,8 @@ export default function CreativesPage() {
                       </label>
                       <input
                         type="number"
-                        min={5}
-                        max={1440}
+                      min={30}
+                      max={10080}
                         value={scheduleIntervalMin}
                         onChange={(e) => setScheduleIntervalMin(Number(e.target.value))}
                         className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
@@ -1176,6 +1314,20 @@ export default function CreativesPage() {
                   </div>
                 )}
 
+                {slots && !schedulePublishNow && (
+                  <div className="rounded-lg border border-slate-200 p-3">
+                    <p className="font-semibold mb-2">Review send order and local times</p>
+                    <ol className="max-h-32 overflow-y-auto space-y-1">
+                      {slots.map((slot, i) => (
+                        <li key={slot.creativeId} className="flex justify-between gap-2">
+                          <span className="truncate">{i + 1}. {creatives.find(c => c.id === slot.creativeId)?.title ?? slot.creativeId}</span>
+                          <time className="shrink-0" dateTime={slot.scheduledFor}>{new Date(slot.scheduledFor).toLocaleString()}</time>
+                        </li>
+                      ))}
+                    </ol>
+                    <p className="mt-2">Availability is checked again when you confirm.</p>
+                  </div>
+                )}
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
@@ -1186,14 +1338,136 @@ export default function CreativesPage() {
                   </button>
                   <button
                     type="submit"
-                    disabled={schedulePinsMutation.isPending || !scheduleBoardId}
+                    disabled={previewBusy || schedulePinsMutation.isPending || !scheduleBoardId}
                     className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
                   >
-                    {schedulePinsMutation.isPending ? 'Scheduling...' : 'Queue for Publishing'}
+                    {previewBusy ? 'Checking slots...' : schedulePinsMutation.isPending ? 'Submitting...' : schedulePublishNow ? 'Publish Now' : slots ? 'Confirm Schedule' : 'Preview Schedule'}
                   </button>
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* CSV / RSS External Delivery Modal (No Pinterest API Key Required) */}
+      {exportCreativeIds && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Download className="h-5 w-5 text-indigo-600" />
+                Export CSV / Schedule Site RSS ({exportCreativeIds.length} Selected)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setExportCreativeIds(null)}
+                className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Preview verified 1000×1500 HTTPS PNGs and export 8-column Pinterest Bulk CSV or schedule to a verified website RSS feed without calling Pinterest OAuth API.
+            </p>
+            <form onSubmit={handleExportSubmit} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold block mb-1">Delivery Channel</label>
+                  <select
+                    value={exportChannel}
+                    onChange={(e) => {
+                      setExportChannel(e.target.value as 'CSV' | 'RSS');
+                      setExportPreview(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <option value="CSV">Pinterest Bulk CSV (8 Columns)</option>
+                    <option value="RSS">Verified Site RSS Feed</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Pinterest Board Name</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Garden Ideas"
+                    value={exportBoardName}
+                    onChange={(e) => {
+                      setExportBoardName(e.target.value);
+                      setExportPreview(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold block mb-1">First Release Time</label>
+                  <input
+                    type="datetime-local"
+                    required
+                    value={exportDateTime}
+                    onChange={(e) => {
+                      setExportDateTime(e.target.value);
+                      setExportPreview(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold block mb-1">Spacing (Min 30m)</label>
+                  <input
+                    type="number"
+                    min={30}
+                    max={10080}
+                    value={exportIntervalMin}
+                    onChange={(e) => {
+                      setExportIntervalMin(Number(e.target.value));
+                      setExportPreview(null);
+                    }}
+                    className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
+                  />
+                </div>
+              </div>
+
+              {exportPreview && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 dark:border-indigo-900 dark:bg-indigo-950/30 p-3 space-y-1.5">
+                  <p className="font-semibold text-indigo-900 dark:text-indigo-200">
+                    Preview Verified ({exportPreview.rows.length} rows, PNG dimensions &amp; HTTPS verified)
+                  </p>
+                  <div className="max-h-32 overflow-y-auto space-y-1">
+                    {exportPreview.rows.map((r, idx) => (
+                      <div key={idx} className="flex justify-between gap-2 text-[11px]">
+                        <span className="truncate">{idx + 1}. {r[0]}</span>
+                        <span className="shrink-0 font-mono">{r[6]}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setExportCreativeIds(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-200 font-semibold text-slate-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={exportBusy || !exportBoardName.trim()}
+                  className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {exportBusy
+                    ? 'Verifying PNGs...'
+                    : exportPreview
+                    ? `Confirm & ${exportChannel === 'CSV' ? 'Download CSV' : 'Release to RSS'}`
+                    : 'Preview Exact Rows'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

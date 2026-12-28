@@ -285,7 +285,7 @@ export default function AnalyticsPage() {
           <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             Analytics, AdSense &amp; Profit Engine
             <span className="text-xs bg-emerald-100 text-emerald-800 font-semibold px-2 py-0.5 rounded-full dark:bg-emerald-950 dark:text-emerald-300">
-              M6 Reconciled Ledger
+              Stored reports
             </span>
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -443,15 +443,14 @@ export default function AnalyticsPage() {
         <HelpCircle className="h-5 w-5 shrink-0 text-blue-600 mt-0.5" />
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <strong className="font-semibold">Attribution Standards &amp; Metric Integrity:</strong>
+            <strong className="font-semibold">Report coverage</strong>
             <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-blue-200 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-              AUDITED COMPLIANCE
+              SITE TOTALS
             </span>
           </div>
           <p className="text-blue-800 dark:text-blue-400 leading-relaxed">
-            Pinterest outbound clicks and GA4 sessions are measured as independent metrics and never assumed equal (accounting for natural dropoff, consent banners, and redirect latency).
-            AdSense revenue is directly measured at the Site level. Creative-level revenue is calculated strictly as an <strong>ESTIMATED ALLOCATION</strong> proportional to verified session share.
-            Sum of allocated revenues strictly equals total site revenue with <strong>zero double-counting</strong>.
+            Clicks and sessions come from separate reports. Earlier site reports may include simulations.
+            Creative-level revenue, sessions and costs are unavailable until they can be attributed reliably. A dash means missing data.
           </p>
         </div>
       </div>
@@ -468,7 +467,7 @@ export default function AnalyticsPage() {
               </span>
             </div>
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-              ACTUAL PROVIDER METRIC
+              STORED REPORT
             </span>
           </div>
 
@@ -510,7 +509,7 @@ export default function AnalyticsPage() {
               </span>
             </div>
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-              ACTUAL PROVIDER METRIC
+              STORED REPORT
             </span>
           </div>
 
@@ -528,7 +527,7 @@ export default function AnalyticsPage() {
               </strong>
             </div>
             <div className="flex justify-between items-baseline">
-              <span className="text-slate-500">Verified Pageviews:</span>
+              <span className="text-slate-500">Pageviews:</span>
               <strong className="text-slate-800 dark:text-slate-200 font-semibold">
                 {m.totalPageviews.toLocaleString()}
               </strong>
@@ -596,7 +595,7 @@ export default function AnalyticsPage() {
               Traffic &amp; Monetization Trends
             </h2>
             <p className="text-xs text-slate-500">
-              Daily correlation between Pinterest outbound clicks, GA4 verified sessions, and AdSense daily revenue.
+              Daily correlation between Pinterest outbound clicks, GA4 sessions, and AdSense daily revenue.
             </p>
           </div>
         </div>
@@ -636,7 +635,7 @@ export default function AnalyticsPage() {
                   yAxisId="left"
                   type="monotone"
                   dataKey="ga4Sessions"
-                  name="GA4 Verified Sessions"
+                  name="GA4 Sessions"
                   stroke="#f59e0b"
                   strokeWidth={2}
                   dot={{ r: 3 }}
@@ -665,11 +664,11 @@ export default function AnalyticsPage() {
               Creative Attribution Ledger
             </h2>
             <p className="text-xs text-slate-500">
-              Unit-level breakdown of each creative's upstream Pinterest reach, downstream GA4 sessions, allocated AdSense revenue, and net profit.
+              Pinterest observations grouped by creative across published placements.
             </p>
           </div>
           <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-            {ledgerEntries.length} Reconciled Creatives
+            {ledgerEntries.length} Creatives
           </span>
         </div>
 
@@ -728,25 +727,25 @@ export default function AnalyticsPage() {
                       </div>
                     </td>
                     <td className="px-3 py-3 text-right font-medium text-slate-700 dark:text-slate-300">
-                      {row.pinterestImpressions.toLocaleString()}
+                      {row.hasMetrics ? row.pinterestImpressions.toLocaleString() : '\u2014'}
                     </td>
                     <td className="px-3 py-3 text-right font-bold text-red-600">
-                      {row.pinterestOutboundClicks.toLocaleString()}
+                      {row.hasMetrics ? row.pinterestOutboundClicks.toLocaleString() : '\u2014'}
                     </td>
                     <td className="px-3 py-3 text-right font-bold text-amber-600">
-                      {row.ga4Sessions.toLocaleString()}
+                      {row.ga4Sessions?.toLocaleString() ?? '\u2014'}
                     </td>
                     <td className="px-3 py-3 text-right font-mono text-slate-600 dark:text-slate-400">
-                      {(row.sessionShareRatio * 100).toFixed(1)}%
+                      {row.sessionShareRatio == null ? '\u2014' : (row.sessionShareRatio * 100).toFixed(1) + '%'}
                     </td>
                     <td className="px-3 py-3 text-right font-bold text-emerald-600">
-                      ${row.estimatedAllocatedRevenueUsd.toFixed(2)}
+                      {row.estimatedAllocatedRevenueUsd == null ? '\u2014' : '$' + row.estimatedAllocatedRevenueUsd.toFixed(2)}
                     </td>
                     <td className="px-3 py-3 text-right text-slate-500 font-mono">
-                      ${row.totalCostUsd.toFixed(3)}
+                      {row.totalCostUsd == null ? '\u2014' : '$' + row.totalCostUsd.toFixed(3)}
                     </td>
-                    <td className={`px-3 py-3 text-right font-bold ${row.estimatedNetProfitUsd >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      ${row.estimatedNetProfitUsd.toFixed(2)}
+                    <td className={`px-3 py-3 text-right font-bold ${row.estimatedNetProfitUsd == null ? 'text-slate-500' : row.estimatedNetProfitUsd >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {row.estimatedNetProfitUsd == null ? '\u2014' : '$' + row.estimatedNetProfitUsd.toFixed(2)}
                     </td>
                     <td className="px-3 py-3 text-center">
                       <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300">
@@ -760,17 +759,17 @@ export default function AnalyticsPage() {
             {ledgerSummary && ledgerEntries.length > 0 && (
               <tfoot className="bg-slate-50 font-semibold border-t-2 border-slate-200 dark:bg-slate-800/80 dark:border-slate-700">
                 <tr>
-                  <td className="px-4 py-2.5 text-slate-900 dark:text-white font-bold">Total Ledger Reconciliation</td>
+                  <td className="px-4 py-2.5 text-slate-900 dark:text-white font-bold">Recorded totals</td>
                   <td className="px-3 py-2.5 text-right">{ledgerSummary.totalPinterestImpressions.toLocaleString()}</td>
                   <td className="px-3 py-2.5 text-right text-red-600">{ledgerSummary.totalPinterestOutboundClicks.toLocaleString()}</td>
-                  <td className="px-3 py-2.5 text-right text-amber-600">{ledgerSummary.totalGa4Sessions.toLocaleString()}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">100.0%</td>
-                  <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">${ledgerSummary.totalEstimatedAllocatedRevenueUsd.toFixed(2)}</td>
-                  <td className="px-3 py-2.5 text-right font-mono">${ledgerSummary.totalOperatingCostsUsd.toFixed(2)}</td>
-                  <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">${ledgerSummary.totalEstimatedNetProfitUsd.toFixed(2)}</td>
+                  <td className="px-3 py-2.5 text-right text-amber-600">{ledgerSummary.totalGa4Sessions?.toLocaleString() ?? '\u2014'}</td>
+                  <td className="px-3 py-2.5 text-right font-mono">&mdash;</td>
+                  <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">{ledgerSummary.totalEstimatedAllocatedRevenueUsd == null ? '\u2014' : '$' + ledgerSummary.totalEstimatedAllocatedRevenueUsd.toFixed(2)}</td>
+                  <td className="px-3 py-2.5 text-right font-mono">{ledgerSummary.totalOperatingCostsUsd == null ? '\u2014' : '$' + ledgerSummary.totalOperatingCostsUsd.toFixed(2)}</td>
+                  <td className="px-3 py-2.5 text-right text-emerald-600 font-bold">{ledgerSummary.totalEstimatedNetProfitUsd == null ? '\u2014' : '$' + ledgerSummary.totalEstimatedNetProfitUsd.toFixed(2)}</td>
                   <td className="px-3 py-2.5 text-center">
                     <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                      BALANCED (NO DOUBLE COUNT)
+                      UNAVAILABLE
                     </span>
                   </td>
                 </tr>
@@ -832,8 +831,7 @@ export default function AnalyticsPage() {
                   <div className="text-right shrink-0">
                     <div className="font-bold text-red-600">{pin.outboundClicks.toLocaleString()} clicks</div>
                     <div className="text-[11px] font-semibold text-emerald-600">
-                      ${pin.estimatedAttributedRevenueUsd.toFixed(2)}{' '}
-                      <span className="text-[9px] font-normal text-slate-400">(est.)</span>
+                      {pin.estimatedAttributedRevenueUsd == null ? '\u2014' : '$' + pin.estimatedAttributedRevenueUsd.toFixed(2)}{' '}
                     </div>
                   </div>
                 </div>
@@ -874,11 +872,10 @@ export default function AnalyticsPage() {
 
                   <div className="text-right shrink-0">
                     <div className="font-medium text-slate-700 dark:text-slate-300">
-                      {camp.ga4Sessions.toLocaleString()} sessions
+                      {camp.ga4Sessions?.toLocaleString() ?? '\u2014'} sessions
                     </div>
                     <div className="text-[11px] font-bold text-emerald-600">
-                      ${camp.estimatedAllocatedRevenueUsd.toFixed(2)}{' '}
-                      <span className="text-[9px] font-normal text-slate-400">(est.)</span>
+                      {camp.estimatedAllocatedRevenueUsd == null ? '\u2014' : '$' + camp.estimatedAllocatedRevenueUsd.toFixed(2)}{' '}
                     </div>
                   </div>
                 </div>

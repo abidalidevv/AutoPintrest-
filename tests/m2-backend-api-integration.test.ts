@@ -152,7 +152,7 @@ describe('Milestone M2: Backend API Integration & Real Authentication (PostgreSQ
       authService.revokeSession(rawToken, tenantA.id);
 
       // Verify synchronous in-memory rejection
-      expect(() => authService.validateSession(rawToken)).toThrow(UnauthorizedException);
+      await expect(authService.validateSession(rawToken)).rejects.toThrow(UnauthorizedException);
 
       // Verify async database rejection
       await expect(authService.validateSessionAsync(rawToken)).rejects.toThrow(UnauthorizedException);

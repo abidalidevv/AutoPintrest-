@@ -85,6 +85,10 @@ export class OpenAIProvider implements TextAIProvider {
       }
     }
 
+    if (!lastError && this.keyPool.hasKeys) {
+      const retryMs = this.keyPool.retryAfterMs();
+      throw new Error(`OpenAI API keys are temporarily cooling down (retry after ${retryMs}ms).`);
+    }
     throw lastError || new Error('OpenAI API request failed');
   }
 

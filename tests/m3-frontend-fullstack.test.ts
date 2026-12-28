@@ -194,7 +194,7 @@ describe('Milestone M3: Frontend Full-Stack Integration & Client Contract Verifi
       expect(clearedCookie).toBe('pinpilot_session');
 
       // Subsequent session check must fail with UnauthorizedException
-      expect(() => authService.validateSession(testOwner.token)).toThrow(UnauthorizedException);
+      await expect(authService.validateSession(testOwner.token)).rejects.toThrow(UnauthorizedException);
     });
 
     it('AuthController.register is restricted to OWNER role only', async () => {
@@ -407,8 +407,13 @@ describe('Milestone M3: Frontend Full-Stack Integration & Client Contract Verifi
       });
       expect(Array.isArray(calendar.scheduledSlots)).toBe(true);
 
-      const exportRes = publishingController.exportPack();
-      expect(exportRes.success).toBe(true);
+      const receipts = await publishingController.receipts({
+        id: testOwner.id,
+        email: testOwner.email,
+        role: UserRole.OWNER,
+      });
+      expect(receipts.success).toBe(true);
+      expect(Array.isArray(receipts.data)).toBe(true);
     });
 
     it('Analytics Module: computes overview aggregates and timeseries without mock data', async () => {
@@ -428,8 +433,15 @@ describe('Milestone M3: Frontend Full-Stack Integration & Client Contract Verifi
         role: UserRole.OWNER,
       });
       expect(Array.isArray(timeseries)).toBe(true);
-      expect(timeseries.length).toBeGreaterThan(0);
-      expect(timeseries[0]).toHaveProperty('ga4Sessions');
+      expect(timeseries).toEqual([]);
+      await prisma.websiteAnalyticsDaily.create({
+        data: { websiteId: createdWebsiteId, date: new Date('2026-10-01'), sessions: 40, source: 'pinterest' },
+      });
+      const actual = await analyticsController.getTimeSeries(
+        { websiteId: createdWebsiteId, startDate: '2026-10-01', endDate: '2026-10-01' },
+        { id: testOwner.id, email: testOwner.email, role: UserRole.OWNER },
+      );
+      expect(actual).toEqual([expect.objectContaining({ date: '2026-10-01', ga4Sessions: 40, pinterestClicks: 0 })]);
     });
 
     it('Pinterest Integration: returns NOT_CONNECTED when no account linked in DB', async () => {

@@ -75,6 +75,11 @@ export function useCampaignBatches(campaignId: string) {
     queryKey: ['campaign-batches', campaignId],
     queryFn: () => campaignsApi.listBatches(campaignId),
     enabled: !!campaignId,
-    refetchInterval: 3000, // Poll every 3 seconds while generation is in flight
+    refetchInterval: (query) => {
+      const rows = (query.state.data as any)?.data;
+      if (!Array.isArray(rows)) return false;
+      const hasActive = rows.some((b: any) => b.status === 'QUEUED' || b.status === 'PROCESSING');
+      return hasActive ? 3000 : false;
+    },
   });
 }

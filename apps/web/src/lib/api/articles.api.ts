@@ -42,6 +42,7 @@ export interface ArticleListResponse {
 
 export interface ArticleFilterParams {
   websiteId?: string;
+  search?: string;
   limit?: number;
   offset?: number;
 }

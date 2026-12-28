@@ -10,3 +10,6 @@ export * from './scheduler.js';
 export * from './publisher.js';
 export * from './reconciler.js';
 export * from './autopilot-planner.js';
+export * from './pinterest/token.js';
+
+export * from './slots.js';

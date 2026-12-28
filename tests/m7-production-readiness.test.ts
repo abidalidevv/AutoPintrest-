@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import dns from 'node:dns/promises';
+import { describe, vi, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -463,11 +464,12 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
 
     it('Step 2: Ideates creative concepts using BulkTopicIdeator (Text Generation)', async () => {
       const ideator = new BulkTopicIdeator('openai');
+      const site = await prisma.website.findUniqueOrThrow({ where: { id: websiteAId } });
       const { concepts } = await ideator.generateConcepts({
         topicBrief: 'Healthy Autumn Weeknight Dinners',
         nicheName: 'Food & Cooking',
         targetKeywords: ['autumn dinners', 'quick soup recipes', 'sheet pan meals'],
-        destinationUrl: 'https://m7-gourmet.com/autumn-dinners',
+        destinationUrl: site.baseUrl + '/autumn-dinners',
         count: 3,
       });
 
@@ -475,7 +477,7 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
       for (const concept of concepts) {
         expect(concept.title).toBeDefined();
         expect(concept.description).toBeDefined();
-        expect(concept.destinationUrl).toBe('https://m7-gourmet.com/autumn-dinners');
+        expect(concept.destinationUrl).toBe('https://' + site.domain + '/autumn-dinners');
       }
 
       // Persist the first concept as a DRAFT creative in PostgreSQL
@@ -552,7 +554,7 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
 
     it('Step 6 & 7: Authorizes Pinterest account and synchronizes target boards', async () => {
       // Step 6: Generate secure OAuth state and exchange code for encrypted tokens
-      const { authorizationUrl, state } = pinterestService.generateOAuthUrl(userA.id);
+      const { authorizationUrl, state } = await pinterestService.generateOAuthUrl(userA.id);
       expect(authorizationUrl).toContain('pinterest.com/oauth');
       expect(state.length).toBeGreaterThan(16);
 
@@ -582,6 +584,7 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
       const scheduledTime = new Date(Date.now() + 3600000); // 1 hour in future
       const result = await publishingService.schedule(
         {
+          confirmRoute: true,
           creativeIds: [e2eCreativeId],
           accountId: pinterestAccountAId,
           boardId: pinterestBoardAId,
@@ -604,30 +607,16 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
       expect(creative.status).toBe(PinStatus.SCHEDULED);
     });
 
-    it('Step 9 & 10: Publishes scheduled pin via API and persists external Pinterest Pin ID', async () => {
-      // Execute publishing via PinPublisherService
-      const publishRes = await pinPublisherService.publishPin(e2ePinId, userA.id);
-
-      expect(publishRes.success).toBe(true);
-      expect(publishRes.status).toBe(PinStatus.PUBLISHED);
-      expect(publishRes.externalPinId).toBeDefined();
-      expect(publishRes.externalPinUrl).toContain('pinterest.com/pin/');
-      expect(publishRes.externalPinId).toMatch(/^mock_ptr_/);
-      e2eExternalPinId = publishRes.externalPinId!;
-
-      // Verify PostgreSQL Pin record has publishedAt timestamp and SUCCESS log
-      const dbPin = await prisma.pin.findUnique({
-        where: { id: e2ePinId },
-        include: { publishLogs: true },
-      });
-      expect(dbPin!.status).toBe(PinStatus.PUBLISHED);
-      expect(dbPin!.publishedAt).toBeInstanceOf(Date);
-      expect(dbPin!.publishLogs.length).toBeGreaterThan(0);
-      expect(dbPin!.publishLogs[0].status).toBe('SUCCESS');
-
-      // Verify creative transitioned to PUBLISHED
-      const publishedCreative = await creativesService.findById(e2eCreativeId, userA.id);
-      expect(publishedCreative.status).toBe(PinStatus.PUBLISHED);
+    it('Step 9 & 10: separates simulated dispatch from remote publishing', async () => {
+      const result = await pinPublisherService.publishPin(e2ePinId, userA.id);
+      expect(result).toMatchObject({ success: true, status: 'DRY_RUN_READY' });
+      expect(result.externalPinId).toBeUndefined();
+      const row = await prisma.pin.findUniqueOrThrow({ where: { id: e2ePinId }, include: { publishLogs: true } });
+      expect(row).toMatchObject({ externalPinId: null, publishedAt: null, status: 'DRY_RUN_READY',
+        publishLogs: [{ status: 'SIMULATED' }] });
+      expect((await creativesService.findById(e2eCreativeId, userA.id)).status).not.toBe(PinStatus.PUBLISHED);
+      // The next test supplies synthetic analytics independently of local publishing.
+      e2eExternalPinId = 'analytics-fixture-' + e2ePinId;
     });
 
     it('Step 11, 12, 13 & 14: Ingests analytics, reconciles Attribution Ledger, and displays net profit', async () => {
@@ -689,7 +678,8 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
       expect(summary.totalEstimatedAllocatedRevenueUsd).toBe(8.5); // 10% of $85.00
       expect(summary.totalOperatingCostsUsd).toBe(0.05);
       expect(summary.totalEstimatedNetProfitUsd).toBe(8.45);
-      expect(summary.overallNetMarginPercent).toBeGreaterThan(100);
+      expect(summary.overallNetMarginPercent).toBeCloseTo(99.41, 1);
+      expect(summary.overallRoiPercent).toBeGreaterThan(100);
 
       const entry = entries[0];
       expect(entry.creativeId).toBe(e2eCreativeId);
@@ -755,7 +745,7 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
     });
 
     it('enforces single-use CSRF OAuth state verification and rejects replayed states', async () => {
-      const { state } = pinterestService.generateOAuthUrl(userA.id);
+      const { state } = await pinterestService.generateOAuthUrl(userA.id);
 
       // First use of state succeeds
       const firstRes = await pinterestService.handleOAuthCallback('mock_code_1', state, userA.id);
@@ -783,8 +773,13 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
       }
 
       // Legitimate public domain succeeds
-      const safe = await validateSafeUrl('https://example.com/assets/pin.png');
-      expect(safe.href).toBe('https://example.com/assets/pin.png');
+      const lookup = vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+      try {
+        const safe = await validateSafeUrl('https://example.com/assets/pin.png');
+        expect(safe.href).toBe('https://example.com/assets/pin.png');
+      } finally {
+        lookup.mockRestore();
+      }
     });
   });
 

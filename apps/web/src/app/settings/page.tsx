@@ -27,7 +27,7 @@ import {
   Database,
   Sliders,
 } from 'lucide-react';
-import { useExportPack, useSettings, useUpdateSettings, useTestStockProvider, useEngineTelemetry } from '@/hooks';
+import { useSettings, useUpdateSettings, useTestStockProvider, useEngineTelemetry } from '@/hooks';
 import { settingsApi } from '@/lib/api/settings.api';
 
 export default function SettingsPage() {
@@ -35,7 +35,6 @@ export default function SettingsPage() {
   const { data: telemetry, isLoading: isLoadingTelemetry, refetch: refetchTelemetry } = useEngineTelemetry(5000);
   const updateSettingsMutation = useUpdateSettings();
   const testStockMutation = useTestStockProvider();
-  const exportPackMutation = useExportPack();
 
   const [dryRun, setDryRun] = useState(true);
   const [monthlyBudget, setMonthlyBudget] = useState('50.00');
@@ -111,9 +110,14 @@ export default function SettingsPage() {
 
   const handleSaveAll = async () => {
     try {
+      const parsedBudget = Number(monthlyBudget);
+      if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+        showToast('Monthly budget must be 0 or greater.', 'error');
+        return;
+      }
       const payload: any = {
         dryRun,
-        monthlyBudget: parseFloat(monthlyBudget) || 50,
+        monthlyBudget: parsedBudget,
         defaultTextProvider: textProvider as any,
         defaultImageSource: imageSource,
         preferredStockProvider: preferredStock,
@@ -212,26 +216,6 @@ export default function SettingsPage() {
     } catch (err: any) {
       setTestResult({ success: false, error: err?.message || 'Network error' });
       showToast(err?.message || 'Test failed', 'error');
-    }
-  };
-
-  const handleExport = async () => {
-    try {
-      const res = await exportPackMutation.mutateAsync();
-      if (res.csvContent) {
-        const blob = new Blob([res.csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `pinpilot-export-pack-${Date.now()}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-      }
-      showToast(res.message || `Exported ${res.totalItems} pins to CSV.`);
-    } catch (err: any) {
-      showToast(`Export failed: ${err?.message || 'Unknown error'}`, 'error');
     }
   };
 
@@ -838,7 +822,7 @@ export default function SettingsPage() {
           <ShieldCheck className="h-5 w-5 text-blue-600" /> Multi-Account Publishing Safety &amp; Dry-Run Mode
         </h2>
         <p className="text-xs text-slate-500">
-          Enforce rate-limiting velocity (10–15 pins/day per account) and require individual editorial approval before live dispatch.
+          Select each creative, account and board before scheduling. Save changes to apply this setting.
         </p>
 
         <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -847,7 +831,7 @@ export default function SettingsPage() {
               Global Dry-Run Mode
             </strong>
             <span className="text-[11px] text-slate-500">
-              Pins reach SCHEDULED status but bypass live Pinterest API calls.
+              Dry runs record a simulation without posting. Turning this off still requires an authorized account, a resumed queue and live settings in both the API and worker.
             </span>
           </div>
 
@@ -859,33 +843,28 @@ export default function SettingsPage() {
                 : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
-            {dryRun ? 'DRY-RUN ON' : 'LIVE API PUBLISHING'}
+            {dryRun ? 'DRY-RUN ON' : 'DRY-RUN OFF'}
           </button>
         </div>
 
-        {/* Download Export Pack Button */}
+        {/* Export Pack Link Notice */}
         <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
-              Generate Export Pack (ZIP + Bulk CSV)
+              Pinterest Bulk CSV &amp; Site-Specific RSS Releases
             </span>
             <span className="text-[11px] text-slate-400">
-              Download rendered PNGs and companion CSV formatted for Pinterest native bulk upload.
+              Select approved creatives from one website in Creatives to preview &amp; confirm an 8-column Pinterest bulk CSV or site RSS release.
             </span>
           </div>
 
-          <button
-            onClick={handleExport}
-            disabled={exportPackMutation.isPending}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-50"
+          <a
+            href="/creatives"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 transition cursor-pointer"
           >
-            {exportPackMutation.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-            ) : (
-              <Download className="h-4 w-4 text-blue-600" />
-            )}
-            Download ZIP + CSV
-          </button>
+            <Download className="h-4 w-4 text-blue-600" />
+            Open Creatives to Export
+          </a>
         </div>
       </div>
 

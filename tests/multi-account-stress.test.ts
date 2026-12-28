@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import * as redisModule from '../apps/api/src/common/redis.service.js';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../apps/api/src/common/prisma.service.js';
 import { AuditService } from '../apps/api/src/services/audit.service.js';
@@ -115,7 +116,7 @@ describe('Multi-Account Simulation, Circuit Isolation & Stress Suite', () => {
   it('connects 5 distinct Sandbox Pinterest accounts & 3 Sandbox Google accounts without handle/email collisions', async () => {
     const usernames = new Set<string>();
     for (let i = 0; i < 5; i++) {
-      const { state } = pinterestService.generateOAuthUrl(userAId);
+      const { state } = await pinterestService.generateOAuthUrl(userAId);
       const res = await pinterestService.handleOAuthCallback(`sandbox_${state.slice(0, 8)}`, state, userAId);
       expect(res.success).toBe(true);
       accountIdsA.push(res.account.id);
@@ -144,6 +145,7 @@ describe('Multi-Account Simulation, Circuit Isolation & Stress Suite', () => {
     await expect(
       publishingService.schedule(
         {
+          confirmRoute: true,
           creativeIds: [creativeIdsA[0]!],
           accountId: accountIdsA[0]!,
           boardId: boardIdsA[0]!,
@@ -170,6 +172,9 @@ describe('Multi-Account Simulation, Circuit Isolation & Stress Suite', () => {
     expect(status.circuitBreakerStatus).toBe('OPEN');
 
     // Scheduling onto Account 2 (healthy) & publishing in simulated production+non-dry-run mode succeeds!
+    const getRedis = vi.spyOn(redisModule, 'getSharedRedis').mockResolvedValue({
+      mget: async () => ['false', '{"dryRun":false}'],
+    } as any);
     const prevNodeEnv = process.env.NODE_ENV;
     const prevDryRun = process.env.PINTEREST_DRY_RUN;
     try {
@@ -179,6 +184,7 @@ describe('Multi-Account Simulation, Circuit Isolation & Stress Suite', () => {
       // Faulted account returns RATE_LIMITED cleanly
       const faultedSched = await publishingService.schedule(
         {
+          confirmRoute: true,
           creativeIds: [creativeIdsA[0]!],
           accountId: faultedAccountId,
           boardId: boardIdsA[0]!,
@@ -192,6 +198,7 @@ describe('Multi-Account Simulation, Circuit Isolation & Stress Suite', () => {
       // Healthy sibling Sandbox account publishes cleanly even with NODE_ENV=production & PINTEREST_DRY_RUN=false!
       const healthySched = await publishingService.schedule(
         {
+          confirmRoute: true,
           creativeIds: [creativeIdsA[1]!],
           accountId: healthyAccountId,
           boardId: boardIdsA[1]!,
@@ -200,8 +207,10 @@ describe('Multi-Account Simulation, Circuit Isolation & Stress Suite', () => {
         userAId,
       );
       expect(healthySched.pins[0].publishResult.success).toBe(true);
-      expect(healthySched.pins[0].publishResult.status).toBe(PinStatus.PUBLISHED);
+      expect(healthySched.pins[0].publishResult.status).toBe(PinStatus.DRY_RUN_READY);
+      expect(healthySched).toMatchObject({ count: 0, simulated: 1 });
     } finally {
+      getRedis.mockRestore();
       process.env.NODE_ENV = prevNodeEnv;
       process.env.PINTEREST_DRY_RUN = prevDryRun;
       globalCircuitBreaker.reset(faultedAccountId);
@@ -214,31 +223,29 @@ describe('Multi-Account Simulation, Circuit Isolation & Stress Suite', () => {
   it('publishes concurrently across 4 sibling accounts cleanly without cross-account blocks or N+1 stalls', async () => {
     const start = performance.now();
     // 4 accounts x 5 pins each (20 pins)
-    const results = await Promise.all(
-      [1, 2, 3, 4].map((acctIdx) =>
-        publishingService.schedule(
-          {
-            creativeIds: creativeIdsA.slice(acctIdx * 5, (acctIdx + 1) * 5),
-            accountId: accountIdsA[acctIdx]!,
-            boardId: boardIdsA[acctIdx]!,
-            publishNow: true,
-          },
-          userAId,
-        ),
-      ),
-    );
+    const results = (await Promise.all([1, 2, 3, 4].map(async acctIdx => {
+      const sends = [];
+      for (const id of creativeIdsA.slice(acctIdx * 5, (acctIdx + 1) * 5)) {
+        sends.push(await publishingService.schedule({
+          confirmRoute: true, creativeIds: [id], accountId: accountIdsA[acctIdx]!,
+          boardId: boardIdsA[acctIdx]!, publishNow: true,
+        }, userAId));
+      }
+      return sends;
+    }))).flat();
+    expect(results).toHaveLength(20);
     const elapsedMs = Math.round(performance.now() - start);
-    expect(results.every((r) => r.success && r.count === 5)).toBe(true);
-    expect(results.flatMap((r) => r.pins).every((p) => p.publishResult.status === PinStatus.PUBLISHED)).toBe(true);
+    expect(results.every(r => r.success && r.count === 0 && r.simulated === 1)).toBe(true);
+    expect(results.flatMap((r) => r.pins).every((p) => p.publishResult.status === PinStatus.DRY_RUN_READY)).toBe(true);
     console.log(`[Multi-Account Stress] Dispatched 20 pins across 4 accounts concurrently in ${elapsedMs}ms`);
   });
 
   it('cleans up expired OAuth states and disconnects all Google & Pinterest accounts cleanly', async () => {
     // Flood 25 OAuth URL requests and confirm callback validation consumes single-use token cleanly
     for (let i = 0; i < 25; i++) {
-      pinterestService.generateOAuthUrl(userAId);
+      await pinterestService.generateOAuthUrl(userAId);
     }
-    const { state } = pinterestService.generateOAuthUrl(userAId);
+    const { state } = await pinterestService.generateOAuthUrl(userAId);
     const extraAcc = await pinterestService.handleOAuthCallback(`sandbox_${state.slice(0, 8)}`, state, userAId);
     accountIdsA.push(extraAcc.account.id);
     await expect(

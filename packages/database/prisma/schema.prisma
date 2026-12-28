@@ -147,6 +147,7 @@ model AuditLog {
 // ---------------------------------------------------------
 
 model Website {
+  siteFeed           SiteFeed?
   id                 String       @id @default(uuid())
   userId             String       @map("user_id")
   name               String
@@ -286,6 +287,8 @@ model Niche {
 }
 
 model Campaign {
+  timeZone         String       @default("UTC") @map("time_zone")
+  pinIntervalHours Int?         @map("pin_interval_hours")
   id               String       @id @default(uuid())
   userId           String       @map("user_id")
   websiteId        String       @map("website_id")
@@ -325,7 +328,22 @@ model Campaign {
 // PINTEREST INTEGRATION
 // ---------------------------------------------------------
 
+model PinterestOAuthState {
+  digest      String   @id
+  userId      String   @map("user_id")
+  clientId    String   @map("client_id")
+  redirectUri String   @map("redirect_uri")
+  expiresAt   DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("pinterest_oauth_states")
+}
+
 model PinterestAccount {
+  cooldownUntil      DateTime? @map("cooldown_until")
+  simulated          Boolean?  @map("simulated")
+  lastBoardSyncAt    DateTime? @map("last_board_sync_at")
+  boardSyncFailedAt  DateTime? @map("board_sync_failed_at")
   id              String     @id @default(uuid())
   userId          String     @map("user_id")
   pinterestUserId String     @unique @map("pinterest_user_id")
@@ -388,6 +406,7 @@ model Board {
 }
 
 model BoardMapping {
+  websiteId  String?  @map("website_id")
   id         String   @id @default(uuid())
   nicheId    String   @map("niche_id")
   campaignId String   @map("campaign_id")
@@ -450,6 +469,9 @@ model PinConcept {
 }
 
 model PinCreative {
+  externalDelivery ExternalDelivery?
+  batchIndex      Int?      @map("batch_index")
+  @@unique([batchId, batchIndex])
   id              String    @id @default(uuid())
   articleId       String?   @map("article_id")
   campaignId      String    @map("campaign_id")
@@ -487,6 +509,14 @@ model PinCreative {
 }
 
 model GenerationBatch {
+  leaseOwner     String?     @map("lease_owner")
+  leaseUntil     DateTime?   @map("lease_until")
+  heartbeatAt    DateTime?   @map("heartbeat_at")
+  queueJobId     String?     @map("queue_job_id")
+  queueCheckAt   DateTime?   @map("queue_check_at")
+  jobPayload     Json?       @map("job_payload")
+  conceptPlan    Json?       @map("concept_plan")
+  @@index([status, queueCheckAt])
   id             String      @id @default(uuid())
   campaignId     String      @map("campaign_id")
   userId         String      @map("user_id")
@@ -561,6 +591,9 @@ model QualityCheck {
 // ---------------------------------------------------------
 
 model Pin {
+  capacityAt     DateTime? @map("capacity_at")
+  @@index([capacityAt])
+  @@index([creativeId, status])
   id             String    @id @default(uuid())
   creativeId     String    @map("creative_id")
   accountId      String    @map("account_id")
@@ -589,9 +622,15 @@ model Pin {
 }
 
 model ScheduledJob {
+  leaseUntil    DateTime? @map("lease_until")
+  sendStartedAt DateTime? @map("send_started_at")
+  queueCheckAt  DateTime? @map("queue_check_at")
+  retryCount    Int       @default(0) @map("retry_count")
+  @@index([status, queueCheckAt])
   id          String    @id @default(uuid())
   pinId       String    @unique @map("pin_id")
   queueJobId  String?   @map("queue_job_id")
+  approvalHash String?  @map("approval_hash")
   status      JobStatus @default(PENDING)
   runAt       DateTime  @map("run_at")
   lockedAt    DateTime? @map("locked_at")
@@ -869,4 +908,41 @@ model PinAttributionDaily {
   @@unique([pinId, date])
   @@index([creativeId, date])
   @@map("pin_attributions_daily")
+}
+
+// Explicit no-API handoffs. A receipt denotes a release, never a Pinterest publication.
+model SiteFeed {
+  websiteId   String    @id @map("website_id")
+  website     Website   @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  origin      String
+  challenge   String
+  publicId    String?   @unique @map("public_id")
+  boardName   String?   @map("board_name")
+  verifiedAt  DateTime? @map("verified_at")
+  @@map("site_feeds")
+}
+
+model ExternalDelivery {
+  id             String      @id @default(uuid())
+  batchId        String      @map("batch_id")
+  creativeId     String      @unique @map("creative_id")
+  creative       PinCreative @relation(fields: [creativeId], references: [id], onDelete: Restrict)
+  websiteId      String      @map("website_id")
+  userId         String      @map("user_id")
+  channel        String
+  feedId         String?     @map("feed_id")
+  boardName      String      @map("board_name")
+  releaseAt      DateTime    @map("release_at")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  title          String
+  description    String
+  destinationUrl String      @map("destination_url")
+  sourceImage    String      @map("source_image")
+  imageUrl       String      @map("image_url")
+  imageBytes     Int         @map("image_bytes")
+  imageSha256    String      @map("image_sha256")
+  @@index([userId, releaseAt])
+  @@index([feedId, releaseAt])
+  @@index([userId, batchId])
+  @@map("external_deliveries")
 }

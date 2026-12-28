@@ -43,7 +43,6 @@ export default function PinterestPage() {
   const [appSecretInput, setAppSecretInput] = useState('');
   const [savingCredentials, setSavingCredentials] = useState(false);
   const [directTokenInput, setDirectTokenInput] = useState('');
-  const [directAuthCodeInput, setDirectAuthCodeInput] = useState('');
   const [usernameHintInput, setUsernameHintInput] = useState('');
   const [connectingDirect, setConnectingDirect] = useState(false);
 
@@ -96,10 +95,14 @@ export default function PinterestPage() {
   };
 
   const handleDisconnect = async (accountId: string, username: string) => {
-    if (!confirm(`Are you sure you want to disconnect Pinterest account @${username}? Stored encrypted credentials will be purged.`)) {
-      return;
-    }
     try {
+      const impact = await pinterestApi.disconnectPreview(accountId);
+      if (!confirm(
+        'Disconnect @' + username + ' from PinPilot? Stored tokens will be removed and ' +
+        impact.pendingJobs + ' pending or active jobs will be stopped. Requests already sent can still finish. ' +
+        impact.pins + ' Pin records and ' + impact.boards + ' boards will stay in your history. ' +
+        'Reconnect to schedule new posts. You can also revoke access in Pinterest settings.'
+      )) return;
       await disconnectMutation.mutateAsync(accountId);
       setFeedbackMessage(`Account @${username} disconnected.`);
       refetch();
@@ -154,7 +157,7 @@ export default function PinterestPage() {
       const res = await pinterestApi.saveCredentials(appIdInput.trim(), appSecretInput.trim());
       setAppIdInput('');
       setAppSecretInput('');
-      setFeedbackMessage(`Pinterest App ID (${res.maskedAppId}) & Secret saved cleanly into .env!`);
+      setFeedbackMessage('App credentials saved. Complete OAuth to verify authorization.');
       refetch();
     } catch (err: any) {
       setErrorMessage(err?.message || 'Failed to save Pinterest App credentials.');
@@ -165,8 +168,8 @@ export default function PinterestPage() {
 
   const handleDirectTokenConnect = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!directTokenInput.trim() && !directAuthCodeInput.trim()) {
-      setErrorMessage('Paste either a Pinterest Access Token (pina_...) or an OAuth Authorization Code.');
+    if (!directTokenInput.trim()) {
+      setErrorMessage('Enter a Pinterest access token.');
       return;
     }
     setConnectingDirect(true);
@@ -174,17 +177,15 @@ export default function PinterestPage() {
     try {
       const res = await pinterestApi.connectToken({
         accessToken: directTokenInput.trim() || undefined,
-        authCode: directAuthCodeInput.trim() || undefined,
         usernameHint: usernameHintInput.trim() || undefined,
       });
       setDirectTokenInput('');
-      setDirectAuthCodeInput('');
       setUsernameHintInput('');
       setFeedbackMessage(res.message);
       refetch();
       refetchAccounts();
     } catch (err: any) {
-      setErrorMessage(err?.message || 'Direct token/code connection failed.');
+      setErrorMessage(err?.message || 'Direct token connection failed.');
     } finally {
       setConnectingDirect(false);
     }
@@ -292,19 +293,11 @@ export default function PinterestPage() {
               <span className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
                 isTrialSandbox ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'
               }`}>
-                {isTrialSandbox ? 'Trial Sandbox Tier' : 'Standard Approved Tier'}
+                {statusRes?.accessTier || 'Unknown tier'}
               </span>
             </h3>
             <p className="text-blue-800 dark:text-blue-400">
-              {isTrialSandbox ? (
-                <>
-                  In <strong>Trial Sandbox</strong> access tier, Pinterest API dispatches are created in sandbox test mode and are visible only to the app developer and registered creator test accounts. Once approved by Pinterest for Standard access, created pins will be publicly visible to all Pinterest users.
-                </>
-              ) : (
-                <>
-                  <strong>Standard Approved</strong> access tier active. All scheduled pins are published publicly on Pinterest.
-                </>
-              )}
+              The tier comes from local configuration. Check each connection and board sync before scheduling. Visibility depends on Pinterest.
             </p>
           </div>
         </div>
@@ -367,10 +360,10 @@ export default function PinterestPage() {
         >
           <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
             <Lock className="h-4 w-4 text-indigo-600" />
-            Direct Access Token or Auth Code Connect
+            Direct Access Token
           </h3>
           <p className="text-[11px] text-slate-500">
-            Have a Pinterest v5 Access Token (<code>pina_...</code>) or generated OAuth code? Connect immediately without browser redirect.
+            Direct tokens can verify identity and sync boards. Use Connect Pinterest to authorize publishing.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <input
@@ -378,13 +371,6 @@ export default function PinterestPage() {
               placeholder="Access Token (pina_...)"
               value={directTokenInput}
               onChange={(e) => setDirectTokenInput(e.target.value)}
-              className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-indigo-500"
-            />
-            <input
-              type="text"
-              placeholder="OR Auth Code (optional)"
-              value={directAuthCodeInput}
-              onChange={(e) => setDirectAuthCodeInput(e.target.value)}
               className="rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-indigo-500"
             />
           </div>
@@ -407,32 +393,30 @@ export default function PinterestPage() {
         </form>
       </div>
 
-      {/* Approved Pins Public RSS Feed for Pinterest Business Auto-Publish */}
+      {/* Site-Specific Claimed RSS Feeds & Bulk CSV Notice */}
       <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
           <h3 className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
             <Rss className="h-4 w-4 text-emerald-600" />
-            Pinterest Business RSS Auto-Publish Feed (No Developer Approval Wait!)
+            Verified Site-Specific RSS Feeds &amp; Bulk CSV Export (No Developer App Required)
           </h3>
           <p className="text-emerald-800 dark:text-emerald-300">
-            Paste this RSS URL into Pinterest Settings -&gt; Bulk Create Pins -&gt; Connect RSS feed. Pair with Cloudflare R2 Public URL in Settings for public HTTPS images.
+            RSS feeds are now disabled by default and scoped per verified domain. Configure a site feed in <strong>Websites</strong>, then preview and release selected approved creatives cleanly in <strong>Creatives</strong>.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <code className="px-2.5 py-1.5 rounded bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800 text-[11px] font-mono">
-            {globalRssUrl}
-          </code>
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(globalRssUrl);
-              setFeedbackMessage('Copied Public RSS Auto-Publish Feed URL!');
-              setTimeout(() => setFeedbackMessage(null), 3000);
-            }}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer"
+          <a
+            href="/websites"
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
           >
-            <Copy className="h-3.5 w-3.5" /> Copy RSS
-          </button>
+            Setup Site RSS
+          </a>
+          <a
+            href="/creatives"
+            className="px-3 py-1.5 rounded-lg border border-emerald-300 bg-white dark:bg-slate-900 text-emerald-800 dark:text-emerald-300 font-semibold"
+          >
+            Export CSV / RSS
+          </a>
         </div>
       </div>
 
@@ -480,11 +464,12 @@ export default function PinterestPage() {
                       </h3>
                       <span className="text-xs text-slate-400">@{acc.username}</span>
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        ACTIVE
+                          {acc.connectionState ?? 'UNVERIFIED'}
                       </span>
                     </div>
                     <p className="text-xs text-slate-500 mt-1 flex items-center gap-3">
-                      <span>Access Tier: <strong>{acc.accessTier}</strong></span>
+                      <span>{acc.boardsStale ? 'Stale boards. Sync required.' : 'Boards synced'} {acc.lastBoardSyncAt ? new Date(acc.lastBoardSyncAt).toLocaleString() : 'Never'}</span>
+                      <span>Token expiry {acc.expiresAt ? new Date(acc.expiresAt).toLocaleDateString() : 'unknown'}</span>
                       <span>•</span>
                       <span>Published Pins: <strong>{acc.totalPinsPublished ?? 0}</strong></span>
                     </p>
@@ -517,7 +502,7 @@ export default function PinterestPage() {
                 <div>
                   <span className="text-slate-400 font-medium block mb-1">API Quota:</span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {rateLimits?.callsRemaining ?? 1000} / {rateLimits?.quotaTotal ?? 1000} calls/hr
+                    {rateLimits?.callsRemaining == null ? 'Unknown' : rateLimits.callsRemaining + ' remaining'}
                   </span>
                 </div>
                 <div>

@@ -16,23 +16,30 @@ export interface AdSenseQueryOptions {
 }
 
 export class AdSenseClient {
-  constructor(private accessToken?: string) {}
+  constructor(private accessToken?: string) { }
 
   /**
    * Fetches or simulates Google AdSense Management API v2 reports.
    */
   async getDailyReport(options: AdSenseQueryOptions): Promise<AdSenseDailyReport[]> {
-    if (!this.accessToken || this.accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test') {
-      return this.getMockAdSenseData(options);
+    if (!this.accessToken || this.accessToken.startsWith('mock_')) {
+      if (process.env.NODE_ENV === 'test' && process.env.DISABLE_ANALYTICS_MOCKS !== 'true') {
+        return this.getMockAdSenseData(options);
+      }
+      throw new Error('Analytics unavailable. A live provider connection is required.');
     }
 
-    const endpoint = `https://adsense.googleapis.com/v2/accounts/${options.accountId}/reports:generate`;
+    const cleanAccountId = options.accountId.replace(/^accounts\//, '');
+    const endpoint = `https://adsense.googleapis.com/v2/accounts/${cleanAccountId}/reports:generate`;
     const params = new URLSearchParams({
       startDate: options.startDate,
       endDate: options.endDate,
       metrics: 'ESTIMATED_EARNINGS,IMPRESSIONS,PAGE_VIEWS,PAGE_VIEWS_RPM,CLICKS',
       dimensions: 'DATE,DOMAIN_NAME',
     });
+    if (options.domain) {
+      params.append('filters', `DOMAIN_NAME==${options.domain}`);
+    }
 
     const response = await fetch(`${endpoint}?${params.toString()}`, {
       headers: {
@@ -45,8 +52,13 @@ export class AdSenseClient {
       throw new Error(`AdSense API Error (${response.status}): ${err}`);
     }
 
-    const data = await response.json() as any;
-    return this.parseAdSenseResponse(data);
+    const data = (await response.json()) as any;
+    const reports = this.parseAdSenseResponse(data);
+    if (options.domain) {
+      const targetDomain = options.domain.toLowerCase();
+      return reports.filter((r) => !r.domain || r.domain.toLowerCase() === targetDomain);
+    }
+    return reports;
   }
 
   private parseAdSenseResponse(data: any): AdSenseDailyReport[] {

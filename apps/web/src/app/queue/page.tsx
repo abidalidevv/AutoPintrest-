@@ -22,7 +22,7 @@ import {
   useCancelScheduledPin,
   usePauseAll,
   useResumeAll,
-  useExportPack,
+  useExternalReceipts,
 } from '@/hooks';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 import { resolveAssetUrl } from '@/lib/api-client';
@@ -34,20 +34,27 @@ export default function QueuePage() {
   const cancelMutation = useCancelScheduledPin();
   const pauseAllMutation = usePauseAll();
   const resumeAllMutation = useResumeAll();
-  const exportPackMutation = useExportPack();
+  const { data: receiptsRes } = useExternalReceipts();
+  const latestReceipt = receiptsRes?.data?.[0];
 
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [activePinId, setActivePinId] = useState<string | null>(null);
   const [runningAutopilot, setRunningAutopilot] = useState(false);
 
   const queue = queueRes?.data ?? [];
-  const isPausedAll = queueRes?.isPausedAll ?? false;
+  const isPausedAll = queueRes?.isPausedAll ?? true;
 
   const handlePublishNow = async (pinId: string) => {
     setActivePinId(pinId);
     try {
       const res = await publishNowMutation.mutateAsync(pinId);
-      setActionFeedback(`Pin successfully published to Pinterest! (External ID: ${res.externalPinId || 'Generated'})`);
+      setActionFeedback(res.status === 'DRY_RUN_READY'
+        ? 'Simulation complete. No Pin was sent.'
+        : res.success && res.status === 'PUBLISHED' && res.externalPinId
+          ? 'Published to Pinterest. ID ' + res.externalPinId
+          : res.status === 'AUTH_REQUIRED'
+            ? 'Reconnect Pinterest before scheduling again.'
+            : 'No publication confirmed. Status ' + res.status);
       setTimeout(() => setActionFeedback(null), 5000);
     } catch (err: any) {
       alert(`Publish dispatch failed: ${err?.message || 'Unknown error'}`);
@@ -61,7 +68,7 @@ export default function QueuePage() {
     setActivePinId(pinId);
     try {
       await cancelMutation.mutateAsync(pinId);
-      setActionFeedback('Scheduled pin successfully cancelled and reverted to Approved.');
+      setActionFeedback('Schedule cancelled. Check other bookings before editing this creative.');
       setTimeout(() => setActionFeedback(null), 4000);
     } catch (err: any) {
       alert(`Cancel failed: ${err?.message || 'Unknown error'}`);
@@ -86,20 +93,22 @@ export default function QueuePage() {
   };
 
   const handleExportPack = async () => {
+    if (!latestReceipt) return;
     try {
-      const res = await exportPackMutation.mutateAsync();
+      const res = await publishingApi.downloadReceiptCsv(latestReceipt.batchId);
       const blob = new Blob([res.csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `pinpilot-export-pack-${Date.now()}.csv`;
+      a.download = `pinpilot-receipt-${latestReceipt.batchId.slice(0, 8)}.csv`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setActionFeedback(`Exported ${res.totalItems} pins to CSV package.`);
+      URL.revokeObjectURL(url);
+      setActionFeedback(`Downloaded ${res.totalItems} item(s) from verified CSV receipt.`);
       setTimeout(() => setActionFeedback(null), 4000);
     } catch (err: any) {
-      alert(`Export pack failed: ${err?.message}`);
+      alert(`CSV receipt download failed: ${err?.message}`);
     }
   };
 
@@ -166,21 +175,21 @@ export default function QueuePage() {
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-xs font-semibold text-white shadow-sm cursor-pointer disabled:opacity-50"
           >
             <Sparkles className="h-4 w-4" />
-            {runningAutopilot ? 'Scheduling...' : 'Run Autopilot Round-Robin'}
+            {runningAutopilot ? 'Checking slots...' : 'Preview suggested slots'}
           </button>
 
           <button
             onClick={handleExportPack}
-            disabled={exportPackMutation.isPending || queue.length === 0}
+            disabled={!latestReceipt}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 shadow-sm cursor-pointer disabled:opacity-50"
           >
             <Download className="h-4 w-4" />
-            Export Pack (CSV)
+            Download Latest CSV Receipt
           </button>
 
           <button
             onClick={handleTogglePause}
-            disabled={pauseAllMutation.isPending || resumeAllMutation.isPending}
+            disabled={!queueRes || queueRes.degraded || pauseAllMutation.isPending || resumeAllMutation.isPending}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold shadow-sm cursor-pointer transition ${
               isPausedAll
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
@@ -188,7 +197,7 @@ export default function QueuePage() {
             }`}
           >
             {isPausedAll ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-            {isPausedAll ? 'Resume All Dispatches' : 'Pause All Dispatches'}
+            {queueRes?.degraded ? 'Controls unavailable. Save settings first' : isPausedAll ? 'Resume All Dispatches' : 'Pause All Dispatches'}
           </button>
 
           <button
@@ -313,11 +322,11 @@ export default function QueuePage() {
                       )}
                     </td>
                     <td className="p-3.5 text-right whitespace-nowrap">
-                      {job.status !== 'PUBLISHED' && job.status !== 'CANCELLED' && (
+                      {['SCHEDULED', 'RATE_LIMITED', 'RETRY_WAIT'].includes(job.status) && (
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             onClick={() => handlePublishNow(job.id)}
-                            disabled={activePinId === job.id}
+                            disabled={isPausedAll || activePinId === job.id}
                             className="flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-medium shadow-sm cursor-pointer disabled:opacity-50"
                           >
                             <Play className="h-3 w-3" />

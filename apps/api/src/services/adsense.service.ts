@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ServiceUnavailableException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service.js';
@@ -46,10 +47,13 @@ export class AdSenseService {
       const accessToken = await this.googleAuthService.getValidAccessToken(googleAccountId);
 
       if (accessToken.startsWith('mock_')) {
-        return [
-          { accountId: 'accounts/pub-987654321', displayName: 'Primary AdSense Account (pub-987654321)' },
-          { accountId: 'accounts/pub-112233445', displayName: 'Media Network AdSense (pub-112233445)' },
-        ];
+        if (process.env.NODE_ENV === 'test' && process.env.DISABLE_ANALYTICS_MOCKS !== 'true') {
+          return [
+            { accountId: 'accounts/pub-987654321', displayName: 'Primary AdSense Account (pub-987654321)' },
+            { accountId: 'accounts/pub-112233445', displayName: 'Media Network AdSense (pub-112233445)' },
+          ];
+        }
+        throw new BadRequestException('A live Google AdSense connection is required to list accounts.');
       }
 
       // Live Google AdSense Management API v2
@@ -58,26 +62,22 @@ export class AdSenseService {
       });
 
       if (!res.ok) {
-        this.logger.warn(`Could not list AdSense accounts: ${await res.text()}`);
-        return [
-          { accountId: 'accounts/pub-987654321', displayName: 'Primary AdSense Account' },
-        ];
+        const msg = await res.text();
+        this.logger.warn(`Could not list AdSense accounts: ${msg}`);
+        throw new ServiceUnavailableException(`AdSense accounts lookup failed (${res.status}).`);
       }
 
       const data = (await res.json()) as any;
-      const accounts: AdSenseAccountDto[] = (data.accounts || []).map((acc: any) => ({
+      return (data.accounts || []).map((acc: any) => ({
         accountId: acc.name,
         displayName: acc.displayName || acc.name,
       }));
-
-      return accounts.length > 0
-        ? accounts
-        : [{ accountId: 'accounts/pub-987654321', displayName: 'Primary AdSense Account' }];
     } catch (err: any) {
+      if (err instanceof BadRequestException || err instanceof ForbiddenException || err instanceof ServiceUnavailableException) {
+        throw err;
+      }
       this.logger.error(`Failed to list AdSense accounts: ${err.message}`);
-      return [
-        { accountId: 'accounts/pub-987654321', displayName: 'Primary AdSense Account (Fallback)' },
-      ];
+      throw new ServiceUnavailableException(`Failed to list AdSense accounts: ${err.message}`);
     }
   }
 
@@ -96,11 +96,14 @@ export class AdSenseService {
     try {
       const accessToken = await this.googleAuthService.getValidAccessToken(googleAccountId);
       if (accessToken.startsWith('mock_')) {
-        return [
-          { domain: 'deliciouseats.com', state: 'READY' },
-          { domain: 'homedecorstyle.test', state: 'READY' },
-          { domain: 'mysourdough.com', state: 'READY' },
-        ];
+        if (process.env.NODE_ENV === 'test' && process.env.DISABLE_ANALYTICS_MOCKS !== 'true') {
+          return [
+            { domain: 'deliciouseats.com', state: 'READY' },
+            { domain: 'homedecorstyle.test', state: 'READY' },
+            { domain: 'mysourdough.com', state: 'READY' },
+          ];
+        }
+        throw new BadRequestException('A live Google AdSense connection is required to list verified sites.');
       }
 
       const cleanAccountId = adsenseAccountId.startsWith('accounts/')
@@ -112,7 +115,7 @@ export class AdSenseService {
       });
 
       if (!res.ok) {
-        return [{ domain: 'deliciouseats.com', state: 'READY' }];
+        throw new ServiceUnavailableException(`AdSense sites lookup failed (${res.status}).`);
       }
 
       const data = (await res.json()) as any;
@@ -120,8 +123,11 @@ export class AdSenseService {
         domain: s.domain,
         state: s.state || 'READY',
       }));
-    } catch {
-      return [{ domain: 'deliciouseats.com', state: 'READY' }];
+    } catch (err: any) {
+      if (err instanceof BadRequestException || err instanceof ForbiddenException || err instanceof ServiceUnavailableException) {
+        throw err;
+      }
+      throw new ServiceUnavailableException(`Failed to list AdSense sites: ${err?.message || 'Unknown error'}`);
     }
   }
 
@@ -163,7 +169,7 @@ export class AdSenseService {
       });
 
       await tx.googleAccount.update({
-        where: { id: googleAccountId },
+        where: { id: googleAccount.id },
         data: {
           adsenseAccountId: cleanAccountId,
           adsenseAccountName: adsenseAccountName || cleanAccountId,

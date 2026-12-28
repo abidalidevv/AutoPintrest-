@@ -32,8 +32,6 @@ export class ProblemDetailsFilter implements ExceptionFilter {
           invalidParams = (res as any).message;
         }
       }
-    } else if (exception instanceof Error) {
-      detail = exception.message;
     }
 
     const problemDetails = {
@@ -41,7 +39,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       title,
       status,
       detail,
-      instance: request.url,
+      instance: request.url.split('?')[0],
       invalidParams,
       timestamp: new Date().toISOString(),
     };

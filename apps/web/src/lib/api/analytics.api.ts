@@ -27,6 +27,7 @@ export interface AnalyticsTimeSeriesPoint {
 
 export interface AttributionLedgerEntry {
   pinId?: string;
+  hasMetrics: boolean;
   creativeId: string;
   title?: string;
   imageUrl?: string;
@@ -35,17 +36,17 @@ export interface AttributionLedgerEntry {
   campaignId?: string;
   pinterestImpressions: number;
   pinterestOutboundClicks: number;
-  ga4Sessions: number;
-  ga4EngagedSessions: number;
-  ga4Pageviews: number;
-  sessionShareRatio: number;
-  estimatedAllocatedRevenueUsd: number;
-  revenueAttributionType: 'ESTIMATED_ALLOCATION';
-  aiTextCostUsd: number;
-  aiVisionCostUsd: number;
-  totalCostUsd: number;
-  estimatedNetProfitUsd: number;
-  netMarginPercent: number;
+  ga4Sessions: number | null;
+  ga4EngagedSessions: number | null;
+  ga4Pageviews: number | null;
+  sessionShareRatio: number | null;
+  estimatedAllocatedRevenueUsd: number | null;
+  revenueAttributionType: 'ESTIMATED_ALLOCATION' | 'UNAVAILABLE';
+  aiTextCostUsd: number | null;
+  aiVisionCostUsd: number | null;
+  totalCostUsd: number | null;
+  estimatedNetProfitUsd: number | null;
+  netMarginPercent: number | null;
 }
 
 export interface AttributionLedgerSummary {
@@ -54,12 +55,12 @@ export interface AttributionLedgerSummary {
   totalPinterestOutboundClicks: number;
   totalGa4Sessions: number;
   totalGa4EngagedSessions: number;
-  totalSiteAdSenseRevenueUsd: number;
-  totalEstimatedAllocatedRevenueUsd: number;
-  totalOperatingCostsUsd: number;
-  totalEstimatedNetProfitUsd: number;
-  overallNetMarginPercent: number;
-  revenueLabel: 'ESTIMATED ALLOCATION';
+  totalSiteAdSenseRevenueUsd: number | null;
+  totalEstimatedAllocatedRevenueUsd: number | null;
+  totalOperatingCostsUsd: number | null;
+  totalEstimatedNetProfitUsd: number | null;
+  overallNetMarginPercent: number | null;
+  revenueLabel: 'ESTIMATED ALLOCATION' | 'UNAVAILABLE';
 }
 
 export interface AttributionLedgerResponse {
@@ -77,7 +78,7 @@ export interface TopPinItem {
   boardName?: string;
   impressions: number;
   outboundClicks: number;
-  estimatedAttributedRevenueUsd: number;
+  estimatedAttributedRevenueUsd: number | null;
   revenueLabel: string;
 }
 
@@ -89,8 +90,8 @@ export interface TopCampaignItem {
   publishedPinsCount: number;
   impressions: number;
   outboundClicks: number;
-  ga4Sessions: number;
-  estimatedAllocatedRevenueUsd: number;
+  ga4Sessions: number | null;
+  estimatedAllocatedRevenueUsd: number | null;
   revenueLabel: string;
 }
 

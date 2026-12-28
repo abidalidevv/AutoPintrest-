@@ -123,3 +123,43 @@ export async function safeFetch(
 
   throw new SSRFSecurityError(`Exceeded maximum redirect limit of ${maxRedirects} hops.`);
 }
+
+export async function safeFetchText(
+  url: string,
+  maxBytes = 5 * 1024 * 1024,
+  timeoutMs = 15000,
+): Promise<{ status: number; ok: boolean; text: string }> {
+  const response = await safeFetch(url, { headers: { 'User-Agent': 'PinPilot-Fetcher/1.0' } }, 3, timeoutMs);
+  if (!response.body) {
+    const raw = await response.text();
+    if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+      throw new Error(`Response exceeded ${maxBytes} byte limit.`);
+    }
+    return { status: response.status, ok: response.ok, text: raw };
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Response exceeded ${maxBytes} byte limit.`);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return {
+    status: response.status,
+    ok: response.ok,
+    text: Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8'),
+  };
+}

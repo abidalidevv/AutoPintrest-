@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  ServiceUnavailableException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service.js';
@@ -42,11 +43,14 @@ export class GoogleAnalyticsService {
       const accessToken = await this.googleAuthService.getValidAccessToken(googleAccountId);
 
       if (accessToken.startsWith('mock_')) {
-        return [
-          { propertyId: 'properties/456789123', displayName: 'Delicious Eats GA4 (deliciouseats.com)' },
-          { propertyId: 'properties/987654321', displayName: 'Home & Living Guide (homedecorstyle.test)' },
-          { propertyId: 'properties/554433221', displayName: 'Artisan Baking Hub (mysourdough.com)' },
-        ];
+        if (process.env.NODE_ENV === 'test' && process.env.DISABLE_ANALYTICS_MOCKS !== 'true') {
+          return [
+            { propertyId: 'properties/456789123', displayName: 'Delicious Eats GA4 (deliciouseats.com)' },
+            { propertyId: 'properties/987654321', displayName: 'Home & Living Guide (homedecorstyle.test)' },
+            { propertyId: 'properties/554433221', displayName: 'Artisan Baking Hub (mysourdough.com)' },
+          ];
+        }
+        throw new BadRequestException('A live Google Analytics connection is required to list GA4 properties.');
       }
 
       // Live Google Analytics Admin API
@@ -55,10 +59,9 @@ export class GoogleAnalyticsService {
       });
 
       if (!res.ok) {
-        this.logger.warn(`Could not list GA4 properties from Admin API: ${await res.text()}`);
-        return [
-          { propertyId: 'properties/456789123', displayName: 'Primary GA4 Property' },
-        ];
+        const msg = await res.text();
+        this.logger.warn(`Could not list GA4 properties from Admin API: ${msg}`);
+        throw new ServiceUnavailableException(`GA4 property lookup failed (${res.status}).`);
       }
 
       const data = (await res.json()) as any;
@@ -75,10 +78,11 @@ export class GoogleAnalyticsService {
 
       return properties;
     } catch (err: any) {
+      if (err instanceof BadRequestException || err instanceof ForbiddenException || err instanceof ServiceUnavailableException) {
+        throw err;
+      }
       this.logger.error(`Failed to list GA4 properties: ${err.message}`);
-      return [
-        { propertyId: 'properties/456789123', displayName: 'Primary GA4 Property (Fallback)' },
-      ];
+      throw new ServiceUnavailableException(`Failed to list GA4 properties: ${err.message}`);
     }
   }
 
@@ -120,7 +124,7 @@ export class GoogleAnalyticsService {
       });
 
       await tx.googleAccount.update({
-        where: { id: googleAccountId },
+        where: { id: googleAccount.id },
         data: {
           ga4PropertyId: cleanPropertyId,
           ga4PropertyName: ga4PropertyName || cleanPropertyId,
@@ -167,64 +171,82 @@ export class GoogleAnalyticsService {
       sourceFilter: 'pinterest',
     });
 
-    // If websiteId is provided, persist daily summary in PostgreSQL
+    // If websiteId is provided, group rows by date so multi-day syncs never overwrite a single day
     if (websiteId && rows.length > 0) {
-      const targetDate = new Date(startDate);
-      const totalSessions = rows.reduce((sum, r) => sum + r.sessions, 0);
-      const totalEngaged = rows.reduce((sum, r) => sum + r.engagedSessions, 0);
-      const totalPageviews = rows.reduce((sum, r) => sum + r.pageviews, 0);
+      const byDay = new Map<string, GA4ReportRow[]>();
+      for (const row of rows) {
+        const dayKey = row.date || startDate;
+        const list = byDay.get(dayKey) ?? [];
+        list.push(row);
+        byDay.set(dayKey, list);
+      }
 
-      await this.prisma.websiteAnalyticsDaily.upsert({
-        where: {
-          websiteId_date_source_country: {
+      for (const [dayKey, dayRows] of byDay) {
+        const targetDate = new Date(dayKey);
+        const totalSessions = dayRows.reduce((sum, r) => sum + r.sessions, 0);
+        const totalEngaged = dayRows.reduce((sum, r) => sum + r.engagedSessions, 0);
+        const totalPageviews = dayRows.reduce((sum, r) => sum + r.pageviews, 0);
+
+        await this.prisma.websiteAnalyticsDaily.upsert({
+          where: {
+            websiteId_date_source_country: {
+              websiteId,
+              date: targetDate,
+              source: 'pinterest',
+              country: 'US',
+            },
+          },
+          create: {
             websiteId,
             date: targetDate,
+            sessions: totalSessions,
+            engagedSessions: totalEngaged,
+            pageviews: totalPageviews,
             source: 'pinterest',
             country: 'US',
           },
-        },
-        create: {
-          websiteId,
-          date: targetDate,
-          sessions: totalSessions,
-          engagedSessions: totalEngaged,
-          pageviews: totalPageviews,
-          source: 'pinterest',
-          country: 'US',
-        },
-        update: {
-          sessions: totalSessions,
-          engagedSessions: totalEngaged,
-          pageviews: totalPageviews,
-        },
-      });
+          update: {
+            sessions: totalSessions,
+            engagedSessions: totalEngaged,
+            pageviews: totalPageviews,
+          },
+        });
 
-      // Page level persistence
-      for (const row of rows) {
-        if (row.landingPage) {
-          const path = row.landingPage.split('?')[0] || '/';
+        // Page level persistence grouped by date + path
+        const byPath = new Map<string, { sessions: number; engagedSessions: number; pageviews: number }>();
+        for (const row of dayRows) {
+          if (!row.landingPage) continue;
+          const cleanPath = row.landingPage.split('?')[0] || '/';
+          const prev = byPath.get(cleanPath) ?? { sessions: 0, engagedSessions: 0, pageviews: 0 };
+          prev.sessions += row.sessions;
+          prev.engagedSessions += row.engagedSessions;
+          prev.pageviews += row.pageviews;
+          byPath.set(cleanPath, prev);
+        }
+
+        for (const [cleanPath, totals] of byPath) {
           await this.prisma.pageAnalyticsDaily.upsert({
             where: {
               websiteId_path_date_source: {
                 websiteId,
-                path,
+                path: cleanPath,
                 date: targetDate,
                 source: 'pinterest',
               },
             },
             create: {
               websiteId,
-              path,
+              path: cleanPath,
               date: targetDate,
-              sessions: row.sessions,
-              engagedSessions: row.engagedSessions,
-              pageviews: row.pageviews,
+              sessions: totals.sessions,
+              engagedSessions: totals.engagedSessions,
+              pageviews: totals.pageviews,
               source: 'pinterest',
             },
             update: {
-              sessions: row.sessions,
-              engagedSessions: row.engagedSessions,
-              pageviews: row.pageviews,
+              sessions: totals.sessions,
+              engagedSessions: totals.engagedSessions,
+              pageviews: totals.pageviews,
             },
           });
         }

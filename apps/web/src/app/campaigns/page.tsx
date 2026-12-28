@@ -42,6 +42,7 @@ export default function CampaignsPage() {
   const [creativeCount, setCreativeCount] = useState(25);
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('MANUAL_REVIEW');
   const [pinIntervalHours, setPinIntervalHours] = useState(2);
+  const [timeZone, setTimeZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   const [formError, setFormError] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
@@ -86,6 +87,7 @@ export default function CampaignsPage() {
         creativeCount: Number(creativeCount),
         approvalMode,
         pinIntervalHours: Number(pinIntervalHours),
+        timeZone,
         isActive: true,
       });
 
@@ -220,11 +222,10 @@ export default function CampaignsPage() {
                     {camp.approvalMode.replace(/_/g, ' ')}
                   </span>
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                      camp.isActive
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded ${camp.isActive
                         ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
                         : 'bg-slate-100 text-slate-500 dark:bg-slate-800'
-                    }`}
+                      }`}
                   >
                     {camp.isActive ? 'Active' : 'Paused'}
                   </span>
@@ -254,18 +255,6 @@ export default function CampaignsPage() {
               <div className="flex items-center gap-3 shrink-0">
                 <button
                   onClick={() => {
-                    const url = `${window.location.origin}/api/v1/feeds/pinterest/${camp.id}.xml`;
-                    navigator.clipboard?.writeText(url);
-                    setFeedbackMessage(`Copied RSS Auto-Publish Feed for '${camp.name}'!`);
-                    setTimeout(() => setFeedbackMessage(null), 3500);
-                  }}
-                  className="flex items-center gap-1 px-2.5 py-2 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 cursor-pointer"
-                  title="Copy Campaign RSS Auto-Publish Feed"
-                >
-                  <Copy className="h-3.5 w-3.5" /> RSS
-                </button>
-                <button
-                  onClick={() => {
                     setMonitorCampaignId(camp.id);
                     setFeedbackMessage(`Viewing live generation batches for '${camp.name}'.`);
                     setTimeout(() => setFeedbackMessage(null), 3000);
@@ -289,11 +278,10 @@ export default function CampaignsPage() {
                 <button
                   onClick={() => handleToggle(camp.id, camp.isActive)}
                   disabled={toggleCampaignMutation.isPending}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                    camp.isActive
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition cursor-pointer ${camp.isActive
                       ? 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300'
                       : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300'
-                  }`}
+                    }`}
                 >
                   {camp.isActive ? (
                     <>
@@ -346,13 +334,12 @@ export default function CampaignsPage() {
                   </p>
                 </div>
                 <span
-                  className={`text-[10px] font-bold px-2 py-0.5 rounded w-fit ${
-                    batch.status === 'COMPLETED'
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded w-fit ${batch.status === 'COMPLETED'
                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                       : batch.status === 'FAILED'
-                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                      : 'bg-blue-50 text-blue-700 border border-blue-200'
-                  }`}
+                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                        : 'bg-blue-50 text-blue-700 border border-blue-200'
+                    }`}
                 >
                   {batch.status}
                 </span>
@@ -383,11 +370,10 @@ export default function CampaignsPage() {
                       key={count}
                       type="button"
                       onClick={() => setBatchCount(count)}
-                      className={`py-2 rounded-lg border text-xs font-semibold cursor-pointer ${
-                        batchCount === count
+                      className={`py-2 rounded-lg border text-xs font-semibold cursor-pointer ${batchCount === count
                           ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'
                           : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
-                      }`}
+                        }`}
                     >
                       {count} Pins
                     </button>
@@ -433,11 +419,10 @@ export default function CampaignsPage() {
                       key={item.id}
                       type="button"
                       onClick={() => setBatchProvider(item.id)}
-                      className={`py-2 px-3 rounded-lg border text-xs font-semibold text-left cursor-pointer ${
-                        batchProvider === item.id
+                      className={`py-2 px-3 rounded-lg border text-xs font-semibold text-left cursor-pointer ${batchProvider === item.id
                           ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'
                           : 'border-slate-200 dark:border-slate-800'
-                      }`}
+                        }`}
                     >
                       {item.name}
                     </button>
@@ -560,12 +545,12 @@ export default function CampaignsPage() {
                   >
                     <option value="MANUAL_REVIEW">Mode A: Manual Review (Safest)</option>
                     <option value="QUALITY_GATED">Mode B: Quality-Gated Drafts</option>
-                    <option value="FULL_WORKFLOW">Mode C: Zero-Manual 24/7 Autopilot</option>
+                    <option value="FULL_WORKFLOW">Mode C - Prepare drafts and suggest times</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block font-semibold mb-1">Daily Pin Cap / Account</label>
+                <label className="block font-semibold mb-1">Daily cap across all accounts</label>
                   <input
                     type="number"
                     min={1}
@@ -575,6 +560,18 @@ export default function CampaignsPage() {
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-blue-500"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label>Campaign gap (hours)
+                  <input type="number" required min={1} max={168} value={pinIntervalHours}
+                    onChange={e => setPinIntervalHours(Number(e.target.value))}
+                    className="block w-full rounded-lg border bg-transparent px-3 py-2" />
+                </label>
+                <label>Daily reset time zone
+                  <input required value={timeZone} placeholder="Asia/Karachi" onChange={e => setTimeZone(e.target.value)}
+                    className="block w-full rounded-lg border bg-transparent px-3 py-2" />
+                </label>
               </div>
 
               <div className="grid grid-cols-2 gap-3">

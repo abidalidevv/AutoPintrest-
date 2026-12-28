@@ -36,10 +36,10 @@ describe('planAutopilotRoundRobin', () => {
   it('interleaves domains round-robin, enforces 24h URL cooldown, and caps daily pins per account', () => {
     const now = new Date('2026-12-19T12:00:00Z');
     const candidates: AutopilotCreativeCandidate[] = [
-      { id: 'c1', campaignId: 'camp1', userId: 'u1', websiteId: 'siteA', destinationUrl: 'https://sitea.com/p1' },
-      { id: 'c2', campaignId: 'camp1', userId: 'u1', websiteId: 'siteA', destinationUrl: 'https://sitea.com/p1' }, // same URL -> blocked on same account within 24h
-      { id: 'c3', campaignId: 'camp2', userId: 'u1', websiteId: 'siteB', destinationUrl: 'https://siteb.com/p1' },
-      { id: 'c4', campaignId: 'camp3', userId: 'u1', websiteId: 'siteC', destinationUrl: 'https://sitec.com/p1' },
+      { id: 'c1', campaignId: 'camp1', userId: 'u1', boardId: 'b1', websiteId: 'siteA', destinationUrl: 'https://sitea.com/p1' },
+      { id: 'c2', campaignId: 'camp1', userId: 'u1', boardId: 'b1', websiteId: 'siteA', destinationUrl: 'https://sitea.com/p1' }, // same URL -> blocked on same account within 24h
+      { id: 'c3', campaignId: 'camp2', userId: 'u1', boardId: 'b1', websiteId: 'siteB', destinationUrl: 'https://siteb.com/p1' },
+      { id: 'c4', campaignId: 'camp3', userId: 'u1', boardId: 'b1', websiteId: 'siteC', destinationUrl: 'https://sitec.com/p1' },
     ];
     const accounts: AutopilotAccountSlot[] = [
       {
@@ -60,6 +60,14 @@ describe('planAutopilotRoundRobin', () => {
     });
 
     // Account only has 2 slots left AND duplicate URLs for acc1 are skipped cleanly
+    const noMatch = planAutopilotRoundRobin(candidates.map(c => ({ ...c, boardId: 'missing' })), accounts, now);
+    expect(noMatch.assignments).toEqual([]);
+    const twoSites = planAutopilotRoundRobin([
+      { ...candidates[0]!, boardId: 'b2' }, { ...candidates[2]!, boardId: 'b1' },
+    ], [...accounts, { ...accounts[0]!, accountId: 'acc2', boardIds: ['b2'], defaultBoardId: 'b2' }], now);
+    expect(twoSites.assignments).toHaveLength(2);
+    expect(twoSites.assignments.find(p => p.websiteId === 'siteA')).toMatchObject({ boardId: 'b2', accountId: 'acc2' });
+    expect(twoSites.assignments.find(p => p.websiteId === 'siteB')).toMatchObject({ boardId: 'b1', accountId: 'acc1' });
     expect(plan.assignments.length).toBe(2);
     expect(plan.assignments.every((a) => a.accountId === 'acc1')).toBe(true);
     expect(new Set(plan.assignments.map((a) => a.websiteId)).size).toBe(2);

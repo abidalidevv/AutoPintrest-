@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import {
   stockPhotoService,
   EngineTelemetry,
@@ -9,10 +9,9 @@ import {
   GeminiProvider,
   OpenAIProvider,
 } from '@pinpilot/ai';
-import { loadRootEnv, resolveRootEnvPath } from '@pinpilot/config';
+import { loadRootEnv, saveRootSettings } from '@pinpilot/config';
 import { getSharedRedis } from '../common/redis.service.js';
 import { UpdateSettingsDto, TestStockProviderDto, TestAiProviderDto } from '../dto/settings.dto.js';
-import fs from 'node:fs/promises';
 
 export const RUNTIME_SETTINGS_REDIS_KEY = 'pinpilot:runtime_settings';
 
@@ -48,11 +47,18 @@ export interface SystemSettingsResponse {
   providers: Record<string, ProviderMeta>;
 }
 
+function parseMonthlyBudgetEnv(): number {
+  const raw = process.env.MONTHLY_AI_BUDGET_USD;
+  if (raw === undefined || raw.trim() === '') return 50.0;
+  const parsed = parseFloat(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 50.0;
+}
+
 @Injectable()
 export class SettingsService {
   private runtimeConfig = {
     dryRun: process.env.DRY_RUN_DEFAULT !== 'false',
-    monthlyBudget: parseFloat(process.env.MONTHLY_AI_BUDGET_USD || '50.00'),
+    monthlyBudget: parseMonthlyBudgetEnv(),
     defaultTextProvider: process.env.DEFAULT_TEXT_PROVIDER || 'auto',
     defaultImageSource: (process.env.DEFAULT_IMAGE_SOURCE as any) || 'auto',
     preferredStockProvider: (process.env.STOCK_PHOTO_PROVIDER as any) || 'auto',
@@ -76,7 +82,7 @@ export class SettingsService {
     loadRootEnv();
     this.runtimeConfig = {
       dryRun: process.env.DRY_RUN_DEFAULT !== 'false',
-      monthlyBudget: parseFloat(process.env.MONTHLY_AI_BUDGET_USD || '50.00'),
+      monthlyBudget: parseMonthlyBudgetEnv(),
       defaultTextProvider: process.env.DEFAULT_TEXT_PROVIDER || 'auto',
       defaultImageSource: (process.env.DEFAULT_IMAGE_SOURCE as any) || 'auto',
       preferredStockProvider: (process.env.STOCK_PHOTO_PROVIDER as any) || 'auto',
@@ -341,9 +347,10 @@ export class SettingsService {
       cacheTtlMinutes: this.runtimeConfig.stockCacheTtlMinutes,
     });
 
-    // Persist to .env and sync to Redis for worker process if possible
+    // Apply the restrictive direction first. Never acknowledge an unconfirmed worker policy.
+    if (this.runtimeConfig.dryRun) await this.syncToRedis();
     await this.persistToEnv();
-    await this.syncToRedis();
+    if (!this.runtimeConfig.dryRun) await this.syncToRedis();
 
     return this.getSettings();
   }
@@ -352,11 +359,22 @@ export class SettingsService {
     if (process.env.NODE_ENV === 'test') return;
     try {
       const redis = await getSharedRedis();
-      if (redis) {
-        await redis.set(RUNTIME_SETTINGS_REDIS_KEY, JSON.stringify(this.runtimeConfig));
-      }
+      if (!redis) throw new Error('Redis offline');
+      await redis.set('pinpilot:publishing_paused', 'true', 'NX');
+      const result = await redis.set(RUNTIME_SETTINGS_REDIS_KEY, JSON.stringify({
+        dryRun: this.runtimeConfig.dryRun,
+        monthlyBudget: this.runtimeConfig.monthlyBudget,
+        preferredStockProvider: this.runtimeConfig.preferredStockProvider,
+        parallelStockSearch: this.runtimeConfig.parallelStockSearch,
+        stockCacheTtlMinutes: this.runtimeConfig.stockCacheTtlMinutes,
+        maxConcurrentRenders: this.runtimeConfig.maxConcurrentRenders,
+        defaultImageSource: this.runtimeConfig.defaultImageSource,
+        defaultTextProvider: this.runtimeConfig.defaultTextProvider,
+        r2PublicUrl: this.runtimeConfig.r2PublicUrl,
+      }));
+      if (result !== 'OK') throw new Error('Missing Redis acknowledgement');
     } catch {
-      // Redis optional in isolated unit tests
+      throw new ServiceUnavailableException('Worker settings were not confirmed. Check Redis and save again.');
     }
   }
 
@@ -448,19 +466,8 @@ export class SettingsService {
 
   private async persistToEnv(): Promise<void> {
     try {
-      const envPath = resolveRootEnvPath();
-      let content = await fs.readFile(envPath, 'utf-8').catch(() => '');
-      if (!content) return;
-
-      const setVar = (name: string, val: string) => {
-        const regex = new RegExp(`^${name}=.*$`, 'm');
-        if (regex.test(content)) {
-          content = content.replace(regex, `${name}=${val}`);
-        } else {
-          content += `\n${name}=${val}`;
-        }
-      };
-
+      const values: Record<string, string> = {};
+      const setVar = (key: string, value: string) => { values[key] = value; };
       setVar('DEFAULT_TEXT_PROVIDER', this.runtimeConfig.defaultTextProvider);
       setVar('GROQ_API_KEY', this.runtimeConfig.groqApiKey);
       setVar('CEREBRAS_API_KEY', this.runtimeConfig.cerebrasApiKey);
@@ -481,9 +488,9 @@ export class SettingsService {
       setVar('STOCK_CACHE_TTL_MINUTES', this.runtimeConfig.stockCacheTtlMinutes.toString());
       setVar('PARALLEL_STOCK_SEARCH', this.runtimeConfig.parallelStockSearch.toString());
 
-      await fs.writeFile(envPath, content, 'utf-8');
+      await saveRootSettings(values);
     } catch (err: any) {
-      console.warn(`[SettingsService] Could not persist .env: ${err.message}`);
+      throw new ServiceUnavailableException('Local settings could not be saved.');
     }
   }
 }

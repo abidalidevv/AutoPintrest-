@@ -116,6 +116,10 @@ export class OpenAICompatibleProvider implements TextAIProvider {
       }
     }
 
+    if (!lastError && this.keyPool.hasKeys) {
+      const retryMs = this.keyPool.retryAfterMs();
+      throw new Error(`${this.name} keys are temporarily cooling down (retry after ${retryMs}ms).`);
+    }
     throw lastError || new Error(`${this.name} API key is not configured.`);
   }
 

@@ -1,9 +1,9 @@
 # Development Status — PinPilot AI
 
 **Project:** PinPilot AI (Pinterest Content Operations Platform)  
-**Current Milestone:** M1–M8 + Full-Stack Audit & Stabilization  
-**Milestone Status:** COMPLETED & E2E VERIFIED (`10/10` packages build, `26/26` test suites / `252/252` tests passing, Chrome DevTools CDP E2E verified in both `pnpm start` and `pnpm dev`)  
-**Date:** December 2026  
+**Current Milestone:** M1–M8 + Audit Roadmap Phases 0–9 Complete  
+**Milestone Status:** COMPLETED & VERIFIED (`10/10` packages build, `36/36` test suites / `306/306` tests passing on PostgreSQL 16 + Redis 8, Zero-PATH `PinPilot_Standalone.zip` E2E verified)  
+**Date:** December 29, 2026  
 **Automation Policy:** Manual Review by Default (`MANUAL_REVIEW`) | Official APIs Only | Zero Browser Automation
 
 ---
@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | **M0** | **Planning & Architecture** | Architecture, ERD, API, Security, Risks, Roadmap | **COMPLETED** | `docs/ARCHITECTURE.md`, `docs/ERD.md`, `docs/API_ENDPOINTS.md`, `docs/SECURITY.md`, `docs/RISK_REGISTER.md`, `docs/IMPLEMENTATION_PLAN.md` |
 | **M1** | **Foundation & UI Shell** | Turborepo, Next.js 15, NestJS, Worker, Design System | **COMPLETED** | Monorepo structure (10 packages/apps), Docker Compose (Postgres 16 + Redis 7), Next.js 15 UI with 16 routes, Turborepo 10/10 build passing |
-| **M2** | **Database & Core API** | Prisma ORM, Schema, Auth (Argon2id), Sessions | **COMPLETED** | 36 PostgreSQL tables, cross-restart PostgreSQL session fallback in `AuthGuard`, dual seeded accounts (`owner@pinpilot.local`, `admin@pinpilot.ai`), Swagger OpenAPI docs |
+| **M2** | **Database & Core API** | Prisma ORM, Schema, Auth (Argon2id), Sessions | **COMPLETED** | 38 PostgreSQL models (7 enums), DB-backed `sessions` validation in `AuthGuard`, machine-generated first-run credentials (`INITIAL_ADMIN_PASSWORD` >= 16 chars), Swagger OpenAPI docs |
 | **M3** | **Website & Article Ingestion** | WordPress REST, RSS/Atom, HTML Extractor, SSRF Guard | **COMPLETED** | Real `syncWebsite` & `importUrl` persistence, DNS pre-resolution IP deny-listing, content hashing & deduplication |
 | **M4** | **Pinterest Integration** | Official API v5, OAuth, Boards, Dry-Run & Export Pack | **COMPLETED** | OAuth 2.0 state tokens + browser GET callback forwarding, AES-256-GCM encrypted tokens, board sync, Trial/Standard tier helper, downloadable CSV/JSON Export Pack |
 | **M5** | **AI Studio & Pin Designer** | OpenAI/Gemini, 7 Stock Photo Providers, Sharp Renderer, Quality Gate | **COMPLETED** | Concept generator, persistent `ArticleAnalysis` / `PinConcept`, 1000×1500 PNG compositor, `0–100` quality gate, keyboard review queue |
@@ -30,7 +30,10 @@
 - **Session Persistence & Auth:** Switched `AuthGuard` to `validateSessionAsync()` with PostgreSQL `sessions` lookup so browser logins survive API restarts, fixed HTTPS-only cookie flag on localhost HTTP, and gated `AppShell` + `Sidebar` queries on authenticated session to eliminate unauthenticated `"Data Fetch Error"` flashes.
 - **Backend Feature Completeness:** Implemented real WordPress/RSS `syncWebsite` + SSRF-safe `importUrl`, real `ArticlesService.analyzeArticle` persisting `ArticleAnalysis` & `PinConcept` records, full Automation Rules CRUD + execution (`POST /automation-rules`, `POST /automation-rules/:id/run`, `DELETE /automation-rules/:id`), browser OAuth GET callback redirects for Pinterest & Google, and Redis-synced global publishing pause & runtime stock/render settings across API and Worker.
 - **Frontend End-to-End UX:** Added Next.js `/uploads/:path*` proxy rewrite & `resolveAssetUrl`, wired Studio `"Generate Distinct Pins"` directly into BullMQ + Sharp 1000×1500 PNG synthesis with live batch polling, added `Alt Text` editing + **Schedule to Pinterest** modal on `/creatives`, real day-of-week Calendar grouping & CSV downloads, working `Ctrl+K` quick navigation & alert bell popover in `Header`, and live DB/integration health checks on `/integrations`.
-- **Verification:** `pnpm build` (`10/10` packages), `pnpm test` (`25/25` suites, `247/247` tests), and real headless Chrome DevTools CDP E2E walkthrough across all 16 routes with zero console or HTTP runtime errors.
+- **Phases 0–9 Deep Audit & Security Hardening Pass (Dec 28–29, 2026):**
+  - Completed all 87 items in `roadmap_issues.md` across Phases 0–9: non-destructive Pinterest disconnect & `scripts/recovery.mjs` restore (`Phase 0`), Redis fail-closed `PAUSE ALL` / `allowsLiveDelivery` / immutable `approvalHash` dispatch (`Phase 1`), removed static default passwords & `Direct Login` + added `OwnerGuard`, loopback CORS & explicit board routing (`Phase 2`), PostgreSQL owner-row serialization locks, warm-up caps & crash recovery (`Phase 3`), 2-step CSV export & domain-verified site RSS feeds (`Phase 4`), resumable WP + RSS + XML Sitemap sync + `ArticleVersion` + `NEEDS_REVIEW` (`Phase 5`), article-grounded quality gate, 8 distinct PNG layouts, pHash & `REGENERATE_REQUIRED` worker (`Phase 6`), `ApiKeyPool` cooldown exhaustion, `$0` budget preservation, disk preflight, `300x450` thumbnails & `UrlStatusPill` caching (`Phase 7`), real measured analytics without synthetic fallbacks, normalized GA4/AdSense prefixes, cursor sync & Margin vs ROI math (`Phase 8`), and per-machine secret generation + SQL migration tracking in `PinPilot_Standalone.zip` (`Phase 9`).
+  - Verified with `pnpm build` (`10/10`), real isolated PostgreSQL 16 (`7` migrations, `0` schema diff) + Redis 8 kill/restart persistence, `36/36` Vitest suites (`306/306` passing), and Zero-PATH `test_usb_standalone.ps1`.
+- **Verification:** `pnpm build` (`10/10` packages), `pnpm test` (`36/36` suites, `306/306` tests) passing cleanly.
 - **Stress, Concurrency & Dev-Mode Hardening (Final Launch Readiness Pass):**
   - Replaced `tsx watch` in `@pinpilot/api` dev mode with a `tsc --watch` supervisor (`apps/api/scripts/dev-watch.mjs`) and enabled `turbo.json` `dev.dependsOn: ["^build"]` so `run.bat` (`pnpm dev`) preserves `emitDecoratorMetadata` for NestJS DI & `ValidationPipe`.
   - Eliminated per-request/per-job Redis/BullMQ connection churn via shared singleton `apps/api/src/common/redis.service.ts` and wired active Redis `PING` probing into `GET /api/v1/health/ready`.

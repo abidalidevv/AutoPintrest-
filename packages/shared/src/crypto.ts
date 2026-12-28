@@ -11,7 +11,9 @@ export class EncryptionService {
   private static defaultKeyVersion = 1;
 
   private static getKey(customKey?: string): Buffer {
-    const rawKey = customKey || process.env.TOKEN_ENCRYPTION_KEY || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    const rawKey = customKey || process.env.TOKEN_ENCRYPTION_KEY;
+    if (!rawKey) throw new Error('TOKEN_ENCRYPTION_KEY is required.');
+
     // Ensure 32 bytes (256 bits)
     if (rawKey.length === 64) {
       return Buffer.from(rawKey, 'hex');

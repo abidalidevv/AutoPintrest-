@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { resolveUploadsDir } from '@pinpilot/config';
+import { resolveUploadsDir, assertRuntimeSecrets } from '@pinpilot/config';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -11,6 +11,7 @@ import { AppModule } from './app.module.js';
 import { ProblemDetailsFilter } from './filters/http-exception.filter.js';
 
 async function bootstrap() {
+  assertRuntimeSecrets();
   const app = await NestFactory.create(AppModule);
 
   // 1. Security Headers Middleware
@@ -55,9 +56,6 @@ async function bootstrap() {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
         if (allowedOrigins.includes(origin)) return callback(null, true);
-        if (/^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/.test(origin)) {
-          return callback(null, true);
-        }
         return callback(new Error(`Origin ${origin} not allowed by CORS`), false);
       },
       credentials: true,
@@ -77,7 +75,7 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   const port = process.env.PORT || 4000;
-  await app.listen(port);
+  await app.listen(port, process.env.API_BIND_HOST || '127.0.0.1');
   console.log(`[PinPilot API] Server running on http://localhost:${port}/api/v1`);
   console.log(`[PinPilot API] Swagger OpenAPI docs available at http://localhost:${port}/api/docs`);
 }

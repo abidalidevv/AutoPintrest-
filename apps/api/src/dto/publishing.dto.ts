@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsUUID, IsOptional, IsArray, IsInt, Min, Max, IsBoolean } from 'class-validator';
+import { IsIn, ArrayMinSize, ArrayMaxSize, ArrayUnique, MaxLength, IsString, IsNotEmpty, IsUUID, IsOptional, IsArray, IsInt, Min, Max, IsBoolean, IsISO8601 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -21,13 +21,13 @@ export class SchedulePinsDto {
 
   @ApiPropertyOptional({ description: 'Starting scheduled timestamp in ISO format' })
   @IsOptional()
-  @IsString()
+  @IsISO8601({ strict: true, strictSeparator: true })
   scheduledFor?: string;
 
   @ApiPropertyOptional({ description: 'Interval in minutes between consecutive pins', default: 60 })
   @IsOptional()
   @IsInt()
-  @Min(1)
+  @Min(30)
   @Max(10080)
   @Type(() => Number)
   intervalMinutes?: number;
@@ -36,6 +36,14 @@ export class SchedulePinsDto {
   @IsOptional()
   @IsBoolean()
   publishNow?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  confirmRoute?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  preview?: boolean;
 }
 
 export class PinterestCallbackDto {
@@ -77,12 +85,21 @@ export class PublishingQueryDto {
   limit?: number;
 }
 
-export class ExportPackDto {
-  @ApiPropertyOptional({ description: 'Optional array of pin UUIDs to export. If empty, exports all scheduled and published pins.' })
-  @IsOptional()
-  @IsArray()
-  @IsUUID(undefined, { each: true })
-  pinIds?: string[];
+export class FeedSiteDto {
+  @IsUUID() websiteId!: string;
+}
+export class EnableFeedDto extends FeedSiteDto {
+  @IsString() @IsNotEmpty() @MaxLength(100) boardName!: string;
+  @IsBoolean() claimed!: boolean;
+}
+export class ExportPackDto extends FeedSiteDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ArrayUnique()
+  @IsUUID(undefined, { each: true }) creativeIds!: string[];
+  @IsString() @IsNotEmpty() @MaxLength(100) boardName!: string;
+  @IsIn(['CSV','RSS']) channel!: 'CSV' | 'RSS';
+  @IsISO8601({strict:true,strictSeparator:true}) scheduledFor!: string;
+  @IsInt() @Min(30) @Max(10080) intervalMinutes!: number;
+  @IsOptional() @IsString() @MaxLength(64) previewId?: string;
 }
 
 export class PinterestCredentialsDto {

@@ -19,8 +19,9 @@ export class ArticlesController {
     @Query('websiteId') websiteId?: string,
     @Query('limit') limit?: number,
     @Query('offset') offset?: number,
+    @Query('search') search?: string,
   ) {
-    return this.articlesService.findByUser(user.id, websiteId, limit, offset);
+    return this.articlesService.findByUser(user.id, websiteId, limit, offset, search);
   }
 
   @Get(':id')

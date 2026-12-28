@@ -48,6 +48,9 @@ apps/api/public/uploads/*
 # TypeScript build info
 *.tsbuildinfo
 
+# Private local recovery copies
+/backups/
+
 # Portable packages
 PinPilot_Portable/
 PinPilot_Portable.zip

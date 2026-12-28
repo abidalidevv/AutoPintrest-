@@ -1,11 +1,19 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service.js';
-import { getSharedQueue } from '../common/redis.service.js';
+import { awaitHandoff, getSharedQueue } from '../common/redis.service.js';
 import { AuditService } from './audit.service.js';
 import { CreateCampaignDto, UpdateCampaignDto, GenerateBatchDto } from '../dto/campaign.dto.js';
 import { ApprovalMode, BatchStatus } from '@pinpilot/database';
 
 const GENERATION_QUEUE_NAME = 'pin-generation';
+
+function campaignCap(data: Partial<CreateCampaignDto> | UpdateCampaignDto) {
+  if (data.dailyPinCap != null && data.dailyPinBudget != null && data.dailyPinCap !== data.dailyPinBudget) {
+    throw new BadRequestException('Conflicting dailyPinBudget and dailyPinCap values.');
+  }
+  return data.dailyPinCap ?? data.dailyPinBudget;
+}
 
 @Injectable()
 export class CampaignsService {
@@ -65,7 +73,7 @@ export class CampaignsService {
     if (!data.name) {
       throw new BadRequestException('Campaign name is required.');
     }
-
+    const dailyPinCap = campaignCap(data) ?? 5;
     // Ensure user exists
     await this.prisma.user.upsert({
       where: { id: userId },
@@ -185,7 +193,7 @@ export class CampaignsService {
       throw new ForbiddenException('Access denied: Selected niche does not belong to your account.');
     }
 
-    const dailyPinCap = data.dailyPinCap ?? (data as any).dailyPinBudget ?? 5;
+
 
     const newCampaign = await this.prisma.campaign.create({
       data: {
@@ -195,7 +203,7 @@ export class CampaignsService {
         name: data.name.trim(),
         approvalMode: data.approvalMode || ApprovalMode.MANUAL_REVIEW,
         qualityThreshold: data.qualityThreshold ?? 80,
-        dailyPinCap,
+        dailyPinCap, timeZone: data.timeZone ?? 'UTC', pinIntervalHours: data.pinIntervalHours,
         creativeCount: data.creativeCount ?? 25,
         topicBrief: data.topicBrief || null,
         targetKeywords: data.targetKeywords || [],
@@ -206,7 +214,7 @@ export class CampaignsService {
         audienceInstructions: data.audienceInstructions || null,
         targetCountry: data.targetCountry || 'US',
         utmTemplate: data.utmTemplate || null,
-        isActive: true,
+        isActive: data.isActive ?? true,
       },
       include: {
         website: { select: { id: true, name: true, domain: true } },
@@ -234,6 +242,31 @@ export class CampaignsService {
   async generateBatch(campaignId: string, dto: GenerateBatchDto, userId: string) {
     const campaign = await this.findById(campaignId, userId);
 
+    const maxBatchSize = Math.max(1, Number(process.env.MAX_BATCH_SIZE || '200'));
+    if (dto.count > maxBatchSize) {
+      throw new BadRequestException(
+        `Batch size (${dto.count}) exceeds safety ceiling of ${maxBatchSize} creatives per request.`,
+      );
+    }
+
+    const rawBudget = process.env.MONTHLY_AI_BUDGET_USD;
+    const monthlyBudget = rawBudget !== undefined && rawBudget.trim() !== '' && Number.isFinite(Number(rawBudget))
+      ? Number(rawBudget)
+      : 50;
+    const monthStart = new Date();
+    monthStart.setUTCDate(1);
+    monthStart.setUTCHours(0, 0, 0, 0);
+    const spendAgg = await this.prisma.generationBatch.aggregate({
+      where: { userId, createdAt: { gte: monthStart } },
+      _sum: { tokenCostUsd: true, imageCostUsd: true },
+    });
+    const spentThisMonth = Number(spendAgg._sum.tokenCostUsd || 0) + Number(spendAgg._sum.imageCostUsd || 0);
+    if (monthlyBudget <= 0 || spentThisMonth >= monthlyBudget) {
+      throw new BadRequestException(
+        `Monthly AI budget ($${monthlyBudget.toFixed(2)}) reached ($${spentThisMonth.toFixed(4)} used). Increase budget in Settings to generate new batches.`,
+      );
+    }
+
     const resolvedProvider = (dto.provider || process.env.DEFAULT_TEXT_PROVIDER || 'auto') as any;
     let articleContext: {
       id: string;
@@ -250,6 +283,18 @@ export class CampaignsService {
       });
       if (!article || article.website.userId !== userId) {
         throw new ForbiddenException('Access denied: Selected article does not belong to your account.');
+      }
+      if (article.websiteId !== campaign.websiteId) {
+        throw new BadRequestException('Selected article does not belong to this campaign website.');
+      }
+      const maxPerArticle = Math.max(1, Number(process.env.MAX_CREATIVES_PER_ARTICLE || '100'));
+      const existingForArticle = await this.prisma.pinCreative.count({
+        where: { articleId: article.id, status: { not: 'ARCHIVED' } },
+      });
+      if (existingForArticle + dto.count > maxPerArticle) {
+        throw new BadRequestException(
+          `Article creative cap reached (${existingForArticle} existing + ${dto.count} requested > ${maxPerArticle} max per article).`,
+        );
       }
       articleContext = {
         id: article.id,
@@ -284,9 +329,31 @@ export class CampaignsService {
         ? articleContext.websiteName || 'Blog Guide'
         : (campaign as any).niche?.name || (campaign as any).nicheName || 'General';
 
-    // 1. Create GenerationBatch record in PostgreSQL
+    const batchId = randomUUID();
+    const queueJobId = 'generate_' + batchId;
+    const payload = {
+      batchId,
+      campaignId,
+      userId,
+      articleId: articleContext?.id,
+      topicBrief,
+      nicheName: effectiveNicheName,
+      targetAudience: campaign.audienceInstructions || undefined,
+      targetKeywords,
+      destinationUrl,
+      brandName: effectiveBrandName,
+      brandColors: campaign.brandColors,
+      brandLogoUrl: campaign.brandLogoUrl || undefined,
+      visualStyle: campaign.visualStyle || undefined,
+      requestedCount: dto.count,
+      provider: resolvedProvider,
+      allowFailover: dto.allowFailover,
+      concurrency: dto.concurrency || 3,
+      qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
+    };
     const batch = await this.prisma.generationBatch.create({
       data: {
+        id: batchId, queueJobId, queueCheckAt: new Date(), jobPayload: JSON.parse(JSON.stringify(payload)),
         campaignId,
         userId,
         topicBrief,
@@ -297,35 +364,14 @@ export class CampaignsService {
         provider: resolvedProvider,
       },
     });
-
-    // 2. Enqueue asynchronous job into BullMQ via shared persistent Queue
-    const queue = getSharedQueue(GENERATION_QUEUE_NAME);
-    await queue.add(
-      'generate-batch',
-      {
-        batchId: batch.id,
-        campaignId,
-        userId,
-        articleId: articleContext?.id,
-        topicBrief,
-        nicheName: effectiveNicheName,
-        targetAudience: campaign.audienceInstructions || undefined,
-        targetKeywords,
-        destinationUrl,
-        brandName: effectiveBrandName,
-        brandColors: campaign.brandColors,
-        brandLogoUrl: campaign.brandLogoUrl || undefined,
-        visualStyle: campaign.visualStyle || undefined,
-        requestedCount: dto.count,
-        provider: resolvedProvider,
-        concurrency: dto.concurrency || 3,
-        qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
-      },
-      {
-        removeOnComplete: 200,
-        removeOnFail: 100,
-      },
-    );
+    let queuePending = false;
+    try {
+      await awaitHandoff(getSharedQueue(GENERATION_QUEUE_NAME).add('generate-batch', payload, {
+        jobId: queueJobId, removeOnComplete: 200, removeOnFail: 100,
+      }));
+    } catch {
+      queuePending = true;
+    }
 
     this.auditService.logAction({
       userId,
@@ -340,7 +386,8 @@ export class CampaignsService {
       batchId: batch.id,
       status: BatchStatus.QUEUED,
       requestedCount: dto.count,
-      message: 'Batch generation queued successfully. Processing asynchronously.',
+      queuePending,
+      message: queuePending ? 'Batch saved. Queue handoff pending.' : 'Batch queued.',
     };
   }
 
@@ -349,6 +396,7 @@ export class CampaignsService {
 
     const batch = await this.prisma.generationBatch.findUnique({
       where: { id: batchId },
+      omit: { conceptPlan: true, jobPayload: true, leaseOwner: true },
       include: {
         _count: { select: { creatives: true } },
       },
@@ -369,6 +417,7 @@ export class CampaignsService {
 
     const batches = await this.prisma.generationBatch.findMany({
       where: { campaignId },
+      omit: { conceptPlan: true, jobPayload: true, leaseOwner: true },
       orderBy: { createdAt: 'desc' },
       include: {
         _count: { select: { creatives: true } },
@@ -384,7 +433,7 @@ export class CampaignsService {
   async update(id: string, data: UpdateCampaignDto, userId: string) {
     await this.findById(id, userId); // Ownership enforcement
 
-    const dailyPinCap = data.dailyPinCap ?? data.dailyPinBudget;
+    const dailyPinCap = campaignCap(data);
 
     const updated = await this.prisma.campaign.update({
       where: { id },
@@ -393,6 +442,8 @@ export class CampaignsService {
         ...(data.approvalMode ? { approvalMode: data.approvalMode } : {}),
         ...(data.qualityThreshold !== undefined ? { qualityThreshold: data.qualityThreshold } : {}),
         ...(dailyPinCap !== undefined ? { dailyPinCap } : {}),
+        ...(data.timeZone ? { timeZone: data.timeZone } : {}),
+        ...(data.pinIntervalHours !== undefined ? { pinIntervalHours: data.pinIntervalHours } : {}),
         ...(data.creativeCount !== undefined ? { creativeCount: data.creativeCount } : {}),
         ...(data.utmTemplate !== undefined ? { utmTemplate: data.utmTemplate } : {}),
         ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
@@ -420,11 +471,11 @@ export class CampaignsService {
     };
   }
 
-  async togglePause(id: string, userId: string) {
-    const existing = await this.findById(id, userId);
+  async setActive(id: string, userId: string, isActive: boolean) {
+    await this.findById(id, userId);
     const updated = await this.prisma.campaign.update({
       where: { id },
-      data: { isActive: !existing.isActive },
+      data: { isActive },
       include: {
         website: { select: { id: true, name: true, domain: true } },
         niche: { select: { id: true, name: true } },

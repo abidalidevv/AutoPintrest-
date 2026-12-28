@@ -5,13 +5,13 @@
 [![NestJS](https://img.shields.io/badge/NestJS-11-red.svg)](https://nestjs.com/)
 [![Turborepo](https://img.shields.io/badge/Turborepo-2.x-red.svg)](https://turbo.build/)
 [![Prisma](https://img.shields.io/badge/Prisma-6.x-emerald.svg)](https://www.prisma.io/)
-[![Vitest](https://img.shields.io/badge/Tests-247%20Passing-brightgreen.svg)](https://vitest.dev/)
+[![Vitest](https://img.shields.io/badge/Tests-306%20Passing-brightgreen.svg)](vitest.dev)
 [![Security](https://img.shields.io/badge/Security-AES--256--GCM%20%7C%20Argon2id-blueviolet.svg)](#security-architecture)
 [![Documentation](https://img.shields.io/badge/Documentation-Visual%20Roman%20Urdu%20Guide-blue.svg)](docs/PinPilot_User_Guide.html)
 
 **PinPilot AI** is a complete, self-hosted, organic content operations platform designed to generate high-converting Pinterest Pins via the **official Pinterest API v5**, with automated quality gates and real AdSense/GA4 traffic/revenue attribution.
 
-> **System Status:** Milestones M1–M8, Live Stress Hardening, and Zero-Install Windows Standalone Edition are verified (`25/25` test files, `247/247` tests passing, `10/10` Turborepo packages building, Chrome CDP E2E passing under both `pnpm dev` and `START_STANDALONE.bat`). See [docs/PinPilot_User_Guide.html](docs/PinPilot_User_Guide.html) and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+> **System Status:** Milestones M1–M8 & Phases 0–9 Audit Repairs are verified (`36/36` test files, `306/306` tests passing on PostgreSQL 16 + Redis 8, `10/10` Turborepo packages building, and Zero-PATH `PinPilot_Standalone.zip` end-to-end verified). See [docs/PinPilot_User_Guide.html](docs/PinPilot_User_Guide.html), [ANTIGRAVITY_HANDOVER.md](ANTIGRAVITY_HANDOVER.md), and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ---
 
@@ -24,21 +24,16 @@ For sharing with another Windows 10/11 (64-bit) PC where nothing is installed:
 3. Open `http://localhost:3000/login` (or the printed LAN IP URL from any device on the same network via the same-origin `/api` & `/uploads` proxy).
 4. Press `Ctrl + C` or double-click **`STOP_STANDALONE.bat`** to stop all services cleanly.
 
-### Option 2: Developer / Source Mode (`run.bat` / `RUN_PINPILOT.bat`)
-Simply double-click **`run.bat`** (or **`RUN_PINPILOT.bat`**) in the project folder!
+### Option 2: Developer / Source Mode (`start.bat` or `pnpm dev`)
+From the project root:
+1. Ensure Docker PostgreSQL 16 & Redis 7/8 are running (`docker compose up -d`).
+2. Supply private secrets in `.env` (`SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY`) and set `INITIAL_ADMIN_PASSWORD` (16+ chars) before first-time seed.
+3. Run `pnpm db:generate && pnpm db:migrate && pnpm db:seed` (or double-click **`start.bat`** / run `pnpm dev`).
+4. Open `http://localhost:3000/login` in your browser and press `Ctrl + C` to stop.
 
-The hardened launcher automatically:
-1. Verifies Node.js & `pnpm` (and runs `pnpm install` automatically on first run if `node_modules` is missing).
-2. Starts Docker Desktop automatically if needed and boots PostgreSQL 16 & Redis 7 via `docker compose up -d`.
-3. Waits for TCP readiness on ports `5432` and `6379` before touching the database.
-4. Runs `pnpm db:generate`, `pnpm db:push`, and `pnpm db:seed`.
-5. Boots the **Next.js 15 Web Dashboard** (`http://localhost:3000`), **NestJS API Gateway** (`http://localhost:4000/api/v1` via `tsc --watch` supervisor preserving NestJS metadata), and **Background Worker Daemon**.
-6. Polls API & Web readiness before opening `http://localhost:3000/login` automatically in your browser.
-7. Press `Ctrl + C` in the command window whenever you wish to stop all services.
-
-**Default Seeded Login Credentials:**
-- **Operator Account:** `owner@pinpilot.local` / `OwnerSecret2026!`
-- **Admin Account:** `admin@pinpilot.ai` / `PinPilotAdmin2026!`
+**First-Time Credentials:**
+- **Standalone Edition:** Generated automatically on first launch and saved to `data\logs\initial-credentials.txt` (email: `owner@pinpilot.local`).
+- **Source Mode:** Created from `ADMIN_EMAIL` (default `admin@pinpilot.ai`) + your private `INITIAL_ADMIN_PASSWORD` env variable during first seed.
 
 > **Sandbox vs Live Keys:** With blank external API keys in `.env`, PinPilot runs safely in **Local Sandbox / Offline Mode** (built-in Sandbox OAuth connect buttons for Pinterest & Google GA4/AdSense, deterministic copy generation, and offline/curated imagery). Add real provider keys in `.env` or `/settings` to connect live external accounts.
 
@@ -71,7 +66,7 @@ pinpilot-ai/
 │   ├── api/                    # NestJS API Gateway & Swagger OpenAPI docs (/api/docs)
 │   └── worker/                 # Standalone Persistent Background Worker Daemon
 ├── packages/
-│   ├── database/               # Prisma Schema (30+ Models), Migrations & Client Export
+│   ├── database/               # Prisma Schema (38 Models, 7 Enums), Migrations & Client Export
 │   ├── shared/                 # TypeScript Interfaces, DTOs, Enums, Zod Schemas & DEMO data
 │   ├── config/                 # Environment Validation via Zod with runtime fallbacks
 │   ├── ai/                     # Text & Vision Adapters (OpenAI, Gemini), Cost Calculator, Winner Loop
@@ -80,8 +75,8 @@ pinpilot-ai/
 │   └── analytics/              # UTM Builder, GA4 Data API, AdSense API, Attribution Ledger
 ├── docs/                       # Complete Architectural & Engineering Documentation Suite
 ├── scripts/                    # Automated Database Backup & Restore scripts (SHA-256 verified)
-├── tests/                      # Automated Vitest Test Suite (247 Tests Passing across 25 Suites)
-├── RUN_PINPILOT.bat            # One-click Windows desktop launcher
+├── tests/                      # Automated Vitest Test Suite (306 Tests Passing across 36 Suites)
+├── start.bat                   # Local development Windows starter
 ├── docker-compose.yml          # PostgreSQL 16 & Redis 7 services
 └── DEVELOPMENT_STATUS.md       # Live Milestone Tracking Document
 ```
@@ -128,7 +123,7 @@ pnpm install
 # Build all monorepo packages (Turborepo 10/10 tasks)
 pnpm build
 
-# Run all 247 unit, integration, and stress tests across 25 suites
+# Run all 306 unit, integration, and stress tests across 36 suites
 pnpm test
 ```
 

@@ -64,7 +64,7 @@ export class CreateWebsiteDto {
   @IsInt()
   @Min(15)
   @Max(1440)
-  importFrequencyMin?: number = 60;
+  importFrequencyMin?: number;
 
   @ApiPropertyOptional({ default: 60 })
   @IsOptional()

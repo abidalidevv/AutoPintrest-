@@ -78,7 +78,7 @@ export default function OverviewPage() {
             <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
               PinPilot Content Engine — Live System Status
               <span className="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-full uppercase tracking-wider font-bold">
-                POSTGRES PERSISTENCE
+                POSTGRESQL ACTIVE
               </span>
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300">
@@ -157,7 +157,9 @@ export default function OverviewPage() {
             <span className="text-xs text-slate-400">sessions</span>
           </div>
           <span className="mt-2 text-[11px] text-slate-400 block truncate">
-            GA4 Verified Sessions &amp; Ad Impressions
+            {totalSessions > 0 || totalImpressions > 0
+              ? 'Stored Pinterest & GA4 observations'
+              : 'Sync Pinterest & GA4 in Analytics'}
           </span>
         </div>
 
@@ -172,7 +174,7 @@ export default function OverviewPage() {
               ${netProfit.toFixed(2)}
             </span>
             <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded font-bold dark:bg-emerald-950/40 dark:text-emerald-400">
-              NET ROI
+              EST. NET PROFIT
             </span>
           </div>
           <div className="mt-2 text-[11px] text-slate-500 flex justify-between">
@@ -234,11 +236,10 @@ export default function OverviewPage() {
 
                   <div className="flex items-center gap-2">
                     <span
-                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${
-                        camp.isActive
+                      className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold ${camp.isActive
                           ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
                           : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                      }`}
+                        }`}
                     >
                       {camp.isActive ? 'Active' : 'Paused'}
                     </span>
@@ -260,11 +261,10 @@ export default function OverviewPage() {
                 <div className="flex items-center justify-between text-xs mb-1">
                   <span className="font-semibold text-slate-700 dark:text-slate-300">Pinterest Access Tier</span>
                   <span
-                    className={`px-2 py-0.5 rounded font-bold text-[10px] ${
-                      pinterestStatus?.connected
+                    className={`px-2 py-0.5 rounded font-bold text-[10px] ${pinterestStatus?.connected
                         ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         : 'bg-amber-50 text-amber-700 border border-amber-200'
-                    }`}
+                      }`}
                   >
                     {pinterestStatus?.connected ? pinterestStatus.accessTier : 'NOT CONNECTED'}
                   </span>
@@ -375,13 +375,12 @@ export default function OverviewPage() {
                     </td>
                     <td className="py-3">
                       <span
-                        className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
-                          c.status === 'APPROVED' || c.status === 'SCHEDULED'
+                        className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${c.status === 'APPROVED' || c.status === 'SCHEDULED'
                             ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
                             : c.status === 'REJECTED'
-                            ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
-                            : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
-                        }`}
+                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
+                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
+                          }`}
                       >
                         {c.status}
                       </span>

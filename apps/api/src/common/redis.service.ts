@@ -70,6 +70,19 @@ export function getSharedQueue(name: string): Queue {
   return queue;
 }
 
+// The database intent already committed. A late acknowledgement is safe because
+// recovery submits the same stable BullMQ job ID.
+export async function awaitHandoff<T>(pending: Promise<T>, timeoutMs = 3000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([pending, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Queue acknowledgement pending')), timeoutMs);
+    })]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function closeSharedRedisResources(): Promise<void> {
   for (const queue of queues.values()) {
     await queue.close().catch(() => {});

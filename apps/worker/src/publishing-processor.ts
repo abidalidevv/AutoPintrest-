@@ -1,13 +1,16 @@
-import { Worker, Job } from 'bullmq';
-import crypto from 'node:crypto';
-import { prisma, PinStatus, JobStatus, AccessTier } from '@pinpilot/database';
-import { EncryptionService } from '@pinpilot/shared';
-import { PinterestClient, PinterestApiError, globalCircuitBreaker, type CircuitStatus } from '@pinpilot/integrations';
+import { verifyPublicImage } from '@pinpilot/pin-render';
+import { resolveUploadsDir } from '@pinpilot/config';
+import { claimReservation, markSending, finishDelivery } from '@pinpilot/database';
+import { slotProblem } from '@pinpilot/integrations';
+import { allowsLiveDelivery } from '@pinpilot/config';
+import { Worker, Job, DelayedError } from 'bullmq';
+import { prisma, pinterestToken, PinStatus, JobStatus, AccessTier, approvalHash, completeSimulation, releaseUnsent, requireReconnect, stillAuthorized } from '@pinpilot/database';
+import { canDispatch, deliveryPolicy } from '@pinpilot/shared';
+import { resolvePinterestToken, PinterestClient, PinterestApiError, globalCircuitBreaker, type CircuitStatus } from '@pinpilot/integrations';
 import { buildTrackedUrl } from '@pinpilot/analytics';
 import { getRedisConnection, getSharedWorkerRedis } from './generation-processor.js';
 
 export const PUBLISHING_QUEUE_NAME = 'pin-publishing';
-const PUBLISHING_PAUSED_REDIS_KEY = 'pinpilot:publishing_paused';
 
 export interface PublishingJobData {
   pinId: string;
@@ -43,8 +46,8 @@ export class PublishingProcessor {
 
     this.worker = new Worker<PublishingJobData>(
       PUBLISHING_QUEUE_NAME,
-      async (job: Job<PublishingJobData>) => {
-        return await this.processPublishJob(job);
+      async (job: Job<PublishingJobData>, token?: string) => {
+        return await this.processPublishJob(job, token);
       },
       {
         connection: getRedisConnection(),
@@ -53,7 +56,7 @@ export class PublishingProcessor {
     );
 
     this.worker.on('completed', (job) => {
-      console.log(`[PublishingWorker] Job ${job.id} completed: Pin ${job.data.pinId} published successfully.`);
+      console.log(`[PublishingWorker] Job ${job.id} completed: Pin ${job.data.pinId} processed. Check the stored delivery status.`);
     });
 
     this.worker.on('failed', (job, err) => {
@@ -71,67 +74,22 @@ export class PublishingProcessor {
     }
   }
 
-  private resolveImageUrl(rawUrl: string): string {
-    const r2Public = (process.env.R2_PUBLIC_URL || '').trim();
-    const publicAssetBaseUrl =
-      r2Public && /^https?:\/\//i.test(r2Public)
-        ? r2Public
-        : process.env.PUBLIC_ASSET_BASE_URL;
-    let targetUrl = rawUrl;
-    if (rawUrl.startsWith('/') || !rawUrl.startsWith('http')) {
-      const base = publicAssetBaseUrl || process.env.API_URL || 'http://127.0.0.1:4000';
-      if (base === r2Public && rawUrl.startsWith('/uploads/')) {
-        targetUrl = `${base.replace(/\/+$/, '')}/${rawUrl.replace(/^\/uploads\//, '')}`;
-      } else {
-        targetUrl = `${base.replace(/\/+$/, '')}/${rawUrl.replace(/^\/+/, '')}`;
-      }
-    }
-
-    try {
-      const parsed = new URL(targetUrl);
-      const host = parsed.hostname.toLowerCase();
-      const isLocal =
-        host === 'localhost' ||
-        host === '127.0.0.1' ||
-        host === '::1' ||
-        host.startsWith('192.168.') ||
-        host.startsWith('10.');
-
-      if (isLocal) {
-        if (publicAssetBaseUrl && !publicAssetBaseUrl.includes('localhost') && !publicAssetBaseUrl.includes('127.0.0.1')) {
-          const publicParsed = new URL(publicAssetBaseUrl);
-          parsed.protocol = publicParsed.protocol;
-          parsed.host = publicParsed.host;
-          return parsed.toString();
-        }
-        if (process.env.NODE_ENV === 'test' || process.env.PINTEREST_DRY_RUN === 'true') {
-          return 'https://images.unsplash.com/photo-1555939594-58d7cb561ad1';
-        }
-      }
-      return targetUrl;
-    } catch {
-      return targetUrl;
-    }
+  private async policy() {
+    if (process.env.NODE_ENV === 'test') return { paused: false, dry: true };
+    return deliveryPolicy(await getSharedWorkerRedis().catch(() => null));
   }
 
-  private async isGloballyPaused(): Promise<boolean> {
-    if (process.env.NODE_ENV === 'test') return false;
-    try {
-      const redis = await getSharedWorkerRedis();
-      return redis ? (await redis.get(PUBLISHING_PAUSED_REDIS_KEY)) === 'true' : false;
-    } catch {
-      return false;
-    }
+  private async defer(job: Job<PublishingJobData>, token?: string): Promise<never> {
+    await job.moveToDelayed(Date.now() + 60_000, token);
+    throw new DelayedError();
   }
 
-  private async processPublishJob(job: Job<PublishingJobData>) {
+  private async processPublishJob(job: Job<PublishingJobData>, token?: string) {
     const { pinId, userId, accountId } = job.data;
     const startTime = Date.now();
-
-    if (await this.isGloballyPaused()) {
-      console.warn(`[PublishingWorker] Global publishing PAUSED — delaying job for Pin ${pinId}.`);
-      throw new Error('Global publishing paused by operator');
-    }
+    const initialPolicy = await this.policy();
+    if (initialPolicy.paused) return this.defer(job, token);
+    const policyDry = initialPolicy.dry || !await allowsLiveDelivery();
 
     const pin = await prisma.pin.findUnique({
       where: { id: pinId },
@@ -140,7 +98,7 @@ export class PublishingProcessor {
           include: { token: true },
         },
         board: true,
-        creative: true,
+        creative: { include: { campaign: { include: { website: { select: { baseUrl: true } } } } } },
         scheduledJob: true,
       },
     });
@@ -150,14 +108,30 @@ export class PublishingProcessor {
       return;
     }
 
+    const dry = policyDry || pin.account.simulated !== false;
     if (pin.status === PinStatus.PUBLISHED) {
       console.log(`[PublishingWorker] Pin ${pinId} already published. Skipping.`);
       return;
     }
 
-    if (pin.status === PinStatus.CANCELLED) {
-      console.log(`[PublishingWorker] Pin ${pinId} was cancelled by user. Skipping.`);
+    if (pin.account.isActive && !pin.creative.campaign.isActive && pin.status === PinStatus.SCHEDULED) {
+      return this.defer(job, token);
+    }
+    if (!canDispatch(pin, userId) || pin.scheduledJob?.approvalHash !== approvalHash(pin) || pin.accountId !== accountId || pin.boardId !== job.data.boardId ||
+        pin.creativeId !== job.data.creativeId || pin.scheduledJob?.status !== JobStatus.PENDING ||
+        (!pin.scheduledJob.queueJobId || pin.scheduledJob.queueJobId !== job.id)) {
+      console.warn('[PublishingWorker] Ignoring inactive, cancelled or obsolete delivery.');
       return;
+    }
+
+    // Queue delay alone is insufficient after recovery or a clock change.
+    if (!pin.scheduledJob.retryCount && pin.scheduledJob.runAt.getTime() !== pin.scheduledFor.getTime()) {
+      console.warn('[PublishingWorker] Reservation time differs from the reviewed slot.');
+      return;
+    }
+    if (pin.scheduledJob.runAt.getTime() > Date.now()) {
+      await job.moveToDelayed(pin.scheduledJob.runAt.getTime(), token);
+      throw new DelayedError();
     }
 
     // Circuit breaker check (sync cross-process Redis state first)
@@ -166,238 +140,94 @@ export class PublishingProcessor {
     if (!circuit.allowed) {
       console.warn(`[PublishingWorker] Circuit breaker open for account ${accountId}: ${circuit.reason}`);
       await prisma.pin.update({
-        where: { id: pinId },
+        where: { id: pinId, status: pin.status, scheduledJob: { status: JobStatus.PENDING, approvalHash: pin.scheduledJob.approvalHash } },
         data: {
           status: PinStatus.RATE_LIMITED,
           lastError: `Circuit breaker active: ${circuit.reason}`,
         },
       });
-      throw new Error(`Circuit breaker open: ${circuit.reason}`);
+      return this.defer(job, token);
     }
 
-    // Mark as PROCESSING
-    await prisma.$transaction(async (tx) => {
-      await tx.pin.update({
-        where: { id: pinId },
-        data: { status: PinStatus.PROCESSING },
-      });
-      if (pin.scheduledJob) {
-        await tx.scheduledJob.update({
-          where: { id: pin.scheduledJob.id },
-          data: {
-            status: JobStatus.LOCKED,
-            lockedAt: new Date(),
-            lockedBy: `worker-${job.id}`,
-            attempts: { increment: 1 },
-          },
-        });
+    let imageUrl = '';
+    if (!dry) {
+      try { imageUrl = (await verifyPublicImage(pin.creative.imageUrl, resolveUploadsDir())).imageUrl; }
+      catch {
+        console.warn('[PublishingWorker] Public image verification failed. Recheck hosting before release.');
+        return this.defer(job, token);
       }
-    });
+    }
+    const claim = await claimReservation(prisma, userId, pin.scheduledJob, slotProblem, false);
+    if (!claim.lockedBy) return this.defer(job, token);
+    const { lockedBy } = claim;
 
-    // Decrypt access token
+    // A simulation needs a linked account but must never refresh remote credentials.
     const tokenRecord = pin.account.token;
-    if (!tokenRecord) {
-      const err = new Error('No encrypted token record found for Pinterest account.');
-      await prisma.pin.update({
-        where: { id: pinId },
-        data: { status: PinStatus.AUTH_REQUIRED, lastError: err.message },
-      });
-      throw err;
+    let accessToken = '';
+    try {
+      if (!tokenRecord) throw new Error('Missing token');
+      if (!dry) accessToken = await pinterestToken(prisma, accountId, resolvePinterestToken);
+    } catch {
+      await requireReconnect(prisma, pin.scheduledJob, lockedBy);
+      throw new Error('Reconnect Pinterest before scheduling again.');
     }
 
-    let accessToken = EncryptionService.decrypt({
-      ciphertext: tokenRecord.encryptedAccessToken,
-      iv: tokenRecord.iv,
-      tag: tokenRecord.tag,
-      keyVersion: tokenRecord.keyVersion,
-    });
-
-    // Check expiry & auto-refresh if needed
-    const now = Date.now();
-    if (tokenRecord.expiresAt && tokenRecord.expiresAt.getTime() - now < 3600 * 1000 && tokenRecord.encryptedRefreshToken) {
-      try {
-        const refreshToken = EncryptionService.decrypt({
-          ciphertext: tokenRecord.encryptedRefreshToken,
-          iv: tokenRecord.iv,
-          tag: tokenRecord.tag,
-          keyVersion: tokenRecord.keyVersion,
-        });
-        const appId = process.env.PINTEREST_APP_ID || 'dummy-pinterest-app-id';
-        const appSecret = process.env.PINTEREST_APP_SECRET || 'dummy-pinterest-app-secret';
-
-        if (refreshToken.startsWith('mock_')) {
-          accessToken = `mock_ptr_access_refreshed_${crypto.randomBytes(8).toString('hex')}`;
-        } else {
-          const refreshed = await PinterestClient.refreshAccessToken(appId, appSecret, refreshToken);
-          accessToken = refreshed.access_token;
-        }
-
-        const encryptedNew = EncryptionService.encrypt(accessToken);
-        await prisma.encryptedToken.update({
-          where: { pinterestAccountId: accountId },
-          data: {
-            encryptedAccessToken: encryptedNew.ciphertext,
-            iv: encryptedNew.iv,
-            tag: encryptedNew.tag,
-            keyVersion: encryptedNew.keyVersion,
-            expiresAt: new Date(Date.now() + 2592000 * 1000),
-          },
-        });
-      } catch (refreshErr: any) {
-        console.warn(`[PublishingWorker] Token refresh failed for account ${accountId}: ${refreshErr.message}`);
-      }
-    }
-
-    // Resolve Image URL
-    const imageUrl = this.resolveImageUrl(pin.creative.imageUrl);
 
     // Call Pinterest API v5
     let externalPinId: string;
     let externalPinUrl: string;
 
-    try {
-      const isDryRun = process.env.PINTEREST_DRY_RUN === 'true';
-
-      if (isDryRun || accessToken.startsWith('mock_')) {
-        externalPinId = `mock_ptr_pin_${crypto.randomBytes(8).toString('hex')}`;
-        externalPinUrl = `https://www.pinterest.com/pin/${externalPinId}/`;
-        globalCircuitBreaker.recordSuccess(accountId);
-      } else {
-        const client = new PinterestClient(accessToken);
-        const trackedLink = buildTrackedUrl(pin.creative.destinationUrl, {
-          source: 'pinterest',
-          medium: 'organic',
-          campaign: pin.creative.campaignId,
-          content: pin.creativeId,
-        });
-
-        const pinRes = await client.createPin({
-          board_id: pin.board.externalBoardId,
-          title: pin.creative.title.slice(0, 100),
-          description: pin.creative.description.slice(0, 500),
-          link: trackedLink,
-          alt_text: pin.creative.altText || undefined,
-          media_source: {
-            source_type: 'image_url',
-            url: imageUrl,
-          },
-        });
-        externalPinId = pinRes.id;
-        externalPinUrl = `https://www.pinterest.com/pin/${pinRes.id}/`;
-        globalCircuitBreaker.recordSuccess(accountId);
-      }
-    } catch (err: any) {
+    const localOptIn = await allowsLiveDelivery();
+    const finalPolicy = await this.policy();
+    if (finalPolicy.paused || !await stillAuthorized(prisma, pin, userId, lockedBy)) {
+      await releaseUnsent(prisma, pinId, lockedBy, userId);
+      return this.defer(job, token);
+    }
+    if (dry || accessToken.startsWith('mock_') || finalPolicy.dry || !localOptIn) {
       const durationMs = Date.now() - startTime;
-      const isRateLimit = err instanceof PinterestApiError && err.statusCode === 429;
-      const isAuthError = err instanceof PinterestApiError && err.statusCode === 401;
-
-      globalCircuitBreaker.recordFailure(err?.statusCode || 500, err.message, accountId);
-
-      const targetStatus = isRateLimit
-        ? PinStatus.RATE_LIMITED
-        : isAuthError
-        ? PinStatus.AUTH_REQUIRED
-        : PinStatus.FAILED;
-
-      await prisma.$transaction(async (tx) => {
-        await tx.pin.update({
-          where: { id: pinId },
-          data: { status: targetStatus, lastError: err.message },
-        });
-
-        if (pin.scheduledJob) {
-          await tx.scheduledJob.update({
-            where: { id: pin.scheduledJob.id },
-            data: { status: JobStatus.FAILED },
-          });
-
-          await tx.jobAttempt.create({
-            data: {
-              jobId: pin.scheduledJob.id,
-              attemptNo: pin.scheduledJob.attempts + 1,
-              status: 'FAILED',
-              httpStatus: err?.statusCode || 500,
-              errorMessage: err.message,
-              completedAt: new Date(),
-            },
-          });
-        }
-
-        await tx.publishLog.create({
-          data: {
-            pinId,
-            status: 'FAILED',
-            durationMs,
-            responseBody: { error: err.message },
-          },
-        });
+      await completeSimulation(prisma, pinId, durationMs, lockedBy, userId);
+      return { success: true, pinId, status: PinStatus.DRY_RUN_READY, accessTier: pin.account.accessTier, durationMs };
+    }
+    await markSending(prisma, pinId, lockedBy);
+    try {
+      const client = new PinterestClient(accessToken);
+      const trackedLink = buildTrackedUrl(pin.creative.destinationUrl, {
+        source: 'pinterest',
+        medium: 'organic',
+        campaign: pin.creative.campaignId,
+        content: pin.creativeId,
       });
 
-      throw err;
+      const pinRes = await client.createPin({
+        board_id: pin.board.externalBoardId,
+        title: pin.creative.title.slice(0, 100),
+        description: pin.creative.description.slice(0, 500),
+        link: trackedLink,
+        alt_text: pin.creative.altText || undefined,
+        media_source: {
+          source_type: 'image_url',
+          url: imageUrl,
+        },
+      });
+      if (typeof pinRes?.id !== 'string' || !pinRes.id.trim() || pinRes.id.startsWith('mock')) {
+        throw new Error('Missing Pinterest receipt. Check the account before retrying.');
+      }
+      externalPinId = pinRes.id;
+      externalPinUrl = `https://www.pinterest.com/pin/${pinRes.id}/`;
+      globalCircuitBreaker.recordSuccess(accountId);
+    } catch (err: any) {
+      const durationMs = Date.now() - startTime;
+      globalCircuitBreaker.recordFailure(err?.statusCode || 500, err.message, pin.accountId);
+      const targetStatus = await finishDelivery(prisma, userId, pinId, lockedBy, durationMs, {
+        httpStatus: err instanceof PinterestApiError ? err.statusCode : undefined,
+        retryAfterMs: err instanceof PinterestApiError ? err.retryAfterMs : undefined,
+      });
+      return { success: false, pinId, status: targetStatus };
     }
 
     const durationMs = Date.now() - startTime;
 
-    // Update DB on Success
-    await prisma.$transaction(async (tx) => {
-      await tx.pin.update({
-        where: { id: pinId },
-        data: {
-          status: PinStatus.PUBLISHED,
-          externalPinId,
-          externalPinUrl,
-          publishedAt: new Date(),
-          lastError: null,
-        },
-      });
-
-      await tx.pinCreative.update({
-        where: { id: pin.creativeId },
-        data: { status: PinStatus.PUBLISHED },
-      });
-
-      if (pin.scheduledJob) {
-        await tx.scheduledJob.update({
-          where: { id: pin.scheduledJob.id },
-          data: { status: JobStatus.COMPLETED },
-        });
-
-        await tx.jobAttempt.create({
-          data: {
-            jobId: pin.scheduledJob.id,
-            attemptNo: pin.scheduledJob.attempts + 1,
-            status: 'SUCCESS',
-            httpStatus: 201,
-            completedAt: new Date(),
-          },
-        });
-      }
-
-      await tx.pinterestAccount.update({
-        where: { id: accountId },
-        data: { lastPublishAt: new Date() },
-      });
-
-      await tx.publishLog.create({
-        data: {
-          pinId,
-          externalPinId,
-          status: 'SUCCESS',
-          durationMs,
-          responseBody: { externalPinId, externalPinUrl },
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          userId,
-          action: 'PIN_PUBLISHED_WORKER',
-          resourceType: 'PIN',
-          resourceId: pinId,
-          diffJson: { externalPinId, externalPinUrl, boardId: pin.boardId },
-        },
-      });
-    });
+    await finishDelivery(prisma, userId, pinId, lockedBy, durationMs, { externalPinId, externalPinUrl, worker: true });
 
     console.log(`[PublishingWorker] Pin ${pinId} published in ${durationMs}ms (Pinterest ID: ${externalPinId}).`);
   }

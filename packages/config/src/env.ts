@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -49,6 +50,9 @@ export function loadRootEnv(override = false): string {
 // Load .env from monorepo root if available regardless of package cwd
 loadRootEnv();
 
+const envBoolean = z.union([z.boolean(), z.enum(['true', 'false'])])
+  .transform(value => value === true || value === 'true');
+
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(4000),
@@ -59,8 +63,8 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().default('postgresql://pinpilot:pinpilot_secret_password@localhost:5432/pinpilot?schema=public'),
   REDIS_URL: z.string().default('redis://localhost:6379'),
 
-  SESSION_SECRET: z.string().default('dev_session_secret_change_in_production_min_32_chars'),
-  TOKEN_ENCRYPTION_KEY: z.string().default('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
+  SESSION_SECRET: z.string().optional(),
+  TOKEN_ENCRYPTION_KEY: z.string().optional(),
 
   PINTEREST_APP_ID: z.string().optional().default(''),
   PINTEREST_APP_SECRET: z.string().optional().default(''),
@@ -85,8 +89,8 @@ const EnvSchema = z.object({
   R2_ENDPOINT: z.string().optional().default(''),
   R2_PUBLIC_URL: z.string().default('http://localhost:4000/uploads'),
 
-  DRY_RUN_DEFAULT: z.coerce.boolean().default(true),
-  ENABLE_AUTO_APPROVAL: z.coerce.boolean().default(false),
+  DRY_RUN_DEFAULT: envBoolean.default(true),
+  ENABLE_AUTO_APPROVAL: envBoolean.default(false),
   MONTHLY_AI_BUDGET_USD: z.coerce.number().default(50.0),
 });
 
@@ -95,8 +99,8 @@ export type EnvConfig = z.infer<typeof EnvSchema>;
 export function getValidatedEnv(): EnvConfig {
   const result = EnvSchema.safeParse(process.env);
   if (!result.success) {
-    console.error('Environment validation error:', result.error.format());
-    return EnvSchema.parse({});
+    const fields = result.error.issues.map(issue => issue.path.join('.'));
+    throw new Error('Invalid environment settings: ' + fields.join(', '));
   }
   return result.data;
 }
@@ -138,4 +142,74 @@ export function getRedisConnectionOptions(): {
     ...(process.env.REDIS_PASSWORD ? { password: process.env.REDIS_PASSWORD } : {}),
     maxRetriesPerRequest: null,
   };
+}
+
+// Redis can survive a restart with an older value. An explicit local opt-in
+// and the current saved setting must agree before a provider request.
+export async function allowsLiveDelivery(): Promise<boolean> {
+  if (usesRetiredSecrets(process.env.SESSION_SECRET, process.env.TOKEN_ENCRYPTION_KEY)) return false;
+  if (process.env.PINTEREST_DRY_RUN !== 'false' || process.env.DRY_RUN_DEFAULT !== 'false') return false;
+  try {
+    const saved = dotenv.parse(await fs.promises.readFile(resolveRootEnvPath()));
+    return !usesRetiredSecrets(saved.SESSION_SECRET, saved.TOKEN_ENCRYPTION_KEY) &&
+      saved.DRY_RUN_DEFAULT === 'false' &&
+      (saved.PINTEREST_DRY_RUN === undefined || saved.PINTEREST_DRY_RUN === 'false');
+  } catch {
+    return false;
+  }
+}
+
+// Fingerprints of the previous public template. Never silently replace old
+// encryption keys. Existing records must be migrated while the old key is available.
+const retiredExamples = new Set(["49ad5b2e0ad7648ab89bef07a656096f1ea8ebdf6480892a39a0d8a931f6ef9a","a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e"]);
+export function usesRetiredSecrets(session?: string, token?: string) {
+  return [session, token].some(k => k && retiredExamples.has(createHash('sha256').update(k).digest('hex')));
+}
+
+export function assertRuntimeSecrets() {
+  const config = getValidatedEnv();
+  if (config.NODE_ENV === 'test') return;
+  const session = config.SESSION_SECRET;
+  const token = config.TOKEN_ENCRYPTION_KEY;
+  if (usesRetiredSecrets(session, token)) {
+    if (config.NODE_ENV === 'production' || !['127.0.0.1', 'localhost', '::1'].includes(process.env.API_BIND_HOST || '127.0.0.1')) {
+      throw new Error('Replace old example secrets through a verified offline migration before production or LAN use.');
+    }
+    console.warn('Local recovery only. Template secrets detected. Live publishing disabled.');
+  }
+  if (!session || session.length < 32 || !token || token.length < 32 || token === session ||
+      (token.length === 64 && !/^[a-f0-9]{64}$/i.test(token)) ||
+      [session, token].some(k => /change[-_ ]?me|replace[-_ ]?me|development|placeholder|^(.{1,8})\1+$/i.test(k))) {
+    throw new Error('Configure separate private SESSION_SECRET and TOKEN_ENCRYPTION_KEY values. Preserve existing encryption keys for data recovery.');
+  }
+}
+
+export function readPrivateSettings() {
+  const file = resolveRootEnvPath();
+  return fs.existsSync(file) ? dotenv.parse(fs.readFileSync(file)) : {};
+}
+
+// Serialize writes from the two settings controllers. Replace only after a complete write.
+let saveQueue = Promise.resolve();
+export function saveRootSettings(entries: Record<string, string>) {
+  const save = saveQueue.then(async () => {
+    const file = resolveRootEnvPath();
+    const temp = file + '.' + process.pid + '.tmp';
+    let body = await fs.promises.readFile(file, 'utf8').catch(err => {
+      if (err.code === 'ENOENT') return '';
+      throw err;
+    });
+    for (const [key, value] of Object.entries(entries)) {
+      if (!/^[A-Z][A-Z0-9_]*$/.test(key) || /[\r\n\0]/.test(value)) throw new Error('Invalid setting');
+      const line = key + '=' + (/[#\s]/.test(value) ? JSON.stringify(value) : value);
+      if (dotenv.parse(line)[key] !== value) throw new Error('Invalid setting');
+      const match = new RegExp('^[ \t]*(?:export[ \t]+)?' + key + '[ \t]*=.*$', 'gm');
+      body = match.test(body) ? body.replace(match, () => line) : body + '\n' + line + '\n';
+    }
+    await fs.promises.writeFile(temp, body, { mode: 0o600, flag: 'wx' });
+    try { await fs.promises.rename(temp, file); }
+    finally { await fs.promises.unlink(temp).catch(() => {}); }
+  });
+  saveQueue = save.catch(() => {});
+  return save;
 }

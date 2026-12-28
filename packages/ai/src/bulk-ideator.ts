@@ -22,6 +22,7 @@ export interface ConceptGenerationInput {
   targetCountry?: string;
   count: number;
   provider?: TextProviderChoice;
+  allowFailover?: boolean;
   apiKey?: string;
   model?: string;
   concurrency?: number;
@@ -84,7 +85,11 @@ export class BulkTopicIdeator {
     }
   }
 
-  private buildFailoverChain(requested?: TextProviderChoice, apiKey?: string): Array<{ name: string; provider: TextAIProvider }> {
+  private buildFailoverChain(
+    requested?: TextProviderChoice,
+    apiKey?: string,
+    allowFailover?: boolean,
+  ): Array<{ name: string; provider: TextAIProvider }> {
     const resolvedExplicit = apiKey || this.explicitApiKey;
     if (
       process.env.NODE_ENV === 'test' &&
@@ -100,9 +105,17 @@ export class BulkTopicIdeator {
       if (!order.includes(p)) order.push(p);
     };
 
-    if (primary !== 'auto') pushIfNew(primary);
-    for (const candidate of ['groq', 'cerebras', 'openrouter', 'gemini', 'openai'] as const) {
-      pushIfNew(candidate);
+    if (primary !== 'auto') {
+      pushIfNew(primary);
+      if (allowFailover === true) {
+        for (const candidate of ['groq', 'cerebras', 'openrouter', 'gemini', 'openai'] as const) {
+          pushIfNew(candidate);
+        }
+      }
+    } else {
+      for (const candidate of ['groq', 'cerebras', 'openrouter', 'gemini', 'openai'] as const) {
+        pushIfNew(candidate);
+      }
     }
 
     const envKeys: Record<Exclude<TextProviderChoice, 'auto'>, string> = {
@@ -134,7 +147,7 @@ export class BulkTopicIdeator {
     model: string;
   }> {
     const requestedCount = Math.max(1, input.count);
-    const providerChain = this.buildFailoverChain(input.provider, input.apiKey);
+    const providerChain = this.buildFailoverChain(input.provider, input.apiKey, input.allowFailover);
 
     // Fast path when no live LLM key is configured: synthesize diverse non-repetitive concepts
     if (providerChain.length === 0) {
@@ -366,17 +379,28 @@ Generate exactly ${params.count} concepts as a JSON array of objects with keys:
         .trim();
     };
 
+    const audienceLabel = (params.targetAudience || 'home growers').trim().split(',')[0].trim();
     const hookTemplates = [
       () => `How to ${rawCore}`,
-      () => `5 Mistakes With ${nounTopic}`,
-      () => `Quick Guide: ${nounTopic}`,
-      () => `7 Pro Tips for ${nounTopic}`,
-      () => `Simple Steps: ${nounTopic}`,
-      () => `Easy ${nounTopic} Ideas`,
-      () => `Save This: ${nounTopic}`,
-      () => `Smart Care for ${nounTopic}`,
-      () => `Beginner Guide: ${nounTopic}`,
-      () => `Essential ${nounTopic} Tips`,
+      () => `5 ${nounTopic} Mistakes to Avoid`,
+      () => `Quick Checklist: ${nounTopic}`,
+      () => `7 Proven Tips for ${nounTopic}`,
+      () => `Step-by-Step Guide to ${nounTopic}`,
+      () => `Easy ${nounTopic} Ideas for Beginners`,
+      () => `Before You Start ${nounTopic}`,
+      () => `Smart Care Plan for ${nounTopic}`,
+      () => `What Works Best for ${nounTopic}`,
+      () => `Essential ${nounTopic} Reference`,
+      () => `Simple ${nounTopic} Fixes That Work`,
+      () => `Practical ${nounTopic} Routine`,
+      () => `Avoid These 3 ${nounTopic} Pitfalls`,
+      () => `Fast ${nounTopic} Results at Home`,
+      () => `Why Most People Struggle With ${nounTopic}`,
+      () => `${nounTopic} Setup Made Easy`,
+      () => `Top Secrets Behind Healthy ${nounTopic}`,
+      () => `No-Stress ${nounTopic} Guide for ${audienceLabel}`,
+      () => `Weekly ${nounTopic} Maintenance Plan`,
+      () => `Common ${nounTopic} Myths Debunked`,
     ];
 
     const subtitleHooks = [
@@ -385,20 +409,42 @@ Generate exactly ${params.count} concepts as a JSON array of objects with keys:
       'Save this practical checklist before you get started',
       'Clear walkthrough with real actionable tips',
       'Tested methods for healthy, long-lasting results',
+      'Follow the full step-by-step routine in our guide',
+      'Built for busy schedules and reliable results',
+      'Quick visual summary — tap to read all details',
+      'Practical pointers without guesswork or wasted effort',
+      'Keep this guide handy for your next project',
     ];
 
     const list: GeneratedConcept[] = [];
-    for (let i = 0; i < count; i++) {
+    const seenKeys = new Set<string>();
+    const maxAttempts = count * 3;
+    for (let i = 0; i < maxAttempts && list.length < count; i++) {
       const idx = offset * 10 + i;
       const angle = EDITORIAL_ANGLES[idx % EDITORIAL_ANGLES.length];
       const hookFn = hookTemplates[idx % hookTemplates.length];
-      const sub = subtitleHooks[idx % subtitleHooks.length];
+      const subIdx = Math.floor(idx / hookTemplates.length) + idx;
+      const sub = subtitleHooks[subIdx % subtitleHooks.length];
       const primaryKw = topicKeywords[idx % topicKeywords.length];
+      const variantNum = Math.floor(idx / hookTemplates.length) + 1;
 
       const rawOverlay = hookFn();
-      const overlayHeadline = clipWords(rawOverlay, 62);
-      const title = clipWords(rawOverlay.length <= 75 ? `${rawOverlay} — Full Guide` : rawOverlay, 95);
-      const description = `Want practical tips on ${nounTopic}? Learn proven ${angle.toLowerCase().replace('_', ' ')} steps, avoid common mistakes, and get clear answers for ${primaryKw}. Tap to read the full guide!`;
+      const overlayHeadline = clipWords(
+        variantNum > 1 ? `${rawOverlay} — ${primaryKw}` : rawOverlay,
+        68,
+      );
+      const titleBase =
+        variantNum > 1
+          ? `${rawOverlay} (${primaryKw} Part ${variantNum})`
+          : rawOverlay.length <= 75
+          ? `${rawOverlay} — Full Guide`
+          : rawOverlay;
+      const title = clipWords(titleBase, 95);
+      const dedupeKey = `${title.toLowerCase()}|${overlayHeadline.toLowerCase()}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      const description = `Looking for reliable tips on ${nounTopic} (${primaryKw})? Follow these ${angle.toLowerCase().replace('_', ' ')} steps, avoid common mistakes, and explore ${sub.toLowerCase()}. Read the full guide now!`;
 
       list.push({
         title,

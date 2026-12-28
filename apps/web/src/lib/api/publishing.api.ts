@@ -49,6 +49,7 @@ export interface PublishingQueueItem {
 
 export interface PublishingQueueResponse {
   isPausedAll: boolean;
+  degraded?: boolean;
   data: PublishingQueueItem[];
   total: number;
 }
@@ -65,6 +66,33 @@ export interface SchedulePinsPayload {
   scheduledFor?: string;
   intervalMinutes?: number;
   publishNow?: boolean;
+  confirmRoute?: boolean;
+  preview?: boolean;
+}
+
+export interface ExportPackPayload {
+  websiteId: string;
+  creativeIds: string[];
+  boardName: string;
+  channel: 'CSV' | 'RSS';
+  scheduledFor: string;
+  intervalMinutes: number;
+  previewId?: string;
+}
+
+export interface ExternalDeliveryReceipt {
+  id: string;
+  batchId: string;
+  creativeId: string;
+  websiteId: string;
+  channel: 'CSV' | 'RSS';
+  feedId?: string | null;
+  boardName: string;
+  releaseAt: string;
+  title: string;
+  imageUrl: string;
+  imageBytes: number;
+  destinationUrl: string;
 }
 
 export const publishingApi = {
@@ -132,19 +160,72 @@ export const publishingApi = {
     return http.post('/publishing/autopilot-run');
   },
 
-  exportPack: async (pinIds?: string[]): Promise<{
+  exportPack: async (payload: ExportPackPayload): Promise<{
     success: boolean;
-    message: string;
+    preview: boolean;
+    confirmed: boolean;
+    previewId?: string;
+    batchId?: string;
+    message?: string;
+    totalItems: number;
+    csvContent?: string;
+    csvPreview?: string;
+    headers: string[];
+    rows: string[][];
+    feedUrl?: string | null;
+  }> => {
+    return http.post('/publishing/export-pack', payload);
+  },
+
+  getReceipts: async (): Promise<{
+    success: boolean;
+    total: number;
+    data: ExternalDeliveryReceipt[];
+  }> => {
+    return http.get('/publishing/receipts');
+  },
+
+  downloadReceiptCsv: async (receiptOrBatchId: string): Promise<{
+    success: boolean;
+    batchId: string;
     totalItems: number;
     csvContent: string;
-    jsonManifest: string;
+    headers: string[];
   }> => {
-    return http.post<{
-      success: boolean;
-      message: string;
-      totalItems: number;
-      csvContent: string;
-      jsonManifest: string;
-    }>('/publishing/export-pack', { pinIds });
+    return http.get(`/publishing/receipts/${receiptOrBatchId}/csv`);
+  },
+
+  setupSiteFeed: async (websiteId: string): Promise<{
+    success: boolean;
+    websiteId: string;
+    origin: string;
+    challenge: string;
+    enabled: boolean;
+    boardName?: string | null;
+    verifiedAt?: string | null;
+    feedUrl?: string | null;
+    metaTag: string;
+    wellKnownPath: string;
+  }> => {
+    return http.post('/publishing/feed/setup', { websiteId });
+  },
+
+  enableSiteFeed: async (payload: {
+    websiteId: string;
+    boardName: string;
+    claimed: boolean;
+  }): Promise<{
+    success: boolean;
+    enabled: boolean;
+    websiteId: string;
+    origin: string;
+    boardName: string | null;
+    feedUrl: string | null;
+  }> => {
+    return http.post('/publishing/feed/enable', payload);
+  },
+
+  disableSiteFeed: async (websiteId: string): Promise<{ success: boolean; enabled: boolean; websiteId: string }> => {
+    return http.post('/publishing/feed/disable', { websiteId });
   },
 };

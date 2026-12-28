@@ -14,10 +14,13 @@ import {
 } from 'lucide-react';
 import { useArticles, useWebsites, useAnalyzeArticle } from '@/hooks';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
+import { decodeDisplayText } from '@/lib/text-utils';
 
 export default function ArticlesPage() {
   const [selectedWebsite, setSelectedWebsite] = useState('ALL');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const pageSize = 50;
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   const { data: websitesRes } = useWebsites();
@@ -28,19 +31,17 @@ export default function ArticlesPage() {
     refetch,
   } = useArticles({
     websiteId: selectedWebsite === 'ALL' ? undefined : selectedWebsite,
+    search: search.trim() || undefined,
+    limit: pageSize,
+    offset: page * pageSize,
   });
 
   const analyzeMutation = useAnalyzeArticle();
 
   const articles = articlesRes?.data ?? [];
+  const totalArticles = articlesRes?.total ?? articles.length;
   const websites = websitesRes?.data ?? [];
-
-  const filtered = articles.filter((art) => {
-    return (
-      art.title.toLowerCase().includes(search.toLowerCase()) ||
-      (art.categories && art.categories.some((c) => c.toLowerCase().includes(search.toLowerCase())))
-    );
-  });
+  const filtered = articles;
 
   const handleAnalyze = async (id: string, title: string) => {
     try {
@@ -183,8 +184,8 @@ export default function ArticlesPage() {
                     )}
                   </div>
 
-                  <h3 className="font-bold text-sm text-slate-900 dark:text-white line-clamp-1">{art.title}</h3>
-                  <p className="text-xs text-slate-500 line-clamp-2 max-w-2xl">{art.excerpt || 'Article text extracted and ready for concept synthesis.'}</p>
+                  <h3 className="font-bold text-sm text-slate-900 dark:text-white line-clamp-1">{decodeDisplayText(art.title)}</h3>
+                  <p className="text-xs text-slate-500 line-clamp-2 max-w-2xl">{decodeDisplayText(art.excerpt) || 'Article text extracted and ready for concept synthesis.'}</p>
 
                   <div className="flex items-center gap-2 pt-1 flex-wrap">
                     {art.categories && art.categories.map((cat) => (
@@ -223,6 +224,32 @@ export default function ArticlesPage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {totalArticles > pageSize && (
+        <div className="flex items-center justify-between pt-2 text-xs text-slate-500">
+          <span>
+            Showing {page * pageSize + 1}–{Math.min((page + 1) * pageSize, totalArticles)} of {totalArticles} articles
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={page === 0}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 cursor-pointer"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((p) => p + 1)}
+              disabled={(page + 1) * pageSize >= totalArticles}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 cursor-pointer"
+            >
+              Next
+            </button>
+          </div>
         </div>
       )}
     </div>

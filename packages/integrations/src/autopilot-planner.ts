@@ -1,3 +1,5 @@
+import { linkIdentity, slotProblem, type SlotUse } from './slots.js';
+
 export interface AutopilotCreativeCandidate {
   id: string;
   campaignId: string;
@@ -5,7 +7,13 @@ export interface AutopilotCreativeCandidate {
   websiteId: string;
   destinationUrl: string;
   boardId?: string | null;
+  boardIds?: string[];
   dailyCap?: number;
+  articleId?: string | null;
+  canonicalUrl?: string | null;
+  timeZone?: string;
+  pinIntervalHours?: number | null;
+  invalidDestination?: boolean;
 }
 
 export interface AutopilotAccountSlot {
@@ -15,6 +23,10 @@ export interface AutopilotAccountSlot {
   boardIds: string[];
   pinsScheduledLast24h: number;
   dailySafeCap?: number;
+  createdAt?: Date;
+  cooldownUntil?: Date | null;
+  disabled?: boolean;
+  inactiveBoardIds?: string[];
   recentDestinationUrls24h: string[];
 }
 
@@ -31,151 +43,118 @@ export interface PlannedAutopilotAssignment {
 
 export interface AutopilotPlanResult {
   assignments: PlannedAutopilotAssignment[];
+  considered: number;
+  skippedByReason: Record<string, number>;
   skippedDueToCap: number;
   skippedDueTo24hCooldown: number;
 }
 
-function shuffleArray<T>(items: T[], rng: () => number): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [arr[i], arr[j]] = [arr[j]!, arr[i]!];
-  }
-  return arr;
-}
-
-function extractDomainBucket(candidate: AutopilotCreativeCandidate): string {
-  if (candidate.websiteId) return candidate.websiteId;
-  try {
-    return new URL(candidate.destinationUrl).hostname.toLowerCase();
-  } catch {
-    return candidate.campaignId;
-  }
-}
-
-/**
- * Interleaves creative candidates in randomized multi-domain round-robin order
- * across active Pinterest accounts, enforcing safe daily per-account caps and 24h URL cooldowns.
- */
+// One turn per owner/site before returning to the first site. Stable input order
+// makes a preview reproducible for the same timestamp and reservation snapshot.
 export function planAutopilotRoundRobin(
   candidates: AutopilotCreativeCandidate[],
   accounts: AutopilotAccountSlot[],
   now: Date = new Date(),
-  options: { minIntervalMinutes?: number; maxJitterMinutes?: number; rng?: () => number } = {},
+  options: {
+    minIntervalMinutes?: number;
+    maxJitterMinutes?: number;
+    rng?: () => number;
+    history?: SlotUse[];
+    firstDelayMinutes?: number;
+  } = {},
 ): AutopilotPlanResult {
-  const rng = options.rng ?? Math.random;
-  const minInterval = options.minIntervalMinutes ?? 20;
-  const maxJitter = options.maxJitterMinutes ?? 15;
-
-  if (candidates.length === 0 || accounts.length === 0) {
-    return { assignments: [], skippedDueToCap: 0, skippedDueTo24hCooldown: 0 };
-  }
-
-  // 1. Group candidates by website/domain and randomize domain order
   const buckets = new Map<string, AutopilotCreativeCandidate[]>();
   for (const c of candidates) {
-    const key = extractDomainBucket(c);
-    const list = buckets.get(key) || [];
-    list.push(c);
-    buckets.set(key, list);
+    const key = JSON.stringify([c.userId, c.websiteId]);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key)!.push(c);
   }
-
-  const randomizedDomainKeys = shuffleArray(Array.from(buckets.keys()), rng);
-  for (const key of randomizedDomainKeys) {
-    buckets.set(key, shuffleArray(buckets.get(key)!, rng));
-  }
-
-  // 2. Interleave 1 creative from Domain 1 -> Domain 2 -> ... -> Domain N -> repeat
-  const roundRobinQueue: AutopilotCreativeCandidate[] = [];
-  let hasRemaining = true;
-  while (hasRemaining) {
-    hasRemaining = false;
-    for (const key of randomizedDomainKeys) {
-      const bucket = buckets.get(key)!;
-      const nextItem = bucket.shift();
-      if (nextItem) {
-        roundRobinQueue.push(nextItem);
-        if (bucket.length > 0) hasRemaining = true;
-      }
-    }
-  }
-
-  // 3. Track mutable per-account remaining daily caps, URL sets, and scheduled stagger counts
-  const accountStates = accounts.map((acc) => {
-    const safeCap = acc.dailySafeCap ?? 12;
-    return {
-      ...acc,
-      remainingCap: Math.max(0, safeCap - acc.pinsScheduledLast24h),
-      urlSet: new Set(acc.recentDestinationUrls24h.map((u) => u.trim().toLowerCase())),
-      assignedOffsetCount: 0,
-      cumulativeOffsetMinutes: 5,
-    };
-  });
-
+  const history = [...(options.history ?? [])];
+  const interval = Math.max(30, options.minIntervalMinutes ?? 30);
+  const start = Math.max(1, options.firstDelayMinutes ?? 5);
   const assignments: PlannedAutopilotAssignment[] = [];
-  let skippedDueToCap = 0;
-  let skippedDueTo24hCooldown = 0;
-  let accountCursor = 0;
-
-  for (const creative of roundRobinQueue) {
-    const userAccounts = accountStates.filter((a) => a.userId === creative.userId && a.defaultBoardId);
-    if (userAccounts.length === 0) continue;
-
-    let chosenAccount: (typeof accountStates)[number] | null = null;
-    let sawCapExhausted = false;
-    let sawCooldown = false;
-
-    const cleanUrl = creative.destinationUrl.trim().toLowerCase();
-    for (let probe = 0; probe < userAccounts.length; probe++) {
-      const acct = userAccounts[(accountCursor + probe) % userAccounts.length]!;
-      if (acct.remainingCap <= 0) {
-        sawCapExhausted = true;
-        continue;
-      }
-      if (cleanUrl && acct.urlSet.has(cleanUrl)) {
-        sawCooldown = true;
-        continue;
-      }
-      chosenAccount = acct;
-      accountCursor = (accountCursor + probe + 1) % userAccounts.length;
-      break;
-    }
-
-    if (!chosenAccount) {
-      if (sawCooldown && !sawCapExhausted) skippedDueTo24hCooldown++;
-      else skippedDueToCap++;
-      continue;
-    }
-
-    const jitter = Math.floor(rng() * (maxJitter + 1));
-    if (chosenAccount.assignedOffsetCount > 0) {
-      chosenAccount.cumulativeOffsetMinutes += minInterval + jitter;
-    } else {
-      chosenAccount.cumulativeOffsetMinutes += Math.floor(rng() * 5);
-    }
-
-    const scheduledFor = new Date(now.getTime() + chosenAccount.cumulativeOffsetMinutes * 60 * 1000);
-    const delayMs = Math.max(0, scheduledFor.getTime() - now.getTime());
-    const resolvedBoardId =
-      creative.boardId && chosenAccount.boardIds.includes(creative.boardId)
-        ? creative.boardId
-        : chosenAccount.defaultBoardId;
-
-    assignments.push({
-      creativeId: creative.id,
-      userId: creative.userId,
-      accountId: chosenAccount.accountId,
-      boardId: resolvedBoardId,
-      websiteId: creative.websiteId,
-      destinationUrl: creative.destinationUrl,
-      scheduledFor,
-      delayMs,
-    });
-
-    chosenAccount.remainingCap -= 1;
-    chosenAccount.assignedOffsetCount += 1;
-    if (cleanUrl) chosenAccount.urlSet.add(cleanUrl);
+  const skippedByReason: Record<string, number> = {};
+  const ordered = accounts.map((account) => ({ ...account, assigned: 0 }));
+  const byBoard = new Map<string, (typeof ordered)[number]>();
+  for (const a of ordered) {
+    for (const id of [...a.boardIds, ...(a.inactiveBoardIds ?? [])]) byBoard.set(id, a);
   }
-
-  return { assignments, skippedDueToCap, skippedDueTo24hCooldown };
+  function propose(c: AutopilotCreativeCandidate) {
+    if (c.invalidDestination) return 'INVALID_DESTINATION';
+    const ids = c.boardIds ?? (c.boardId ? [c.boardId] : []);
+    if (!ids.length) return 'MISSING_BOARD';
+    const routes = ids.map((id) => ({ id, a: byBoard.get(id) })).filter((r) => r.a?.userId === c.userId);
+    if (!routes.length) return 'MISSING_ACCOUNT';
+    const enabled = routes.filter((r) => !r.a!.disabled);
+    if (!enabled.length) return 'DISABLED_ACCOUNT';
+    const choices = enabled
+      .filter((r) => r.a!.boardIds.includes(r.id))
+      .sort((x, y) => x.a!.assigned - y.a!.assigned);
+    let reason = 'DISABLED_BOARD';
+    for (const route of choices) {
+      const a = route.a!;
+      const delayMs = (start + interval * a.assigned) * 60000;
+      if (delayMs >= 86400000) return 'OUTSIDE_WINDOW';
+      const at = new Date(+now + delayMs);
+      if (a.pinsScheduledLast24h + a.assigned >= (a.dailySafeCap ?? 25)) {
+        reason = 'ACCOUNT_CAP';
+        continue;
+      }
+      if (a.recentDestinationUrls24h.some((u) => linkIdentity(u) === linkIdentity(c.destinationUrl))) {
+        reason = 'LINK_24H';
+        continue;
+      }
+      const use = {
+        accountId: a.accountId,
+        campaignId: c.campaignId,
+        websiteId: c.websiteId,
+        at,
+        articleId: c.articleId,
+        canonicalUrl: c.canonicalUrl,
+        destinationUrl: c.destinationUrl,
+      };
+      const problem = slotProblem(use, history, {
+        createdAt: a.createdAt ?? now,
+        dailyPinCap: c.dailyCap ?? 5,
+        timeZone: c.timeZone ?? 'UTC',
+        pinIntervalHours: c.pinIntervalHours,
+        cooldownUntil: a.cooldownUntil,
+      });
+      if (problem) {
+        reason = problem;
+        continue;
+      }
+      history.push(use);
+      assignments.push({
+        creativeId: c.id,
+        userId: c.userId,
+        accountId: a.accountId,
+        boardId: route.id,
+        websiteId: c.websiteId,
+        destinationUrl: c.destinationUrl,
+        scheduledFor: at,
+        delayMs,
+      });
+      a.assigned++;
+      return null;
+    }
+    return reason;
+  }
+  for (let i = 0; buckets.size; i++) {
+    for (const [key, list] of buckets) {
+      const reason = propose(list[i]!);
+      if (reason) skippedByReason[reason] = (skippedByReason[reason] ?? 0) + 1;
+      if (i + 1 === list.length) buckets.delete(key);
+    }
+  }
+  return {
+    assignments,
+    considered: candidates.length,
+    skippedByReason,
+    skippedDueToCap:
+      (skippedByReason.CAMPAIGN_CAP ?? 0) +
+      (skippedByReason.ACCOUNT_CAP ?? 0) +
+      (skippedByReason.ACCOUNT_WARMUP ?? 0),
+    skippedDueTo24hCooldown: skippedByReason.LINK_24H ?? 0,
+  };
 }

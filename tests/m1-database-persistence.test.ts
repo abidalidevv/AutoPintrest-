@@ -47,7 +47,7 @@ describe('Milestone M1: PostgreSQL Database Persistence & Integrity', () => {
       expect(admin?.role).toBe(UserRole.OWNER);
       expect(admin?.passwordHash).toMatch(/^\$argon2id\$/);
 
-      const passwordValid = await argon2.verify(admin!.passwordHash, 'PinPilotAdmin2026!');
+      const passwordValid = await argon2.verify(admin!.passwordHash, process.env.INITIAL_ADMIN_PASSWORD!);
       expect(passwordValid).toBe(true);
     });
 

@@ -40,7 +40,7 @@ export class ApiKeyPool {
   }
 
   /**
-   * Returns next healthy key in round-robin order (falls back to any key if all are cooling down).
+   * Returns next healthy key in round-robin order, or '' if all keys are currently cooling down.
    */
   nextKey(): string {
     if (this.keys.length === 0) return '';
@@ -54,9 +54,22 @@ export class ApiKeyPool {
         return candidate;
       }
     }
-    const fallback = this.keys[this.cursor % this.keys.length];
-    this.cursor = (this.cursor + 1) % this.keys.length;
-    return fallback;
+    return '';
+  }
+
+  /**
+   * Returns milliseconds until the earliest cooled key becomes available (0 if any key is healthy or none configured).
+   */
+  retryAfterMs(): number {
+    if (this.keys.length === 0) return 0;
+    const now = Date.now();
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const key of this.keys) {
+      const until = this.cooldownUntil.get(key) || 0;
+      if (until <= now) return 0;
+      if (until < earliest) earliest = until;
+    }
+    return Number.isFinite(earliest) ? Math.max(0, earliest - now) : 0;
   }
 
   markRateLimited(key: string, cooldownMs = 60_000): void {

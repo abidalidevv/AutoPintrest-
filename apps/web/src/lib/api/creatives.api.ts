@@ -41,6 +41,7 @@ export interface PinCreative {
     id: string;
     name: string;
     nicheId?: string;
+    website?: { id?: string; domain: string };
     niche?: {
       id: string;
       name: string;

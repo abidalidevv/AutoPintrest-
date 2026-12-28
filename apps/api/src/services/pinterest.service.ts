@@ -1,35 +1,27 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger } from '@nestjs/common';
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
 import { EncryptionService } from '@pinpilot/shared';
-import { resolveRootEnvPath } from '@pinpilot/config';
-import { PinterestClient, PinterestApiError, globalCircuitBreaker, type PinterestBoard } from '@pinpilot/integrations';
+import { saveRootSettings } from '@pinpilot/config';
+import { resolvePinterestToken, PinterestClient, PinterestApiError, globalCircuitBreaker, type PinterestBoard } from '@pinpilot/integrations';
 import { PinterestAnalyticsClient, PinterestPinAnalytics } from '@pinpilot/analytics';
-import { AccessTier, type Board } from '@pinpilot/database';
+import { pinterestToken, AccessTier, type Board } from '@pinpilot/database';
 
-export interface OAuthStatePayload {
-  state: string;
-  userId: string;
-  createdAt: number;
-  expiresAt: number;
-}
 
 @Injectable()
 export class PinterestService {
   private readonly logger = new Logger(PinterestService.name);
-  private static oauthStates = new Map<string, OAuthStatePayload>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
-  ) {}
+  ) { }
 
   private getAppCredentials() {
     const rawId = (process.env.PINTEREST_APP_ID || '').trim();
     const rawSecret = (process.env.PINTEREST_APP_SECRET || '').trim();
-    const isConfigured = Boolean(rawId && rawSecret && !rawId.startsWith('dummy-'));
+    const isConfigured = Boolean(rawId && rawSecret && !rawId.startsWith('dummy-') && !rawSecret.startsWith('dummy-'));
     const appId = rawId || 'dummy-pinterest-app-id';
     const appSecret = rawSecret || 'dummy-pinterest-app-secret';
     const redirectUri =
@@ -44,28 +36,17 @@ export class PinterestService {
    * Generates a cryptographically random, single-use, 10-minute expiring OAuth state token
    * and builds the official Pinterest OAuth 2.0 authorization URL.
    */
-  generateOAuthUrl(userId: string): {
-    authorizationUrl: string;
-    state: string;
-    redirectUri: string;
-    isConfigured: boolean;
-    sandboxCallbackUrl: string;
-  } {
+  async generateOAuthUrl(userId: string) {
     const { appId, redirectUri, isConfigured } = this.getAppCredentials();
     const state = crypto.randomBytes(24).toString('hex');
     const now = Date.now();
 
-    // Evict expired OAuth state tokens to keep memory bounded under load
-    for (const [k, v] of PinterestService.oauthStates.entries()) {
-      if (v.expiresAt <= now) PinterestService.oauthStates.delete(k);
-    }
-
-    // 10-minute validity
-    PinterestService.oauthStates.set(state, {
-      state,
-      userId,
-      createdAt: now,
-      expiresAt: now + 10 * 60 * 1000,
+    await this.prisma.pinterestOAuthState.deleteMany({ where: { expiresAt: { lte: new Date(now) } } });
+    await this.prisma.pinterestOAuthState.create({
+      data: {
+        digest: crypto.createHash('sha256').update(state).digest('hex'),
+        userId, clientId: appId, redirectUri, expiresAt: new Date(now + 600000),
+      }
     });
 
     const authorizationUrl = PinterestClient.buildOAuthUrl(appId, redirectUri, state);
@@ -85,33 +66,26 @@ export class PinterestService {
    * Validates single-use OAuth state and exchanges code for access and refresh tokens.
    */
   async handleOAuthCallback(code: string, state: string, userId: string) {
-    if (!code || !state) {
-      throw new BadRequestException('Authorization code and state are required.');
-    }
-
-    // 1. Verify and invalidate state token (CSRF defense)
-    const storedState = PinterestService.oauthStates.get(state);
-    if (!storedState) {
+    if (!state) throw new BadRequestException('OAuth state is required.');
+    const { appId, appSecret, redirectUri, accessTier, isConfigured } = this.getAppCredentials();
+    const digest = crypto.createHash('sha256').update(state).digest('hex');
+    const stored = await this.prisma.pinterestOAuthState.findUnique({ where: { digest } });
+    if (stored && stored.userId !== userId) throw new ForbiddenException('OAuth state mismatch.');
+    const used = await this.prisma.pinterestOAuthState.deleteMany({ where: { digest, userId } });
+    if (!stored || used.count !== 1 || stored.expiresAt <= new Date() ||
+      stored.redirectUri !== redirectUri || stored.clientId !== appId) {
       throw new BadRequestException('Invalid or expired OAuth state token. Please restart authorization.');
     }
-
-    PinterestService.oauthStates.delete(state); // Single-use consumption
-
-    if (storedState.userId !== userId) {
-      throw new ForbiddenException('OAuth state mismatch: Authentication belongs to another session.');
+    if (!code) throw new BadRequestException('Authorization denied. Restart the connection.');
+    if (!isConfigured && process.env.NODE_ENV !== 'test' && code !== 'sandbox_' + state.slice(0, 8)) {
+      throw new BadRequestException('Configure Pinterest before authorizing.');
     }
-
-    if (Date.now() > storedState.expiresAt) {
-      throw new BadRequestException('OAuth state token has expired. Please restart authorization.');
-    }
-
-    const { appId, appSecret, redirectUri, accessTier } = this.getAppCredentials();
 
     // 2. Exchange authorization code for tokens
     let tokenData: { access_token: string; refresh_token?: string; expires_in: number; scope: string };
 
     try {
-      if (appSecret === 'dummy-pinterest-app-secret' || process.env.NODE_ENV === 'test') {
+      if (!isConfigured || process.env.NODE_ENV === 'test') {
         // Fallback / mock token exchange for testing without live Pinterest credentials
         tokenData = {
           access_token: `mock_ptr_access_${crypto.randomBytes(16).toString('hex')}`,
@@ -123,8 +97,7 @@ export class PinterestService {
         tokenData = await PinterestClient.exchangeCodeForTokens(appId, appSecret, code, redirectUri);
       }
     } catch (err: any) {
-      this.logger.error(`Failed to exchange Pinterest authorization code: ${err.message}`);
-      throw new BadRequestException(`Pinterest token exchange failed: ${err.message}`);
+      throw new BadRequestException('Pinterest token exchange failed. Restart authorization.');
     }
 
     // 3. Fetch account identity
@@ -142,14 +115,12 @@ export class PinterestService {
         pinterestUser = await client.getUserAccount();
       }
     } catch (err: any) {
-      this.logger.warn(`Could not fetch Pinterest profile details: ${err.message}`);
-      pinterestUser = {
-        id: `ptr_user_${crypto.randomBytes(6).toString('hex')}`,
-        username: 'pinterest_user',
-      };
+      throw new BadRequestException('Unable to verify Pinterest account identity.');
+    }
+    if (!pinterestUser.id || !tokenData.access_token || !Number.isFinite(tokenData.expires_in) || tokenData.expires_in <= 0) {
+      throw new BadRequestException('Incomplete Pinterest authorization.');
     }
 
-    // 4. Encrypt tokens at rest using AES-256-GCM
     const encryptedAccess = EncryptionService.encrypt(tokenData.access_token);
     const encryptedRefresh = tokenData.refresh_token
       ? EncryptionService.encrypt(tokenData.refresh_token)
@@ -161,8 +132,14 @@ export class PinterestService {
     const expiresAt = new Date(Date.now() + tokenData.expires_in * 1000);
 
     // 5. Upsert PinterestAccount in PostgreSQL
+    const linked = await this.prisma.pinterestAccount.findUnique({
+      where: { pinterestUserId: pinterestUser.id }, select: { userId: true },
+    });
+    if (linked && linked.userId !== userId) {
+      throw new ForbiddenException('This Pinterest identity is associated with another workspace.');
+    }
     const account = await this.prisma.pinterestAccount.upsert({
-      where: { pinterestUserId: pinterestUser.id },
+      where: { pinterestUserId: pinterestUser.id, userId },
       create: {
         userId,
         pinterestUserId: pinterestUser.id,
@@ -170,7 +147,9 @@ export class PinterestService {
         displayName: pinterestUser.username,
         avatarUrl: pinterestUser.profile_image,
         accessTier,
-        grantedScopes: tokenData.scope ? tokenData.scope.split(',') : ['boards:read', 'pins:write'],
+        simulated: tokenData.access_token.startsWith('mock_'),
+        grantedScopes: (tokenData.scope || '').split(/[,\s]+/).filter(Boolean),
+        lastBoardSyncAt: null, boardSyncFailedAt: null,
         isActive: true,
         lastApiCheckAt: new Date(),
         token: {
@@ -185,12 +164,13 @@ export class PinterestService {
         },
       },
       update: {
-        userId,
         username: pinterestUser.username,
         displayName: pinterestUser.username,
         avatarUrl: pinterestUser.profile_image,
         accessTier,
-        grantedScopes: tokenData.scope ? tokenData.scope.split(',') : ['boards:read', 'pins:write'],
+        simulated: tokenData.access_token.startsWith('mock_'),
+        grantedScopes: (tokenData.scope || '').split(/[,\s]+/).filter(Boolean),
+        lastBoardSyncAt: null, boardSyncFailedAt: null,
         isActive: true,
         lastApiCheckAt: new Date(),
         token: {
@@ -220,7 +200,7 @@ export class PinterestService {
     });
 
     // 6. Automatically sync initial boards
-    await this.syncBoards(account.id, userId);
+    const boardsSynced = await this.syncBoards(account.id, userId).then(() => true, () => false);
 
     // 7. Reset any prior circuit breaker trip upon re-authorization and record audit log
     globalCircuitBreaker.reset(account.id);
@@ -235,7 +215,8 @@ export class PinterestService {
 
     return {
       success: true,
-      message: 'Pinterest account successfully connected and authorized.',
+      message: boardsSynced ? 'Pinterest account connected.' : 'Account saved. Retry board sync.',
+      boardsSynced,
       account: {
         id: account.id,
         username: account.username,
@@ -256,24 +237,13 @@ export class PinterestService {
       throw new BadRequestException('Both Pinterest App ID and App Secret are required.');
     }
 
+    try {
+      await saveRootSettings({ PINTEREST_APP_ID: cleanId, PINTEREST_APP_SECRET: cleanSecret });
+    } catch {
+      throw new BadRequestException('App credentials could not be saved. Check local file permissions.');
+    }
     process.env.PINTEREST_APP_ID = cleanId;
     process.env.PINTEREST_APP_SECRET = cleanSecret;
-
-    try {
-      const envPath = resolveRootEnvPath();
-      let content = await fs.readFile(envPath, 'utf-8').catch(() => '');
-      const upsertLine = (src: string, key: string, value: string): string => {
-        const line = `${key}=${value}`;
-        const regex = new RegExp(`^${key}=.*$`, 'm');
-        if (regex.test(src)) return src.replace(regex, line);
-        return src.endsWith('\n') || src === '' ? `${src}${line}\n` : `${src}\n${line}\n`;
-      };
-      content = upsertLine(content, 'PINTEREST_APP_ID', cleanId);
-      content = upsertLine(content, 'PINTEREST_APP_SECRET', cleanSecret);
-      await fs.writeFile(envPath, content, 'utf-8');
-    } catch (err: any) {
-      this.logger.warn(`Could not write Pinterest credentials to .env: ${err.message}`);
-    }
 
     await this.auditService.logAction({
       userId,
@@ -297,38 +267,11 @@ export class PinterestService {
     userId: string,
     payload: { accessToken?: string; authCode?: string; refreshToken?: string; usernameHint?: string },
   ) {
-    let accessToken = (payload.accessToken || '').trim();
-    let refreshToken = (payload.refreshToken || '').trim() || undefined;
-    let expiresIn = 2592000;
-    let scopeStr = 'boards:read,pins:read,pins:write,user_accounts:read';
-
-    const { appId, appSecret, redirectUri, accessTier, isConfigured } = this.getAppCredentials();
-
-    if (!accessToken && payload.authCode?.trim()) {
-      if (!isConfigured && process.env.NODE_ENV !== 'test') {
-        throw new BadRequestException(
-          'Configure PINTEREST_APP_ID and PINTEREST_APP_SECRET first to exchange an auth code, or paste an Access Token directly.',
-        );
-      }
-      const code = payload.authCode.trim();
-      const exchanged =
-        process.env.NODE_ENV === 'test' || code.startsWith('mock_') || code.startsWith('sandbox_')
-          ? {
-              access_token: `mock_ptr_access_${crypto.randomBytes(12).toString('hex')}`,
-              refresh_token: `mock_ptr_refresh_${crypto.randomBytes(12).toString('hex')}`,
-              expires_in: 2592000,
-              scope: scopeStr,
-            }
-          : await PinterestClient.exchangeCodeForTokens(appId, appSecret, code, redirectUri);
-      accessToken = exchanged.access_token;
-      refreshToken = exchanged.refresh_token || refreshToken;
-      expiresIn = exchanged.expires_in || expiresIn;
-      scopeStr = exchanged.scope || scopeStr;
-    }
-
-    if (!accessToken) {
-      throw new BadRequestException('Provide a Pinterest Access Token (e.g. pina_...) or an OAuth Authorization Code.');
-    }
+    if (payload.authCode) throw new BadRequestException('Use Connect Pinterest to complete OAuth with its one-use state.');
+    const accessToken = payload.accessToken?.trim();
+    if (!accessToken) throw new BadRequestException('Pinterest access token required.');
+    const refreshToken = payload.refreshToken?.trim();
+    const { accessTier } = this.getAppCredentials();
 
     let pinterestUser: { id: string; username: string; profile_image?: string };
     if (accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test') {
@@ -340,18 +283,29 @@ export class PinterestService {
       };
     } else {
       const client = new PinterestClient(accessToken);
-      pinterestUser = await client.getUserAccount();
+      try {
+        pinterestUser = await client.getUserAccount();
+      } catch {
+        throw new BadRequestException('Could not verify Pinterest identity. Check token and profile permission.');
+      }
     }
 
+    if (!pinterestUser.id) throw new BadRequestException('Pinterest did not verify this identity.');
     const encryptedAccess = EncryptionService.encrypt(accessToken);
     const encryptedRefresh = refreshToken ? EncryptionService.encrypt(refreshToken) : null;
     const storedRefreshCipher = encryptedRefresh
       ? `${encryptedRefresh.ciphertext}:${encryptedRefresh.iv}:${encryptedRefresh.tag}`
       : null;
-    const expiresAt = new Date(Date.now() + expiresIn * 1000);
+    const expiresAt = null;
 
+    const linked = await this.prisma.pinterestAccount.findUnique({
+      where: { pinterestUserId: pinterestUser.id }, select: { userId: true },
+    });
+    if (linked && linked.userId !== userId) {
+      throw new ForbiddenException('This Pinterest identity is associated with another workspace.');
+    }
     const account = await this.prisma.pinterestAccount.upsert({
-      where: { pinterestUserId: pinterestUser.id },
+      where: { pinterestUserId: pinterestUser.id, userId },
       create: {
         userId,
         pinterestUserId: pinterestUser.id,
@@ -359,7 +313,9 @@ export class PinterestService {
         displayName: pinterestUser.username,
         avatarUrl: pinterestUser.profile_image,
         accessTier,
-        grantedScopes: scopeStr.split(',').map((s) => s.trim()).filter(Boolean),
+        simulated: accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test',
+        grantedScopes: [],
+        lastBoardSyncAt: null, boardSyncFailedAt: null,
         isActive: true,
         lastApiCheckAt: new Date(),
         token: {
@@ -374,12 +330,13 @@ export class PinterestService {
         },
       },
       update: {
-        userId,
         username: pinterestUser.username,
         displayName: pinterestUser.username,
         avatarUrl: pinterestUser.profile_image,
         accessTier,
-        grantedScopes: scopeStr.split(',').map((s) => s.trim()).filter(Boolean),
+        simulated: accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test',
+        grantedScopes: [],
+        lastBoardSyncAt: null, boardSyncFailedAt: null,
         isActive: true,
         lastApiCheckAt: new Date(),
         token: {
@@ -406,7 +363,7 @@ export class PinterestService {
       include: { boards: true },
     });
 
-    await this.syncBoards(account.id, userId);
+    const boardsSynced = await this.syncBoards(account.id, userId).then(() => true, () => false);
     globalCircuitBreaker.reset(account.id);
 
     await this.auditService.logAction({
@@ -419,7 +376,8 @@ export class PinterestService {
 
     return {
       success: true,
-      message: `Connected Pinterest account @${account.username} via direct token!`,
+      message: boardsSynced ? 'Direct token saved. Publishing requires verified OAuth permission.' : 'Token saved. Retry board sync.',
+      boardsSynced,
       account: {
         id: account.id,
         username: account.username,
@@ -434,112 +392,28 @@ export class PinterestService {
    * Retrieves and decrypts a valid access token. Automatically rotates/refreshes if expired.
    */
   async getValidAccessToken(accountId: string): Promise<string> {
-    const tokenRecord = await this.prisma.encryptedToken.findUnique({
-      where: { pinterestAccountId: accountId },
-    });
-
-    if (!tokenRecord) {
-      throw new BadRequestException('No credentials stored for this Pinterest account. Re-authorization required.');
-    }
-
-    const now = Date.now();
-    const isExpiringSoon = tokenRecord.expiresAt && tokenRecord.expiresAt.getTime() - now < 3600 * 1000;
-
-    if (isExpiringSoon && tokenRecord.encryptedRefreshToken) {
-      try {
-        return await this.refreshAccessToken(accountId);
-      } catch (err: any) {
-        this.logger.warn(`Automatic token refresh failed for account ${accountId}: ${err.message}. Attempting existing token.`);
-      }
-    }
-
-    return EncryptionService.decrypt({
-      ciphertext: tokenRecord.encryptedAccessToken,
-      iv: tokenRecord.iv,
-      tag: tokenRecord.tag,
-      keyVersion: tokenRecord.keyVersion,
-    });
+    return this.resolveToken(accountId, false);
   }
 
-  /**
-   * Refreshes access token using the encrypted refresh token at rest.
-   */
   async refreshAccessToken(accountId: string): Promise<string> {
-    const tokenRecord = await this.prisma.encryptedToken.findUnique({
-      where: { pinterestAccountId: accountId },
-    });
-
-    if (!tokenRecord || !tokenRecord.encryptedRefreshToken) {
-      throw new BadRequestException('No refresh token available. User must reconnect Pinterest account.');
-    }
-
-    let refreshTokenCipher = tokenRecord.encryptedRefreshToken;
-    let refreshIv = tokenRecord.iv;
-    let refreshTag = tokenRecord.tag;
-
-    if (refreshTokenCipher.includes(':')) {
-      const parts = refreshTokenCipher.split(':');
-      refreshTokenCipher = parts[0]!;
-      refreshIv = parts[1]!;
-      refreshTag = parts[2]!;
-    }
-
-    const refreshToken = EncryptionService.decrypt({
-      ciphertext: refreshTokenCipher,
-      iv: refreshIv,
-      tag: refreshTag,
-      keyVersion: tokenRecord.keyVersion,
-    });
-
-    const { appId, appSecret } = this.getAppCredentials();
-
-    let newTokenData: { access_token: string; refresh_token?: string; expires_in: number };
-
-    if (refreshToken.startsWith('mock_')) {
-      newTokenData = {
-        access_token: `mock_ptr_access_refreshed_${crypto.randomBytes(12).toString('hex')}`,
-        refresh_token: refreshToken,
-        expires_in: 2592000,
-      };
-    } else {
-      newTokenData = await PinterestClient.refreshAccessToken(appId, appSecret, refreshToken);
-    }
-
-    const encryptedNewAccess = EncryptionService.encrypt(newTokenData.access_token);
-    const encryptedNewRefresh = newTokenData.refresh_token
-      ? EncryptionService.encrypt(newTokenData.refresh_token)
-      : undefined;
-    const storedNewRefreshCipher = encryptedNewRefresh
-      ? `${encryptedNewRefresh.ciphertext}:${encryptedNewRefresh.iv}:${encryptedNewRefresh.tag}`
-      : undefined;
-
-    const expiresAt = new Date(Date.now() + newTokenData.expires_in * 1000);
-
-    await this.prisma.encryptedToken.update({
-      where: { pinterestAccountId: accountId },
-      data: {
-        encryptedAccessToken: encryptedNewAccess.ciphertext,
-        encryptedRefreshToken: storedNewRefreshCipher,
-        iv: encryptedNewAccess.iv,
-        tag: encryptedNewAccess.tag,
-        keyVersion: encryptedNewAccess.keyVersion,
-        expiresAt,
-      },
-    });
-
-    this.logger.log(`Refreshed and rotated Pinterest OAuth token for account ${accountId}.`);
-    return newTokenData.access_token;
+    return this.resolveToken(accountId, true);
   }
 
-  /**
-   * Lists all connected Pinterest accounts for the authenticated tenant.
-   * Explicitly excludes encrypted tokens or secrets.
-   */
+  private async resolveToken(id: string, force: boolean) {
+    try {
+      return await pinterestToken(this.prisma, id, resolvePinterestToken, force);
+    } catch {
+      throw new BadRequestException('Reconnect Pinterest before continuing.');
+    }
+  }
+
   async listAccounts(userId: string) {
     const accounts = await this.prisma.pinterestAccount.findMany({
       where: { userId, isActive: true },
       include: {
+        token: { select: { expiresAt: true } },
         boards: {
+          where: { isSyncActive: true },
           select: {
             id: true,
             name: true,
@@ -549,7 +423,7 @@ export class PinterestService {
             isSyncActive: true,
           },
         },
-        _count: { select: { pins: true } },
+        _count: { select: { pins: { where: { status: 'PUBLISHED', externalPinId: { not: null }, NOT: { externalPinId: { startsWith: 'mock' } } } } } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -565,6 +439,14 @@ export class PinterestService {
       avatarUrl: acc.avatarUrl,
       accessTier: acc.accessTier,
       grantedScopes: acc.grantedScopes,
+      lastBoardSyncAt: acc.lastBoardSyncAt,
+      boardsStale: !acc.lastBoardSyncAt || !!acc.boardSyncFailedAt,
+      expiresAt: acc.token?.expiresAt ?? null,
+      connectionState: !acc.token || acc.accessTier === 'RECONNECT_REQUIRED' || acc.simulated == null ? 'RECONNECT_REQUIRED'
+        : acc.simulated ? 'SIMULATED'
+          : acc.token.expiresAt && acc.token.expiresAt <= new Date() ? 'EXPIRED'
+            : !acc.grantedScopes.includes('pins:write') ? 'SCOPE_UNVERIFIED'
+              : 'AUTHORIZED',
       lastPublishAt: acc.lastPublishAt,
       lastApiCheckAt: acc.lastApiCheckAt,
       boards: acc.boards,
@@ -585,6 +467,7 @@ export class PinterestService {
       throw new ForbiddenException('Access denied: Selected account does not belong to your user.');
     }
 
+    if (!account.isActive) throw new BadRequestException('Reconnect the account before syncing boards.');
     let boardItems: PinterestBoard[] = [];
 
     try {
@@ -602,71 +485,87 @@ export class PinterestService {
         const res = await client.getBoards();
         boardItems = res.items || [];
       }
-    } catch (err: any) {
-      this.logger.error(`Error fetching boards from Pinterest API: ${err.message}`);
-      // Fallback: return persisted DB boards if external call fails
-      return this.prisma.board.findMany({
-        where: { accountId },
-        orderBy: { createdAt: 'asc' },
+      return await this.prisma.$transaction(async tx => {
+        // A failed page or a concurrent reconnect must never retire cached boards.
+        await tx.pinterestAccount.update({
+          where: { id: accountId, userId, isActive: true, updatedAt: account.updatedAt },
+          data: { lastBoardSyncAt: new Date(), boardSyncFailedAt: null },
+        });
+        for (const b of boardItems) {
+          const details = {
+            name: b.name, description: b.description || null,
+            privacy: b.privacy || 'PUBLIC', pinCount: b.pin_count ?? 0, isSyncActive: true
+          };
+          await tx.board.upsert({
+            where: { externalBoardId: b.id, accountId },
+            create: { accountId, externalBoardId: b.id, ...details },
+            update: details,
+          });
+        }
+        await tx.board.updateMany({
+          where: { accountId, externalBoardId: { notIn: boardItems.map(b => b.id) } },
+          data: { isSyncActive: false },
+        });
+        return tx.board.findMany({ where: { accountId, isSyncActive: true }, orderBy: { createdAt: 'asc' } });
+      }, { timeout: 30000 });
+    } catch {
+      await this.prisma.pinterestAccount.updateMany({
+        where: { id: accountId, userId, updatedAt: account.updatedAt }, data: { boardSyncFailedAt: new Date() },
       });
+      throw new BadRequestException('Board sync incomplete. Cached boards are stale. Retry before scheduling.');
     }
-
-    // Upsert into PostgreSQL
-    for (const b of boardItems) {
-      await this.prisma.board.upsert({
-        where: { externalBoardId: b.id },
-        create: {
-          accountId,
-          externalBoardId: b.id,
-          name: b.name,
-          description: b.description || null,
-          privacy: b.privacy || 'PUBLIC',
-          pinCount: b.pin_count || 0,
-          isSyncActive: true,
-        },
-        update: {
-          name: b.name,
-          description: b.description || null,
-          privacy: b.privacy || 'PUBLIC',
-          pinCount: b.pin_count || 0,
-        },
-      });
-    }
-
-    return this.prisma.board.findMany({
-      where: { accountId },
-      orderBy: { createdAt: 'asc' },
-    });
   }
 
-  /**
-   * Disconnects an authorized Pinterest account and removes its credentials.
-   */
+  async disconnectPreview(accountId: string, userId: string) {
+    const account = await this.prisma.pinterestAccount.findFirst({
+      where: { id: accountId, userId },
+      select: { isActive: true, _count: { select: { boards: true, pins: true } } },
+    });
+    if (!account) throw new ForbiddenException('Pinterest account unavailable.');
+    const pendingJobs = await this.prisma.scheduledJob.count({
+      where: { pin: { accountId }, status: { in: ['PENDING', 'LOCKED'] } },
+    });
+    return { ...account._count, pendingJobs, isActive: account.isActive };
+  }
+
+  // Local disconnection is reversible by authorizing the same external identity.
+  // Never delete the account row here. Its foreign keys own historical receipts.
   async disconnect(accountId: string, userId: string) {
-    const account = await this.prisma.pinterestAccount.findUnique({
-      where: { id: accountId },
-    });
+    const result = await this.prisma.$transaction(async (tx) => {
+      const account = await tx.pinterestAccount.findFirst({
+        where: { id: accountId, userId }, select: { id: true },
+      });
+      if (!account) throw new ForbiddenException('Pinterest account unavailable.');
 
-    if (!account || account.userId !== userId) {
-      throw new ForbiddenException('Access denied: Cannot disconnect an account that does not belong to you.');
-    }
-
-    await this.prisma.$transaction(async (tx) => {
+      await tx.pinterestAccount.update({
+        where: { id: accountId, userId },
+        data: { isActive: false, accessTier: AccessTier.NOT_CONNECTED, grantedScopes: [] },
+      });
       await tx.encryptedToken.deleteMany({ where: { pinterestAccountId: accountId } });
-      await tx.pinterestAccount.delete({ where: { id: accountId } });
+      const queued = await tx.pin.updateMany({
+        where: { accountId, status: { in: ['SCHEDULED', 'RETRY_WAIT', 'RATE_LIMITED', 'AUTH_REQUIRED'] } },
+        data: { status: 'CANCELLED', lastError: 'Account disconnected. Schedule again after reconnecting.' },
+      });
+      // A request already sent to Pinterest cannot be recalled. Never retry it blindly.
+      const uncertain = await tx.pin.updateMany({
+        where: { accountId, status: 'PROCESSING' },
+        data: { status: 'NEEDS_ATTENTION', lastError: 'Disconnected during dispatch. Check the remote receipt.' },
+      });
+      const jobs = await tx.scheduledJob.updateMany({
+        where: { pin: { accountId }, status: { in: ['PENDING', 'LOCKED'] } },
+        data: { status: 'CANCELLED', lockedAt: null, lockedBy: null },
+      });
+      const counts = { cancelledPins: queued.count, cancelledJobs: jobs.count, checkReceipts: uncertain.count };
+      await tx.auditLog.create({
+        data: {
+          userId, action: 'PINTEREST_ACCOUNT_DISCONNECTED', resourceType: 'PINTEREST_ACCOUNT',
+          resourceId: accountId, diffJson: counts,
+        }
+      });
+      return counts;
     });
-
     globalCircuitBreaker.reset(accountId);
-
-    await this.auditService.logAction({
-      userId,
-      action: 'PINTEREST_ACCOUNT_DISCONNECTED',
-      resourceType: 'PINTEREST_ACCOUNT',
-      resourceId: accountId,
-      diffJson: { username: account.username },
-    });
-
-    return { success: true, message: `Account '${account.username || accountId}' successfully disconnected.` };
+    return { success: true, message: 'Disconnected locally. Publishing history retained.', ...result };
   }
 
   /**
@@ -687,10 +586,12 @@ export class PinterestService {
       throw new ForbiddenException('Access denied: Pin does not belong to your account.');
     }
 
+    const externalId = pin.externalPinId;
+    if (pin.status !== 'PUBLISHED' || !externalId || externalId.startsWith('mock')) {
+      throw new BadRequestException('A confirmed Pinterest receipt is required for analytics.');
+    }
     const accessToken = await this.getValidAccessToken(pin.accountId);
-    const client = new PinterestAnalyticsClient(accessToken.startsWith('mock_') ? undefined : accessToken);
-
-    const externalId = pin.externalPinId || `ptr_pin_${pin.id.slice(0, 10)}`;
+    const client = new PinterestAnalyticsClient(accessToken);
     return client.getPinAnalytics({
       pinId: externalId,
       creativeId: pin.creativeId,
@@ -718,35 +619,50 @@ export class PinterestService {
     }
 
     const analytics = await this.getPinAnalytics(pinId, startDate, endDate, userId);
-    const targetDate = new Date(startDate);
+    const buckets =
+      analytics.daily && analytics.daily.length > 0
+        ? analytics.daily
+        : [
+          {
+            date: startDate,
+            impressions: analytics.impressions,
+            saves: analytics.saves,
+            pinClicks: analytics.pinClicks,
+            outboundClicks: analytics.outboundClicks,
+          },
+        ];
 
-    const record = await this.prisma.pinterestAnalyticsDaily.upsert({
-      where: {
-        pinId_date: {
-          pinId: pin.id,
-          date: targetDate,
+    let lastRecord: any = null;
+    for (const day of buckets) {
+      const targetDate = new Date(day.date);
+      lastRecord = await this.prisma.pinterestAnalyticsDaily.upsert({
+        where: {
+          pinId_date: {
+            pinId: pin.id,
+            date: targetDate,
+          },
         },
-      },
-      create: {
-        pinId: pin.id,
-        boardId: pin.boardId,
-        date: targetDate,
-        impressions: analytics.impressions,
-        saves: analytics.saves,
-        pinClicks: analytics.pinClicks,
-        outboundClicks: analytics.outboundClicks,
-        syncedAt: new Date(),
-      },
-      update: {
-        impressions: analytics.impressions,
-        saves: analytics.saves,
-        pinClicks: analytics.pinClicks,
-        outboundClicks: analytics.outboundClicks,
-        syncedAt: new Date(),
-      },
-    });
+        create: {
+          pinId: pin.id,
+          boardId: pin.boardId,
+          date: targetDate,
+          impressions: day.impressions,
+          saves: day.saves,
+          pinClicks: day.pinClicks,
+          outboundClicks: day.outboundClicks,
+          syncedAt: new Date(),
+        },
+        update: {
+          impressions: day.impressions,
+          saves: day.saves,
+          pinClicks: day.pinClicks,
+          outboundClicks: day.outboundClicks,
+          syncedAt: new Date(),
+        },
+      });
+    }
 
-    return record;
+    return lastRecord;
   }
 
   /**
@@ -771,9 +687,7 @@ export class PinterestService {
       accounts,
       boards: accounts[0]?.boards || [],
       rateLimits: {
-        callsRemaining: 1000,
-        quotaTotal: 1000,
-        resetInSeconds: 3600,
+        callsRemaining: null, quotaTotal: null, resetInSeconds: null,
       },
       circuitBreakerStatus: openAccount ? 'OPEN' : halfOpenAccount ? 'HALF_OPEN' : 'NORMAL',
     };

@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import dns from 'node:dns/promises';
+import { describe, vi, it, expect } from 'vitest';
 import { EncryptionService } from '../packages/shared/src/crypto.js';
 import { validateSafeUrl, SSRFSecurityError } from '../packages/integrations/src/ssrf-guard.js';
 import { AuthService } from '../apps/api/src/services/auth.service.js';
@@ -29,7 +30,7 @@ describe('Milestone M9: Security Audit & Hardening Verification', () => {
       // 1. Tamper with ciphertext
       const tamperedCiphertext = {
         ...encrypted,
-        ciphertext: encrypted.ciphertext.slice(0, -2) + 'ff',
+        ciphertext: encrypted.ciphertext.slice(0, -2) + (encrypted.ciphertext.endsWith('ff') ? '00' : 'ff'),
       };
       expect(() => {
         EncryptionService.decrypt(tamperedCiphertext, masterKey);
@@ -38,7 +39,7 @@ describe('Milestone M9: Security Audit & Hardening Verification', () => {
       // 2. Tamper with authentication tag
       const tamperedTag = {
         ...encrypted,
-        tag: encrypted.tag.slice(0, -2) + '00',
+        tag: encrypted.tag.slice(0, -2) + (encrypted.tag.endsWith('00') ? 'ff' : '00'),
       };
       expect(() => {
         EncryptionService.decrypt(tamperedTag, masterKey);
@@ -88,8 +89,13 @@ describe('Milestone M9: Security Audit & Hardening Verification', () => {
     });
 
     it('allows verified public domain URLs', async () => {
-      const url = await validateSafeUrl('https://deliciouseats.com/recipe/apple-pie');
-      expect(url.hostname).toBe('deliciouseats.com');
+      const lookup = vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+      try {
+        const url = await validateSafeUrl('https://deliciouseats.com/recipe/apple-pie');
+        expect(url.hostname).toBe('deliciouseats.com');
+      } finally {
+        lookup.mockRestore();
+      }
     });
   });
 
@@ -150,9 +156,12 @@ describe('Milestone M9: Security Audit & Hardening Verification', () => {
   });
 
   describe('Database Backup & Restore Checksum Integrity', () => {
-    it('creates a backup with SHA-256 checksum and verifies restore validity', async () => {
+    it('validates a legacy JSON export without claiming a database restore', async () => {
       const { DatabaseBackupService } = await import('../scripts/backup-restore.js');
-      const testDir = './test-backups';
+      const { mkdtempSync } = await import('node:fs');
+      const { tmpdir } = await import('node:os');
+      const { join } = await import('node:path');
+      const testDir = mkdtempSync(join(tmpdir(), 'pinpilot-export-'));
       const backupService = new DatabaseBackupService(testDir);
 
       const samplePayload = {
@@ -165,11 +174,7 @@ describe('Milestone M9: Security Audit & Hardening Verification', () => {
       expect(metadata.tables).toEqual(['users', 'websites']);
       expect(metadata.recordCount).toBe(2);
 
-      // Restore should succeed and match record count
-      const restoreResult = backupService.restoreBackup(filePath);
-      expect(restoreResult.success).toBe(true);
-      expect(restoreResult.tablesRestored).toBe(2);
-      expect(restoreResult.recordsRestored).toBe(2);
+      expect(backupService.verifyExport(filePath)).toEqual({ valid: true, tables: 2, records: 2 });
 
       // Cleanup
       const { rmSync } = await import('node:fs');

@@ -4,7 +4,6 @@ import crypto from 'crypto';
 import { UserRole } from '@pinpilot/database';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
-import { DEMO_USER } from '@pinpilot/shared';
 
 export interface AuthenticatedSession {
   userId: string;
@@ -26,65 +25,12 @@ export interface UserResponseDto {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
-  private sessions = new Map<string, AuthenticatedSession>();
   private readonly revokedTokenHashes = new Set<string>();
-  private isSeeded = false;
 
   constructor(
     private readonly prisma: PrismaService = new PrismaService(),
     private readonly auditService: AuditService = new AuditService(prisma),
-  ) {
-    this.seedDefaultOwner().catch(() => {});
-  }
-
-  async seedDefaultOwner(): Promise<void> {
-    if (this.isSeeded) return;
-
-    try {
-      // 1. Ensure owner@pinpilot.local exists in PostgreSQL
-      const existingOwner = await this.prisma.user.findFirst({
-        where: {
-          OR: [{ email: 'owner@pinpilot.local' }, { id: DEMO_USER.id }],
-        },
-      });
-
-      if (!existingOwner) {
-        const hash = await this.hashPassword('OwnerSecret2026!');
-        await this.prisma.user.create({
-          data: {
-            id: DEMO_USER.id,
-            email: 'owner@pinpilot.local',
-            passwordHash: hash,
-            fullName: DEMO_USER.fullName,
-            role: UserRole.OWNER,
-            isActive: true,
-          },
-        });
-        this.logger.log('Seeded owner@pinpilot.local into PostgreSQL.');
-      } else if (existingOwner.email === 'owner@pinpilot.local' && existingOwner.fullName === 'Alex Vance (Site Owner)') {
-        await this.prisma.user.update({
-          where: { id: existingOwner.id },
-          data: { fullName: DEMO_USER.fullName },
-        });
-      } else if (existingOwner.email !== 'owner@pinpilot.local') {
-        const hash = await this.hashPassword('OwnerSecret2026!');
-        await this.prisma.user.upsert({
-          where: { email: 'owner@pinpilot.local' },
-          create: {
-            email: 'owner@pinpilot.local',
-            passwordHash: hash,
-            fullName: DEMO_USER.fullName,
-            role: UserRole.OWNER,
-            isActive: true,
-          },
-          update: {},
-        });
-      }
-      this.isSeeded = true;
-    } catch {
-      // DB might be initializing or already seeded
-    }
-  }
+  ) {}
 
   async hashPassword(password: string): Promise<string> {
     return argon2.hash(password, {
@@ -109,9 +55,6 @@ export class AuthService {
     ipAddress?: string,
     userAgent?: string,
   ): Promise<{ token: string; user: UserResponseDto }> {
-    if (!this.isSeeded) {
-      await this.seedDefaultOwner();
-    }
 
     const normalizedEmail = email.toLowerCase().trim();
     const user = await this.prisma.user.findUnique({
@@ -152,25 +95,7 @@ export class AuthService {
     });
 
     // Cache in memory for O(1) fast lookups while pruning expired / oversized entries
-    const sessionData: AuthenticatedSession = {
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      fullName: user.fullName,
-      createdAt: now,
-      expiresAt: expiresAt.getTime(),
-    };
-    if (this.sessions.size >= 5000) {
-      for (const [k, s] of this.sessions.entries()) {
-        if (s.expiresAt && now > s.expiresAt) this.sessions.delete(k);
-        if (this.sessions.size < 4500) break;
-      }
-      if (this.sessions.size >= 5000) {
-        const oldestKey = this.sessions.keys().next().value;
-        if (oldestKey) this.sessions.delete(oldestKey);
-      }
-    }
-    this.sessions.set(rawToken, sessionData);
+
 
     this.auditService.logAction({
       userId: user.id,
@@ -194,46 +119,16 @@ export class AuthService {
     };
   }
 
-  /**
-   * Synchronous session validation for in-memory cache and unit test backwards-compatibility
-   */
-  validateSession(rawToken: string): AuthenticatedSession {
-    if (!rawToken || typeof rawToken !== 'string') {
-      throw new UnauthorizedException('Authentication session cookie or token required.');
-    }
-
-    const session = this.sessions.get(rawToken);
-    if (!session) {
-      throw new UnauthorizedException('Session expired or invalidated. Please sign in again.');
-    }
-
-    if (session.expiresAt && Date.now() > session.expiresAt) {
-      this.sessions.delete(rawToken);
-      throw new UnauthorizedException('Session has expired. Please sign in again.');
-    }
-
-    return session;
+  validateSession(rawToken: string): Promise<AuthenticatedSession> {
+    return this.validateSessionAsync(rawToken);
   }
 
-  /**
-   * Async session validation with PostgreSQL fallback for cross-process and post-restart sessions
-   */
   async validateSessionAsync(rawToken: string): Promise<AuthenticatedSession> {
     if (!rawToken || typeof rawToken !== 'string') {
       throw new UnauthorizedException('Authentication session cookie or token required.');
     }
 
-    // Check in-memory cache first
-    const cached = this.sessions.get(rawToken);
-    if (cached) {
-      if (cached.expiresAt && Date.now() > cached.expiresAt) {
-        this.sessions.delete(rawToken);
-        throw new UnauthorizedException('Session has expired. Please sign in again.');
-      }
-      return cached;
-    }
-
-    // Query database
+    // Consult PostgreSQL on every authenticated request, including role and active status.
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     if (this.revokedTokenHashes.has(tokenHash)) {
       throw new UnauthorizedException('Session expired or invalidated. Please sign in again.');
@@ -266,8 +161,6 @@ export class AuthService {
       expiresAt: session.expiresAt.getTime(),
     };
 
-    // Cache in memory
-    this.sessions.set(rawToken, sessionData);
 
     return sessionData;
   }
@@ -275,7 +168,6 @@ export class AuthService {
   revokeSession(rawToken: string, userId?: string): Promise<void> {
     if (!rawToken) return Promise.resolve();
 
-    this.sessions.delete(rawToken);
 
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     this.revokedTokenHashes.add(tokenHash);

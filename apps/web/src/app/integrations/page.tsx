@@ -34,8 +34,11 @@ export default function IntegrationsPage() {
   const handleTestAll = async () => {
     setTesting(true);
     try {
-      await Promise.all([refetch(), refetchHealth()]);
-      setFeedback(`Health telemetry refreshed: Database is ${healthReady?.database || 'connected'} (${healthReady?.databaseLatencyMs ?? 1}ms).`);
+      const [, hRes] = await Promise.all([refetch(), refetchHealth()]);
+      const fresh = hRes.data;
+      setFeedback(
+        `Health telemetry refreshed: Database is ${fresh?.database || 'unknown'} (${fresh?.databaseLatencyMs ?? '—'}ms), Redis is ${fresh?.redis || 'unknown'}.`,
+      );
       setTimeout(() => setFeedback(null), 4000);
     } finally {
       setTesting(false);
@@ -46,42 +49,46 @@ export default function IntegrationsPage() {
     {
       name: 'PostgreSQL Database & Prisma',
       type: 'Primary Relational Persistence Engine',
-      status: healthReady?.database === 'connected' ? 'CONNECTED' : 'CHECKING',
-      tier: healthReady?.status === 'ready' ? 'PRODUCTION' : 'DEGRADED',
-      details: `Docker container: pinpilot-postgres • Latency: ${healthReady?.databaseLatencyMs ?? 1}ms • Redis: ${healthReady?.redis || 'connected'}`,
-      rateLimit: 'Live Prisma connection pool verified',
+      status: healthReady?.database === 'connected' ? 'CONNECTED' : healthReady ? 'DISCONNECTED' : 'CHECKING',
+      tier: healthReady?.status === 'ready' ? 'HEALTHY' : 'DEGRADED',
+      details: `PostgreSQL 16 • Latency: ${healthReady?.databaseLatencyMs ?? '—'}ms • Redis: ${healthReady?.redis || 'checking'}`,
+      rateLimit: healthReady?.database === 'connected' ? 'Live Prisma connection pool verified' : 'Check DATABASE_URL and PostgreSQL service',
+      healthy: healthReady?.status === 'ready',
       color: 'text-blue-600',
     },
     {
       name: 'Pinterest API v5',
       type: 'Social Publishing & Analytics',
-      status: pinterestStatus?.connected ? 'CONNECTED' : 'STANDBY',
+      status: pinterestStatus?.connected ? 'CONNECTED' : 'NOT_CONFIGURED',
       tier: pinterestStatus?.accessTier || 'AWAITING_OAUTH',
       details: pinterestStatus?.connected
-        ? `Connected as @${pinterestStatus.account?.username} • Rate limit: ${pinterestStatus.rateLimits?.callsRemaining}/1000`
-        : 'Connect via Pinterest & Boards or use CSV/Dry-Run export pack.',
-      rateLimit: '1000 requests/hour token bucket',
+        ? 'Account status ' + (pinterestStatus.account?.connectionState ?? 'unknown')
+        : 'Connect via Pinterest & Boards or use 8-column CSV / Verified Site RSS.',
+      rateLimit: pinterestStatus?.rateLimits?.callsRemaining == null ? 'No active rate-limit window' : String(pinterestStatus.rateLimits.callsRemaining) + ' remaining',
+      healthy: Boolean(pinterestStatus?.connected),
       color: 'text-red-600',
     },
     {
       name: 'Google OAuth (GA4 & AdSense)',
       type: 'Downstream Traffic & Revenue Sync',
-      status: googleAccounts.length > 0 ? 'CONNECTED' : 'STANDBY',
+      status: googleAccounts.length > 0 ? 'CONNECTED' : 'NOT_CONFIGURED',
       tier: googleAccounts.length > 0 ? `${googleAccounts.length} ACCOUNT(S)` : 'AWAITING_OAUTH',
       details:
         googleAccounts.length > 0
           ? `Connected: ${googleAccounts.map((g) => g.email).join(', ')}`
           : 'Authorize read-only Google GA4 & AdSense access in Analytics & Revenue.',
       rateLimit: 'Official Analytics Data & AdSense v2 APIs',
+      healthy: googleAccounts.length > 0,
       color: 'text-amber-500',
     },
     {
       name: 'AI Content Generation Provider',
       type: 'Semantic Analysis & Concept Synthesis',
-      status: 'ACTIVE_DEFAULT',
-      tier: (systemSettings?.defaultTextProvider || 'gemini').toUpperCase(),
-      details: `Active provider: ${systemSettings?.defaultTextProvider || 'gemini'} • Image mode: ${systemSettings?.defaultImageSource || 'auto'}`,
+      status: Object.values(systemSettings?.aiProviders || {}).some((p) => p.configured) ? 'CONNECTED' : 'OFFLINE_FALLBACK',
+      tier: (systemSettings?.defaultTextProvider || 'auto').toUpperCase(),
+      details: `Active provider: ${systemSettings?.defaultTextProvider || 'auto'} • Image mode: ${systemSettings?.defaultImageSource || 'auto'}`,
       rateLimit: `Monthly budget cap: $${(systemSettings?.monthlyBudget ?? 50).toFixed(2)}`,
+      healthy: true,
       color: 'text-blue-500',
     },
     {
@@ -89,17 +96,19 @@ export default function IntegrationsPage() {
       type: 'Multi-Provider Portrait Photography',
       status: systemSettings?.parallelStockSearch ? 'PARALLEL_ACTIVE' : 'SEQUENTIAL',
       tier: (systemSettings?.preferredStockProvider || 'auto').toUpperCase(),
-      details: `Wikimedia & Curated Offline active • Configured keys: ${Object.values(systemSettings?.providers || {}).filter((p) => p.configured).length} providers`,
+      details: `Openverse/NASA/Wikimedia/Curated ready • API keys configured: ${Object.values(systemSettings?.providers || {}).filter((p) => p.configured).length}`,
       rateLimit: `Render concurrency: ${systemSettings?.maxConcurrentRenders ?? 3} threads`,
+      healthy: true,
       color: 'text-emerald-500',
     },
     {
       name: 'Local & Cloud Storage',
       type: '1000x1500 PNG Asset Storage',
-      status: (healthReady?.storage || 'ready').toUpperCase(),
+      status: (healthReady?.storage || 'checking').toUpperCase(),
       tier: 'LOCAL_PERSIST',
       details: 'Canonical uploads directory synced across API and BullMQ worker',
       rateLimit: 'Direct HTTP static delivery',
+      healthy: healthReady?.storage === 'ready',
       color: 'text-orange-500',
     },
   ];
@@ -175,9 +184,15 @@ export default function IntegrationsPage() {
             </div>
 
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-              <span className="text-emerald-600 font-semibold flex items-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5" /> Handshake OK
-              </span>
+              {item.healthy ? (
+                <span className="text-emerald-600 font-semibold flex items-center gap-1">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Ready
+                </span>
+              ) : (
+                <span className="text-amber-600 font-semibold flex items-center gap-1">
+                  <AlertTriangle className="h-3.5 w-3.5" /> Setup Required
+                </span>
+              )}
               <span className="text-[11px] text-slate-400 font-medium">{item.tier}</span>
             </div>
           </div>

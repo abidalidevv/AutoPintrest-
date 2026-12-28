@@ -28,7 +28,7 @@
 - **Frontend (`apps/web`):** Next.js 15 (App Router), React, Tailwind CSS, TanStack React Query, Recharts, Lucide Icons. Includes same-origin Next.js rewrites (`/api/:path*` and `/uploads/:path*`) to proxy seamlessly to the API server across `localhost` and LAN IPs.
 - **Backend API (`apps/api`):** NestJS 11 (`@nestjs/platform-express`), Swagger/OpenAPI (`/api/docs`), RFC 7807 `ProblemDetailsFilter`, global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`), prefix `/api/v1`.
 - **Background Worker (`apps/worker`):** Persistent BullMQ daemon running 3 queue consumers (`pin-generation`, `pin-publishing`, `analytics-sync`) + periodic orphan reconciler (`WorkerEngine`).
-- **Database (`packages/database`):** PostgreSQL 16 + Prisma ORM 6.x (35 models, 7 enums).
+- **Database (`packages/database`):** PostgreSQL 16 + Prisma ORM 6.x (38 models, 7 enums across 7 migrations).
 - **Queue / Coordination (`Redis`):** Redis 7/8 + BullMQ (also stores persistent emergency `PAUSE ALL` flag & live runtime settings).
 - **Shared Workspace Packages:**
   - `packages/config` — Zod-validated environment configuration + canonical monorepo root, `.env`, `uploads`, and Redis option resolvers.
@@ -45,7 +45,7 @@
 - **Enums:** `UserRole`, `PlatformType`, `ApprovalMode` (`MANUAL_REVIEW` Mode A, `QUALITY_GATED` Mode B, `FULL_WORKFLOW` Mode C Zero-Manual Autopilot), `AccessTier` (`NOT_CONNECTED` / `TRIAL_SANDBOX` / `STANDARD`), `PinStatus`, `BatchStatus`, `JobStatus`.
 - **Auth & Auditing:** `User`, `Session`, `AuditLog`.
 - **Content Ingestion:** `Website`, `WebsiteCredential`, `WebsiteSync`, `Article`, `ArticleVersion`, `Niche`, `Campaign`.
-- **Pinterest Integration:** `PinterestAccount`, `EncryptedToken` (AES-256-GCM), `Board`, `BoardMapping`.
+- **Pinterest Integration & External Delivery:** `PinterestAccount`, `PinterestOAuthState`, `EncryptedToken` (AES-256-GCM), `Board`, `BoardMapping`, `SiteFeed`, `ExternalDelivery`.
 - **AI & Rendering:** `ArticleAnalysis`, `PinConcept`, `PinCreative`, `GenerationBatch`, `MediaAsset`, `QualityCheck`.
 - **Scheduling & Dispatch:** `Pin`, `ScheduledJob`, `JobAttempt`, `PublishLog`.
 - **Analytics & Automation:** `GoogleAccount`, `EncryptedGoogleToken`, `PinterestAnalyticsDaily`, `WebsiteAnalyticsDaily`, `PageAnalyticsDaily`, `AdSenseReport`, `PinAttributionDaily`, `CostRecord`, `AutomationRule`, `AutomationRun`, `ApiHealthEvent`.
@@ -54,7 +54,7 @@
 
 ## 4. Complete Web Dashboard Routes (`apps/web/src/app` — 16 Screens)
 
-1. `/login` — Argon2id owner sign-in + temporary **1-click `Direct Login (1-Click Enter)`** button for fast local testing.
+1. `/login` — Argon2id owner sign-in (single-owner session access; first-run password is generated uniquely per machine in standalone mode or set via `INITIAL_ADMIN_PASSWORD`).
 2. `/` — Overview Dashboard (KPI cards, active campaigns, platform health & safety, recent creatives).
 3. `/websites` — Website Manager (`Add Website` with 1-click **Auto-Detect**, `Bulk Import (Up to 100)` domains, `Import URL`, `Sync` with XML Sitemap fallback, plus **`UrlStatusPill`** dot probing URLs via `POST /websites/probe-url`).
 4. `/articles` — Article Library with search, website filter, extracted headings/word counts, and `Analyze`.

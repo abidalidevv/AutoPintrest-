@@ -136,15 +136,12 @@ export class AutomationController {
 
     const startTime = Date.now();
     const cfg = (rule.conditionsJson as Record<string, any>) || {};
-    const actionsCfg = (rule.actionsJson as Record<string, any>) || {};
     const minScore = typeof cfg.minQualityScore === 'number' ? cfg.minQualityScore : rule.campaign.qualityThreshold || 80;
     let affectedCount = 0;
 
     if (rule.triggerEvent === 'QUALITY_GATE_PROMOTION' || rule.triggerEvent === 'AUTO_APPROVE_THRESHOLD') {
-      const targetStatus =
-        actionsCfg.targetStatus === 'APPROVED' && rule.campaign.approvalMode !== 'MANUAL_REVIEW'
-          ? PinStatus.APPROVED
-          : PinStatus.REVIEWED;
+      // Legacy rules may nominate a draft for review, never authorize delivery.
+      const targetStatus = PinStatus.REVIEWED;
 
       const promoted = await this.prisma.pinCreative.updateMany({
         where: {

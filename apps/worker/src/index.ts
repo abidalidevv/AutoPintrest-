@@ -1,4 +1,4 @@
-import '@pinpilot/config';
+import { assertRuntimeSecrets } from '@pinpilot/config';
 import { WorkerEngine } from './worker-engine.js';
 import { GenerationProcessor } from './generation-processor.js';
 import { PublishingProcessor } from './publishing-processor.js';
@@ -9,13 +9,14 @@ export * from './publishing-processor.js';
 export * from './analytics-processor.js';
 
 async function startWorker() {
+  assertRuntimeSecrets();
   console.log('========================================================');
   console.log('  PinPilot AI — Background Worker Process Initialized   ');
   console.log('========================================================');
 
   const engine = new WorkerEngine({
     pollIntervalMs: 5000,
-    reconcileIntervalMs: 180000,
+    reconcileIntervalMs: 30000,
     dryRunMode: process.env.PINTEREST_DRY_RUN !== 'false',
   });
 

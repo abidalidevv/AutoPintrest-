@@ -21,7 +21,7 @@ export class DatabaseBackupService {
   }
 
   /**
-   * Generates a timestamped JSON/SQL snapshot backup with SHA-256 integrity checksum.
+   * Creates a legacy JSON export only. For database recovery use scripts/recovery.mjs.
    */
   createBackup(payload: Record<string, any[]>): { filePath: string; metadata: BackupMetadata } {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -51,9 +51,9 @@ export class DatabaseBackupService {
   }
 
   /**
-   * Restores database tables from a verified backup file, validating SHA-256 integrity first.
+   * Validates an export without changing a database.
    */
-  restoreBackup(filePath: string): { success: boolean; tablesRestored: number; recordsRestored: number } {
+  verifyExport(filePath: string) {
     if (!existsSync(filePath)) {
       throw new Error(`Backup file not found at: ${filePath}`);
     }
@@ -70,23 +70,19 @@ export class DatabaseBackupService {
       );
     }
 
-    return {
-      success: true,
-      tablesRestored: parsed.metadata.tables.length,
-      recordsRestored: parsed.metadata.recordCount,
-    };
+    const tables = Object.keys(parsed.data);
+    const records = Object.values(parsed.data).reduce<number>((sum, rows) => {
+      if (!Array.isArray(rows)) throw new Error('Invalid export rows');
+      return sum + rows.length;
+    }, 0);
+    if (JSON.stringify(tables) !== JSON.stringify(parsed.metadata.tables) || records !== parsed.metadata.recordCount) {
+      throw new Error('Export metadata mismatch');
+    }
+    return { valid: true, tables: tables.length, records };
   }
 }
 
-// CLI execution helper
-if (process.argv[1]?.endsWith('backup-restore.ts') || process.argv[1]?.endsWith('backup-restore.js')) {
-  console.log('[Backup Service] Initializing manual backup run...');
-  const service = new DatabaseBackupService();
-  const sampleData = {
-    users: [{ id: 'usr_1', email: 'owner@pinpilot.local', role: 'OWNER' }],
-    websites: [{ id: 'web_1', domain: 'deliciouseats.com', name: 'Delicious Eats' }],
-  };
-  const result = service.createBackup(sampleData);
-  console.log(`[Backup Service] Backup created: ${result.filePath}`);
-  console.log(`[Backup Service] SHA-256: ${result.metadata.checksumSha256}`);
+if (/backup-restore\.(ts|js)$/.test(process.argv[1] ?? '')) {
+  console.error('Use node scripts/recovery.mjs for PostgreSQL and media recovery.');
+  process.exitCode = 1;
 }

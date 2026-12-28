@@ -7,6 +7,39 @@ interface UrlStatusPillProps {
   url: string;
 }
 
+const PROBE_CACHE_TTL_MS = 5 * 60_000;
+const probeResultCache = new Map<string, { result: ProbeUrlResult; expiresAt: number }>();
+const probeInFlight = new Map<string, Promise<ProbeUrlResult>>();
+
+async function probeUrlCached(url: string, forceRefresh = false): Promise<ProbeUrlResult> {
+  const now = Date.now();
+  if (!forceRefresh) {
+    const cached = probeResultCache.get(url);
+    if (cached && cached.expiresAt > now) {
+      return cached.result;
+    }
+  }
+  const existing = probeInFlight.get(url);
+  if (existing && !forceRefresh) {
+    return existing;
+  }
+  const request = websitesApi
+    .probeUrl(url)
+    .then((res) => {
+      if (probeResultCache.size > 500) {
+        const oldest = probeResultCache.keys().next().value;
+        if (oldest) probeResultCache.delete(oldest);
+      }
+      probeResultCache.set(url, { result: res, expiresAt: Date.now() + PROBE_CACHE_TTL_MS });
+      return res;
+    })
+    .finally(() => {
+      probeInFlight.delete(url);
+    });
+  probeInFlight.set(url, request);
+  return request;
+}
+
 /**
  * Compact, layout-safe live URL status dot & micro pill (Green = OK, Amber = Checking/Warning, Red = Failed).
  */
@@ -44,10 +77,17 @@ export function UrlStatusPill({ url }: UrlStatusPillProps) {
     }
 
     let cancelled = false;
+    const cached = nonce === 0 ? probeResultCache.get(trimmed) : undefined;
+    if (cached && cached.expiresAt > Date.now()) {
+      setResult(cached.result);
+      setChecking(false);
+      return;
+    }
+
     setChecking(true);
     const timer = setTimeout(async () => {
       try {
-        const res = await websitesApi.probeUrl(trimmed);
+        const res = await probeUrlCached(trimmed, nonce > 0);
         if (!cancelled) setResult(res);
       } catch (err: any) {
         if (!cancelled) {

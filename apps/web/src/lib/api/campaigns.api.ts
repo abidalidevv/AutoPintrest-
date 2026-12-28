@@ -12,7 +12,8 @@ export interface Campaign {
   dailyPinBudget: number;
   approvalMode: ApprovalMode;
   isActive: boolean;
-  pinIntervalHours: number;
+  pinIntervalHours: number | null;
+  timeZone: string;
   maxPinsPerArticle: number;
   topicBrief?: string | null;
   targetKeywords?: string[];
@@ -55,6 +56,7 @@ export interface CreateCampaignInput {
   dailyPinBudget?: number;
   approvalMode?: ApprovalMode;
   isActive?: boolean;
+  timeZone?: string;
   pinIntervalHours?: number;
   maxPinsPerArticle?: number;
   topicBrief?: string;
@@ -108,6 +110,7 @@ export interface UpdateCampaignInput {
   dailyPinBudget?: number;
   approvalMode?: ApprovalMode;
   isActive?: boolean;
+  timeZone?: string;
   pinIntervalHours?: number;
   maxPinsPerArticle?: number;
   websiteId?: string;

@@ -23,6 +23,7 @@ import {
   useImportUrl,
 } from '@/hooks';
 import { websitesApi } from '@/lib/api/websites.api';
+import { publishingApi } from '@/lib/api/publishing.api';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 import { UrlStatusPill } from '@/components/UrlStatusPill';
 
@@ -57,6 +58,20 @@ export default function WebsitesPage() {
   const [bulkUrlsText, setBulkUrlsText] = useState('');
   const [isBulkImporting, setIsBulkImporting] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [feedModalSite, setFeedModalSite] = useState<{ id: string; name: string } | null>(null);
+  const [feedSetupData, setFeedSetupData] = useState<{
+    origin: string;
+    challenge: string;
+    enabled: boolean;
+    boardName?: string | null;
+    feedUrl?: string | null;
+    metaTag: string;
+    wellKnownPath: string;
+  } | null>(null);
+  const [feedBoardName, setFeedBoardName] = useState('');
+  const [feedClaimed, setFeedClaimed] = useState(false);
+  const [feedBusy, setFeedBusy] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
 
   const websites = websitesRes?.data ?? [];
 
@@ -178,6 +193,67 @@ export default function WebsitesPage() {
       setBulkError(err?.message || 'Bulk import failed.');
     } finally {
       setIsBulkImporting(false);
+    }
+  };
+
+  const handleOpenFeedModal = async (siteId: string, siteName: string) => {
+    setFeedModalSite({ id: siteId, name: siteName });
+    setFeedSetupData(null);
+    setFeedError(null);
+    setFeedBusy(true);
+    try {
+      const setup = await publishingApi.setupSiteFeed(siteId);
+      setFeedSetupData(setup);
+      setFeedBoardName(setup.boardName || '');
+      setFeedClaimed(Boolean(setup.enabled));
+    } catch (err: any) {
+      setFeedError(err?.message || 'Failed to load site RSS feed setup.');
+    } finally {
+      setFeedBusy(false);
+    }
+  };
+
+  const handleEnableSiteFeed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!feedModalSite) return;
+    setFeedBusy(true);
+    setFeedError(null);
+    try {
+      const res = await publishingApi.enableSiteFeed({
+        websiteId: feedModalSite.id,
+        boardName: feedBoardName.trim(),
+        claimed: feedClaimed,
+      });
+      setFeedSetupData((prev) =>
+        prev
+          ? {
+              ...prev,
+              enabled: res.enabled,
+              boardName: res.boardName,
+              feedUrl: res.feedUrl,
+            }
+          : prev,
+      );
+      setFeedbackMessage(`Site RSS feed enabled for ${feedModalSite.name}!`);
+    } catch (err: any) {
+      setFeedError(err?.message || 'Failed to enable site RSS feed.');
+    } finally {
+      setFeedBusy(false);
+    }
+  };
+
+  const handleDisableSiteFeed = async () => {
+    if (!feedModalSite) return;
+    setFeedBusy(true);
+    setFeedError(null);
+    try {
+      await publishingApi.disableSiteFeed(feedModalSite.id);
+      setFeedSetupData((prev) => (prev ? { ...prev, enabled: false, feedUrl: null, boardName: null } : prev));
+      setFeedbackMessage(`Site RSS feed disabled for ${feedModalSite.name}.`);
+    } catch (err: any) {
+      setFeedError(err?.message || 'Failed to disable site RSS feed.');
+    } finally {
+      setFeedBusy(false);
     }
   };
 
@@ -349,6 +425,12 @@ export default function WebsitesPage() {
                 </button>
 
                 <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleOpenFeedModal(site.id, site.name)}
+                    className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300 cursor-pointer"
+                  >
+                    RSS Feed
+                  </button>
                   <button
                     onClick={() => {
                       setSelectedSiteId(site.id);
@@ -631,6 +713,102 @@ export default function WebsitesPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Site-Specific Pinterest RSS Feed Setup Modal */}
+      {feedModalSite && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                Pinterest Site RSS Feed — {feedModalSite.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setFeedModalSite(null)}
+                className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              RSS auto-publish feeds are disabled by default until you verify domain proof and bind one claimed board.
+            </p>
+            {feedError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs dark:bg-rose-950/40 dark:border-rose-900 dark:text-rose-400">
+                {feedError}
+              </div>
+            )}
+            {feedSetupData && (
+              <form onSubmit={handleEnableSiteFeed} className="space-y-3 text-xs">
+                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <div>
+                    <strong>Origin:</strong> <code>{feedSetupData.origin}</code>
+                  </div>
+                  <div>
+                    <strong>Domain Proof Token:</strong> <code>{feedSetupData.challenge}</code>
+                  </div>
+                  <div>
+                    <strong>Meta Tag or {feedSetupData.wellKnownPath}:</strong>
+                    <code className="block mt-1 p-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 break-all">
+                      {feedSetupData.metaTag}
+                    </code>
+                  </div>
+                  {feedSetupData.enabled && feedSetupData.feedUrl && (
+                    <div className="pt-1 text-emerald-700 dark:text-emerald-300">
+                      <strong>Active Feed URL:</strong>
+                      <code className="block mt-1 p-1.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 break-all">
+                        {feedSetupData.feedUrl}
+                      </code>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1">Pinterest Target Board Name</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Garden Ideas & Plant Care"
+                    value={feedBoardName}
+                    onChange={(e) => setFeedBoardName(e.target.value)}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-800 dark:bg-slate-950 outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={feedClaimed}
+                    onChange={(e) => setFeedClaimed(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>I have claimed this domain inside Pinterest Business Settings.</span>
+                </label>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  {feedSetupData.enabled && (
+                    <button
+                      type="button"
+                      onClick={handleDisableSiteFeed}
+                      disabled={feedBusy}
+                      className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 font-semibold cursor-pointer"
+                    >
+                      Disable Feed
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={feedBusy}
+                    className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {feedBusy ? 'Verifying...' : 'Verify Proof & Enable RSS'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

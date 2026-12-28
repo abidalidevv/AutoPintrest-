@@ -17,6 +17,10 @@ export interface PinterestAccount {
   avatarUrl: string | null;
   accessTier: string;
   grantedScopes?: string[];
+  lastBoardSyncAt?: string | null;
+  boardsStale?: boolean;
+  connectionState?: string;
+  expiresAt?: string | null;
   lastPublishAt?: string | null;
   lastApiCheckAt?: string | null;
   boards?: PinterestBoard[];
@@ -34,9 +38,9 @@ export interface PinterestStatusResponse {
   accounts?: PinterestAccount[];
   boards?: PinterestBoard[];
   rateLimits?: {
-    callsRemaining: number;
-    quotaTotal: number;
-    resetInSeconds: number;
+    callsRemaining: number | null;
+    quotaTotal: number | null;
+    resetInSeconds: number | null;
   };
   circuitBreakerStatus?: string;
   message?: string;
@@ -94,6 +98,11 @@ export const pinterestApi = {
       boards: PinterestBoard[];
     }>('/integrations/pinterest/sync-boards');
   },
+
+  disconnectPreview: (id: string) =>
+    http.get<{ boards: number; pins: number; pendingJobs: number; isActive: boolean }>(
+      '/integrations/pinterest/accounts/' + encodeURIComponent(id) + '/disconnect-preview',
+    ),
 
   disconnect: async (accountId: string): Promise<{ success: boolean; message: string }> => {
     return http.delete<{ success: boolean; message: string }>(`/integrations/pinterest/accounts/${accountId}`);

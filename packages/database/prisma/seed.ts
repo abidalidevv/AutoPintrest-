@@ -25,7 +25,12 @@ export async function main() {
   console.log('🌱 Starting database seed for PinPilot AI...');
 
   // 1. Initial Admin / Account Owner User
-  const adminEmail = process.env.ADMIN_EMAIL || 'admin@pinpilot.ai';
+  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase() || 'admin@pinpilot.ai';
+  // Only bootstrap a new installation. Never recreate or replace existing owners.
+  if (process.env.NODE_ENV !== 'test' && await prisma.user.count() > 0) {
+    console.log('Existing installation preserved.');
+    return;
+  }
   const existingAdmin = await prisma.user.findUnique({
     where: { email: adminEmail },
   });
@@ -37,7 +42,10 @@ export async function main() {
       : existingAdmin;
     console.log(`ℹ️  Admin user (${adminEmail}) already exists. Preserving existing record & credentials.`);
   } else {
-    const rawPassword = process.env.INITIAL_ADMIN_PASSWORD || 'PinPilotAdmin2026!';
+    const rawPassword = process.env.INITIAL_ADMIN_PASSWORD;
+    if (!rawPassword || rawPassword.length < 16) {
+      throw new Error('Supply a unique INITIAL_ADMIN_PASSWORD of at least 16 characters for first setup.');
+    }
     const passwordHash = await argon2.hash(rawPassword, {
       type: argon2.argon2id,
       memoryCost: 65536,
@@ -57,42 +65,10 @@ export async function main() {
     console.log(`✅ Created initial admin user: ${adminEmail} (Role: OWNER, Argon2id encrypted)`);
   }
 
-  // 1b. Also ensure default operator account owner@pinpilot.local exists (OwnerSecret2026!)
-  const ownerEmail = 'owner@pinpilot.local';
-  const existingOwner = await prisma.user.findUnique({ where: { email: ownerEmail } });
-  let ownerUser;
-  if (existingOwner) {
-    ownerUser = existingOwner.fullName === 'Alex Vance (Site Owner)'
-      ? await prisma.user.update({ where: { id: existingOwner.id }, data: { fullName: 'Abid Ali' } })
-      : existingOwner;
-  } else {
-    const ownerHash = await argon2.hash('OwnerSecret2026!', {
-      type: argon2.argon2id,
-      memoryCost: 65536,
-      timeCost: 3,
-      parallelism: 4,
-    });
-    ownerUser = await prisma.user.upsert({
-      where: { id: 'usr_demo_owner_001' },
-      create: {
-        id: 'usr_demo_owner_001',
-        email: ownerEmail,
-        passwordHash: ownerHash,
-        fullName: 'Abid Ali',
-        role: UserRole.OWNER,
-        isActive: true,
-      },
-      update: {
-        email: ownerEmail,
-        passwordHash: ownerHash,
-        fullName: 'Abid Ali',
-        isActive: true,
-      },
-    });
-    console.log(`✅ Seeded owner user: ${ownerEmail} (Role: OWNER)`);
-  }
-
-  // Seed starter workspace data for owner@pinpilot.local if empty (so login dashboard isn't blank)
+  // Demo content is limited to test fixtures.
+  if (process.env.NODE_ENV !== 'test') return;
+  const ownerEmail = adminEmail;
+  const ownerUser = adminUser;
   const ownerWebsites = await prisma.website.count({ where: { userId: ownerUser.id } });
   if (ownerWebsites === 0) {
     const starterSite = await prisma.website.upsert({

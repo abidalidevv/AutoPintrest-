@@ -10,6 +10,7 @@ export interface CreativeCostData {
 }
 
 export interface AttributionLedgerEntry {
+  pinId?: string;
   creativeId: string;
   articleId?: string;
   destinationUrl: string;
@@ -40,6 +41,7 @@ export interface AttributionLedgerEntry {
   totalCostUsd: number;
   estimatedNetProfitUsd: number;
   netUnitMarginPercent: number;
+  roiPercent: number;
   estimatedRpmUsd: number;
 }
 
@@ -54,6 +56,7 @@ export interface AttributionLedgerSummary {
   totalOperatingCostsUsd: number;
   totalEstimatedNetProfitUsd: number;
   overallNetMarginPercent: number;
+  overallRoiPercent: number;
   revenueLabel: 'ESTIMATED ATTRIBUTION' | 'ESTIMATED ALLOCATION';
   attributionMethod: 'PAGEVIEWS' | 'SESSIONS_ALL_TRAFFIC' | 'FALLBACK_PINTEREST_SESSIONS';
   totalSiteTrafficBasis: number;
@@ -116,12 +119,36 @@ export class AttributionLedger {
       attributionMethod = 'FALLBACK_PINTEREST_SESSIONS';
     }
 
-    // Map helpers
+    // Map helpers — accumulate across rows (never overwrite earlier rows) and support placement (pinId) matching
+    const ga4ByPin = new Map<string, GA4ReportRow>();
     const ga4ByCreative = new Map<string, GA4ReportRow>();
-    for (const row of ga4Data) {
-      if (row.creativeId) {
-        ga4ByCreative.set(row.creativeId, row);
+    const accumulateRow = (map: Map<string, GA4ReportRow>, key: string, row: GA4ReportRow) => {
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, { ...row });
+      } else {
+        const totalSessions = prev.sessions + row.sessions;
+        map.set(key, {
+          ...prev,
+          sessions: totalSessions,
+          engagedSessions: prev.engagedSessions + row.engagedSessions,
+          pageviews: prev.pageviews + row.pageviews,
+          bounceRate:
+            totalSessions > 0
+              ? (prev.bounceRate * prev.sessions + row.bounceRate * row.sessions) / totalSessions
+              : prev.bounceRate,
+        });
       }
+    };
+    for (const row of ga4Data) {
+      if (row.pinId) accumulateRow(ga4ByPin, row.pinId, row);
+      if (row.creativeId) accumulateRow(ga4ByCreative, row.creativeId, row);
+    }
+
+    const creativePinCounts = new Map<string, number>();
+    for (const p of pinterestData) {
+      const cid = p.creativeId || p.pinId;
+      creativePinCounts.set(cid, (creativePinCounts.get(cid) || 0) + 1);
     }
 
     const costsByCreative = new Map<string, CreativeCostData>();
@@ -141,12 +168,25 @@ export class AttributionLedger {
 
     for (const pin of pinterestData) {
       const creativeId = pin.creativeId || pin.pinId;
-      const ga4 = ga4ByCreative.get(creativeId);
+      const pinMatchedGa4 = ga4ByPin.get(pin.pinId);
+      const creativeMatchedGa4 = !pinMatchedGa4 ? ga4ByCreative.get(creativeId) : undefined;
+      const siblingPlacements = creativePinCounts.get(creativeId) || 1;
+      const ga4 = pinMatchedGa4
+        ? pinMatchedGa4
+        : creativeMatchedGa4 && siblingPlacements > 1
+          ? {
+              ...creativeMatchedGa4,
+              sessions: Math.round(creativeMatchedGa4.sessions / siblingPlacements),
+              engagedSessions: Math.round(creativeMatchedGa4.engagedSessions / siblingPlacements),
+              pageviews: Math.round(creativeMatchedGa4.pageviews / siblingPlacements),
+            }
+          : creativeMatchedGa4;
+
       const cost = costsByCreative.get(creativeId) || {
         creativeId,
-        aiTextCostUsd: 0.005,
-        aiVisionCostUsd: 0.04,
-        hostingCostShareUsd: 0.002,
+        aiTextCostUsd: 0,
+        aiVisionCostUsd: 0,
+        hostingCostShareUsd: 0,
       };
 
       const creativeGa4Sessions = ga4?.sessions || 0;
@@ -181,7 +221,12 @@ export class AttributionLedger {
       const totalCost = Number((aiComputeCost + hostingCost).toFixed(4));
       const netProfit = Number((estimatedAllocatedRevenue - totalCost).toFixed(4));
 
+      // Profit Margin = profit / revenue; ROI = profit / cost
       const marginPercent =
+        estimatedAllocatedRevenue > 0
+          ? Number(((netProfit / estimatedAllocatedRevenue) * 100).toFixed(2))
+          : 0;
+      const roiPercent =
         totalCost > 0
           ? Number(((netProfit / totalCost) * 100).toFixed(2))
           : 0;
@@ -192,6 +237,7 @@ export class AttributionLedger {
           : 0;
 
       const entry: AttributionLedgerEntry = {
+        pinId: pin.pinId,
         creativeId,
         destinationUrl: ga4?.landingPage || 'unknown',
         // Upstream Pinterest metrics
@@ -216,6 +262,7 @@ export class AttributionLedger {
         totalCostUsd: totalCost,
         estimatedNetProfitUsd: netProfit,
         netUnitMarginPercent: marginPercent,
+        roiPercent,
         estimatedRpmUsd: estimatedRpm,
       };
 
@@ -249,6 +296,10 @@ export class AttributionLedger {
     }
 
     const overallMargin =
+      sumAllocatedRevenue > 0
+        ? Number(((sumNetProfit / sumAllocatedRevenue) * 100).toFixed(2))
+        : 0;
+    const overallRoi =
       sumOperatingCosts > 0
         ? Number(((sumNetProfit / sumOperatingCosts) * 100).toFixed(2))
         : 0;
@@ -264,6 +315,7 @@ export class AttributionLedger {
       totalOperatingCostsUsd: Number(sumOperatingCosts.toFixed(4)),
       totalEstimatedNetProfitUsd: Number(sumNetProfit.toFixed(4)),
       overallNetMarginPercent: overallMargin,
+      overallRoiPercent: overallRoi,
       revenueLabel: displayRevenueLabel,
       attributionMethod,
       totalSiteTrafficBasis,

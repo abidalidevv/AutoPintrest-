@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { UserRole } from '../packages/database/src/index.js';
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 import { EncryptionService } from '../packages/shared/src/crypto.js';
 import { AuthService } from '../apps/api/src/services/auth.service.js';
 import { WebsitesService } from '../apps/api/src/services/websites.service.js';
@@ -49,30 +51,44 @@ describe('Milestone M2: Authentication, Token Encryption & Ownership Isolation',
     });
   });
 
+  const ownerEmail = randomUUID() + '@fixture.invalid';
+  const ownerPassword = randomUUID();
+  beforeAll(async () => {
+    const db = new PrismaService();
+    await new AuthService(db).registerUser(ownerEmail, ownerPassword, 'Fixture', UserRole.OWNER);
+    await db.$disconnect();
+  });
+  afterAll(async () => {
+    await prisma.user.deleteMany({ where: { email: ownerEmail } });
+  });
+
   describe('Argon2id Owner Authentication & Sessions', () => {
     it('authenticates valid owner and issues 256-bit session token', async () => {
-      const result = await authService.login('owner@pinpilot.local', 'OwnerSecret2026!');
+      const result = await authService.login(ownerEmail, ownerPassword);
       expect(result.token).toBeDefined();
       expect(result.token.length).toBe(64); // 32 bytes in hex
-      expect(result.user.email).toBe('owner@pinpilot.local');
+      expect(result.user.email).toBe(ownerEmail);
 
       // Validate session
-      const session = authService.validateSession(result.token);
+      const session = await authService.validateSession(result.token);
       expect(session.userId).toBe(result.user.id);
       expect(session.role).toBe('OWNER');
     });
 
     it('rejects invalid password credentials', async () => {
-      await expect(authService.login('owner@pinpilot.local', 'WrongPass')).rejects.toThrow(
+      await expect(authService.login(ownerEmail, 'WrongPass')).rejects.toThrow(
         'Invalid email or password credentials',
       );
     });
 
     it('revokes session on logout', async () => {
-      const { token } = await authService.login('owner@pinpilot.local', 'OwnerSecret2026!');
-      authService.revokeSession(token);
+      const { token } = await authService.login(ownerEmail, ownerPassword);
+      const other = new AuthService(prisma);
+      expect((await other.validateSessionAsync(token)).role).toBe('OWNER');
+      await authService.revokeSession(token);
+      await expect(other.validateSessionAsync(token)).rejects.toThrow(/invalidated/i);
 
-      expect(() => authService.validateSession(token)).toThrow('Session expired or invalidated');
+      await expect(authService.validateSession(token)).rejects.toThrow('Session expired or invalidated');
     });
   });
 
@@ -129,7 +145,7 @@ describe('Milestone M2: Authentication, Token Encryption & Ownership Isolation',
 
       // User B cannot access or pause
       await expect(campaignsService.findById(campA.id, userB)).rejects.toThrow(ForbiddenException);
-      await expect(campaignsService.togglePause(campA.id, userB)).rejects.toThrow(ForbiddenException);
+      await expect(campaignsService.setActive(campA.id, userB, false)).rejects.toThrow(ForbiddenException);
     });
   });
 

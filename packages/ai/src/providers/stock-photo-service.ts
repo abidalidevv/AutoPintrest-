@@ -151,7 +151,7 @@ export class StockPhotoService implements ImageAIProvider {
    */
   async searchPortraitPhotos(
     query: string,
-    options?: { perPage?: number; provider?: StockPhotoSource | 'auto'; skipCache?: boolean; fallbackHint?: string }
+    options?: { perPage?: number; page?: number; provider?: StockPhotoSource | 'auto'; skipCache?: boolean; fallbackHint?: string }
   ): Promise<StockPhoto[]> {
     this.totalQueries++;
     const q = query.trim().toLowerCase();
@@ -159,7 +159,8 @@ export class StockPhotoService implements ImageAIProvider {
 
     const targetProvider = options?.provider || this.preferredProvider;
     const perPage = options?.perPage || 15;
-    const cacheKey = `${targetProvider}:${q}`;
+    const page = Math.max(options?.page || 1, 1);
+    const cacheKey = `${targetProvider}:${page}:${q}`;
 
     // 1. Check in-memory LRU Cache
     if (!options?.skipCache) {
@@ -177,7 +178,7 @@ export class StockPhotoService implements ImageAIProvider {
     if (targetProvider !== 'auto') {
       const adapter = this.adapters.get(targetProvider);
       if (adapter && adapter.isConfigured) {
-        photos = await adapter.search({ query, perPage });
+        photos = await adapter.search({ query, perPage, page });
       }
     }
 
@@ -199,7 +200,7 @@ export class StockPhotoService implements ImageAIProvider {
 
         if (activeAdapters.length > 0) {
           const promises = activeAdapters.map((a) =>
-            a.search({ query, perPage: Math.ceil(perPage / activeAdapters.length) + 2 })
+            a.search({ query, perPage: Math.ceil(perPage / activeAdapters.length) + 2, page })
           );
           const settled = await Promise.allSettled(promises);
           const collected: StockPhoto[] = [];
@@ -223,7 +224,7 @@ export class StockPhotoService implements ImageAIProvider {
         const chain = [this.pexels, this.unsplash, this.pixabay, this.wikimedia, this.flickr, this.freepik];
         for (const adapter of chain) {
           if (adapter.isConfigured) {
-            photos = await adapter.search({ query, perPage });
+            photos = await adapter.search({ query, perPage, page });
             if (photos.length > 0) break;
           }
         }
@@ -235,6 +236,7 @@ export class StockPhotoService implements ImageAIProvider {
       photos = await this.curated.search({
         query: `${query} ${options?.fallbackHint || ''}`.trim(),
         perPage,
+        page,
       });
     }
 
@@ -262,24 +264,30 @@ export class StockPhotoService implements ImageAIProvider {
     categoryHint?: string,
     usedUrlsSet?: Set<string>
   ): Promise<StockPhoto> {
-    const candidates = await this.searchPortraitPhotos(query, { perPage: 20, fallbackHint: categoryHint });
+    for (let page = 1; page <= 3; page++) {
+      const candidates = await this.searchPortraitPhotos(query, {
+        perPage: 20,
+        page,
+        fallbackHint: categoryHint,
+      });
 
-    if (candidates.length > 0) {
-      // Find the first candidate that hasn't been used yet in this batch
-      if (usedUrlsSet && usedUrlsSet.size > 0) {
-        const unused = candidates.find((c) => !usedUrlsSet.has(c.portraitUrl));
-        if (unused) {
-          usedUrlsSet.add(unused.portraitUrl);
-          this.triggerDownloadTracking(unused);
-          return unused;
+      if (candidates.length > 0) {
+        if (usedUrlsSet && usedUrlsSet.size > 0) {
+          const unused = candidates.find((c) => !usedUrlsSet.has(c.portraitUrl));
+          if (unused) {
+            usedUrlsSet.add(unused.portraitUrl);
+            this.triggerDownloadTracking(unused);
+            return unused;
+          }
+          if (page < 3) continue; // Try additional pages before repeating or falling back
         }
-      }
 
-      // If all have been used (e.g. batch size 50, but 20 photos returned), pick least recently used
-      const chosen = candidates[Math.floor(Math.random() * candidates.length)];
-      if (usedUrlsSet) usedUrlsSet.add(chosen.portraitUrl);
-      this.triggerDownloadTracking(chosen);
-      return chosen;
+        const chosen = candidates[Math.floor(Math.random() * candidates.length)];
+        if (usedUrlsSet) usedUrlsSet.add(chosen.portraitUrl);
+        this.triggerDownloadTracking(chosen);
+        return chosen;
+      }
+      break;
     }
 
     // Fallback to curated

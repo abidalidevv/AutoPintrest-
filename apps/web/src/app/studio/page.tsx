@@ -22,18 +22,21 @@ import {
   useNiches,
   useCreatives,
   useAnalyzeArticle,
+  useArticle,
   useGenerateBatch,
   useCampaignBatches,
   useApproveCreative,
 } from '@/hooks';
 import { resolveAssetUrl } from '@/lib/api-client';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
+import { decodeDisplayText } from '@/lib/text-utils';
 
 function StudioContent() {
   const searchParams = useSearchParams();
   const initialArticleId = searchParams?.get('articleId') || '';
 
-  const { data: articlesRes, isLoading: isArticlesLoading, error: articlesError, refetch: refetchArticles } = useArticles();
+  const { data: deepLinkedArticle } = useArticle(initialArticleId);
+  const { data: articlesRes, isLoading: isArticlesLoading, error: articlesError, refetch: refetchArticles } = useArticles({ limit: 100 });
   const { data: campaignsRes } = useCampaigns();
   const { data: nichesRes } = useNiches();
   const { data: creativesRes, refetch: refetchCreatives } = useCreatives();
@@ -43,13 +46,18 @@ function StudioContent() {
   const createCampaignMutation = useCreateCampaign();
   const approveMutation = useApproveCreative();
 
-  const articles = articlesRes?.data ?? [];
+  const articlesList = articlesRes?.data ?? [];
+  const articles =
+    deepLinkedArticle && !articlesList.some((a) => a.id === deepLinkedArticle.id)
+      ? [deepLinkedArticle, ...articlesList]
+      : articlesList;
   const campaigns = campaignsRes?.data ?? [];
   const niches = nichesRes?.data ?? [];
   const creatives = creativesRes?.data ?? [];
 
   const [selectedArticleId, setSelectedArticleId] = useState<string>('');
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
+  const articleInitializedRef = React.useRef(false);
   const [selectedProvider, setSelectedProvider] = useState<'auto' | 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai'>('auto');
   const [conceptCount, setConceptCount] = useState(5);
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
@@ -58,29 +66,32 @@ function StudioContent() {
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    if (articles.length > 0) {
-      if (initialArticleId && articles.some((a) => a.id === initialArticleId)) {
+    if (articleInitializedRef.current) return;
+    if (initialArticleId) {
+      if (articles.some((a) => a.id === initialArticleId)) {
         setSelectedArticleId(initialArticleId);
-      } else if (!selectedArticleId) {
-        setSelectedArticleId(articles[0].id);
+        articleInitializedRef.current = true;
       }
+      return;
+    }
+    if (articles.length > 0 && !selectedArticleId) {
+      setSelectedArticleId(articles[0].id);
+      articleInitializedRef.current = true;
     }
   }, [articles, initialArticleId, selectedArticleId]);
 
   const activeArticle = articles.find((a) => a.id === selectedArticleId) || articles[0];
+  const siteCampaigns = activeArticle
+    ? campaigns.filter((c) => c.websiteId === activeArticle.websiteId)
+    : campaigns;
 
   useEffect(() => {
-    if (campaigns.length > 0) {
-      const matching = activeArticle
-        ? campaigns.find((c) => c.websiteId === activeArticle.websiteId)
-        : undefined;
-      if (matching) {
-        setSelectedCampaignId(matching.id);
-      } else if (!selectedCampaignId) {
-        setSelectedCampaignId(campaigns[0].id);
-      }
+    if (!activeArticle) return;
+    const validForSite = siteCampaigns.some((c) => c.id === selectedCampaignId);
+    if (!validForSite) {
+      setSelectedCampaignId(siteCampaigns[0]?.id || '');
     }
-  }, [campaigns, activeArticle?.websiteId, selectedCampaignId]);
+  }, [activeArticle?.id, activeArticle?.websiteId, siteCampaigns, selectedCampaignId]);
 
   const { data: batchesRes } = useCampaignBatches(selectedCampaignId);
   const latestBatch = activeBatchId
@@ -93,8 +104,7 @@ function StudioContent() {
     }
   }, [latestBatch?.status, latestBatch?.generatedCount, refetchCreatives]);
 
-  const articleCreatives = creatives.filter((c) => c.articleId === selectedArticleId);
-  const displayCreatives = articleCreatives.length > 0 ? articleCreatives : creatives;
+  const displayCreatives = creatives.filter((c) => c.articleId === (activeArticle?.id || selectedArticleId));
   const activeCreative =
     displayCreatives.find((c) => c.id === selectedCreativeId) || displayCreatives[0];
 
@@ -246,7 +256,7 @@ function StudioContent() {
               >
                 {articles.map((art) => (
                   <option key={art.id} value={art.id}>
-                    {art.title}
+                    {decodeDisplayText(art.title)}
                   </option>
                 ))}
               </select>
@@ -257,7 +267,7 @@ function StudioContent() {
                     Article Context:
                   </span>
                   <p className="line-clamp-2">
-                    {activeArticle.excerpt || 'Article text ready for extraction and design.'}
+                    {decodeDisplayText(activeArticle.excerpt) || 'Article text ready for extraction and design.'}
                   </p>
                   <div className="pt-1 flex items-center justify-between text-[11px] text-slate-400">
                     <span>Website: {activeArticle.website?.name || 'Assigned Site'}</span>
@@ -294,10 +304,10 @@ function StudioContent() {
                   onChange={(e) => setSelectedCampaignId(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs font-medium text-slate-800 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-950 dark:text-white"
                 >
-                  {campaigns.length === 0 ? (
+                  {siteCampaigns.length === 0 ? (
                     <option value="">Auto-create Campaign for Article</option>
                   ) : (
-                    campaigns.map((camp) => (
+                    siteCampaigns.map((camp) => (
                       <option key={camp.id} value={camp.id}>
                         {camp.name}
                       </option>

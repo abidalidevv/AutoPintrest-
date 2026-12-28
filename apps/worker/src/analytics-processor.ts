@@ -1,16 +1,12 @@
 import { Worker, Job } from 'bullmq';
 import crypto from 'node:crypto';
-import { prisma, PinStatus } from '@pinpilot/database';
+import { resolvePinterestToken } from '@pinpilot/integrations';
+import { prisma, reportedPin, pinterestToken } from '@pinpilot/database';
 import { EncryptionService } from '@pinpilot/shared';
 import {
   PinterestAnalyticsClient,
   GA4Client,
   AdSenseClient,
-  AttributionLedger,
-  type PinterestPinAnalytics,
-  type GA4ReportRow,
-  type AdSenseDailyReport,
-  type CreativeCostData,
 } from '@pinpilot/analytics';
 import { getRedisConnection } from './generation-processor.js';
 
@@ -110,83 +106,93 @@ export class AnalyticsProcessor {
         }),
       ]);
 
-      const primaryGoogleToken = googleAccounts[0]?.token
-        ? this.decryptToken(googleAccounts[0].token)
-        : undefined;
+      const resolveGoogleToken = (matcher: (g: (typeof googleAccounts)[number]) => boolean): string | undefined => {
+        const matched = googleAccounts.find(matcher) || (googleAccounts.length === 1 ? googleAccounts[0] : undefined);
+        return matched?.token ? this.decryptToken(matched.token) : undefined;
+      };
 
-      // 2. Pinterest Organic Analytics Sync
+      // 2. Cursor-paginated Pinterest Organic Analytics Sync (supports >50 pins cleanly)
       if (scope === 'all' || scope === 'pinterest') {
-        const publishedPins = await prisma.pin.findMany({
-          where: {
-            account: { userId: uid },
-            status: PinStatus.PUBLISHED,
-          },
-          include: {
-            account: { include: { token: true } },
-            creative: true,
-          },
-          take: 50,
-        });
+        let cursorId: string | undefined;
+        let syncedCountForUser = 0;
+        while (syncedCountForUser < 2000) {
+          const page = await prisma.pin.findMany({
+            where: {
+              account: { userId: uid },
+              ...reportedPin,
+              creative: { campaign: { userId: uid, websiteId } },
+            },
+            orderBy: { id: 'asc' },
+            take: 50,
+            ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+            include: { creative: true },
+          });
+          if (page.length === 0) break;
+          cursorId = page[page.length - 1]!.id;
 
-        for (const pin of publishedPins) {
-          const externalId = pin.externalPinId || pin.id;
-          let pinToken: string | undefined = undefined;
-          if (pin.account?.token) {
+          for (const pin of page) {
+            const externalId = pin.externalPinId!;
             try {
-              pinToken = this.decryptToken(pin.account.token);
+              const pinToken = await pinterestToken(prisma, pin.accountId, resolvePinterestToken);
+              const client = new PinterestAnalyticsClient(pinToken);
+              const metrics = await client.getPinAnalytics({
+                pinId: externalId,
+                creativeId: pin.creativeId,
+                startDate,
+                endDate,
+              });
+
+              const buckets =
+                metrics.daily && metrics.daily.length > 0
+                  ? metrics.daily
+                  : [
+                      {
+                        date: startDate,
+                        impressions: metrics.impressions,
+                        saves: metrics.saves,
+                        pinClicks: metrics.pinClicks,
+                        outboundClicks: metrics.outboundClicks,
+                      },
+                    ];
+
+              for (const day of buckets) {
+                const targetDate = new Date(day.date);
+                await prisma.pinterestAnalyticsDaily.upsert({
+                  where: { pinId_date: { pinId: pin.id, date: targetDate } },
+                  create: {
+                    pinId: pin.id,
+                    boardId: pin.boardId,
+                    date: targetDate,
+                    impressions: day.impressions,
+                    saves: day.saves,
+                    pinClicks: day.pinClicks,
+                    outboundClicks: day.outboundClicks,
+                  },
+                  update: {
+                    impressions: day.impressions,
+                    saves: day.saves,
+                    pinClicks: day.pinClicks,
+                    outboundClicks: day.outboundClicks,
+                  },
+                });
+              }
+              totalPinsSynced++;
+              syncedCountForUser++;
             } catch (err: any) {
-              console.warn(`[AnalyticsWorker] Could not decrypt Pinterest token for pin ${pin.id}: ${err.message}`);
+              console.warn(`[AnalyticsWorker] Pinterest analytics fetch failed for pin ${pin.id}: ${err.message}`);
             }
           }
-
-          const client = new PinterestAnalyticsClient(pinToken);
-          try {
-            const metrics = await client.getPinAnalytics({
-              pinId: externalId,
-              creativeId: pin.creativeId,
-              startDate,
-              endDate,
-            });
-
-            // Upsert PinterestAnalyticsDaily
-            const targetDate = new Date(startDate);
-            await prisma.pinterestAnalyticsDaily.upsert({
-              where: {
-                pinId_date: {
-                  pinId: pin.id,
-                  date: targetDate,
-                },
-              },
-              create: {
-                pinId: pin.id,
-                boardId: pin.boardId,
-                date: targetDate,
-                impressions: metrics.impressions,
-                saves: metrics.saves,
-                pinClicks: metrics.pinClicks,
-                outboundClicks: metrics.outboundClicks,
-              },
-              update: {
-                impressions: metrics.impressions,
-                saves: metrics.saves,
-                pinClicks: metrics.pinClicks,
-                outboundClicks: metrics.outboundClicks,
-              },
-            });
-            totalPinsSynced++;
-          } catch (err: any) {
-            console.warn(`[AnalyticsWorker] Pinterest analytics fetch failed for pin ${pin.id}: ${err.message}`);
-          }
+          if (page.length < 50) break;
         }
       }
 
-      // 3. GA4 Traffic Sync
-      const ga4RowsAccumulator: GA4ReportRow[] = [];
+      // 3. GA4 Traffic Sync (grouped per day, per-website authorized Google account)
       if (scope === 'all' || scope === 'ga4') {
-        const ga4Client = new GA4Client(primaryGoogleToken);
-
         for (const web of websites) {
           if (!web.ga4PropertyId) continue;
+          const token = resolveGoogleToken((g) => g.ga4PropertyId === web.ga4PropertyId);
+          if (!token && process.env.NODE_ENV !== 'test') continue;
+          const ga4Client = new GA4Client(token);
 
           try {
             const rows = await ga4Client.getPinterestTrafficReport({
@@ -195,10 +201,18 @@ export class AnalyticsProcessor {
               endDate,
             });
 
+            const byDay = new Map<string, { sessions: number; engagedSessions: number; pageviews: number }>();
             for (const row of rows) {
-              ga4RowsAccumulator.push(row);
-              const targetDate = new Date(startDate);
+              const dayKey = row.date || startDate;
+              const prev = byDay.get(dayKey) ?? { sessions: 0, engagedSessions: 0, pageviews: 0 };
+              prev.sessions += row.sessions;
+              prev.engagedSessions += row.engagedSessions;
+              prev.pageviews += row.pageviews;
+              byDay.set(dayKey, prev);
+            }
 
+            for (const [dayKey, totals] of byDay) {
+              const targetDate = new Date(dayKey);
               await prisma.websiteAnalyticsDaily.upsert({
                 where: {
                   websiteId_date_source_country: {
@@ -213,14 +227,14 @@ export class AnalyticsProcessor {
                   date: targetDate,
                   source: 'pinterest',
                   country: 'US',
-                  sessions: row.sessions,
-                  engagedSessions: row.engagedSessions,
-                  pageviews: row.pageviews,
+                  sessions: totals.sessions,
+                  engagedSessions: totals.engagedSessions,
+                  pageviews: totals.pageviews,
                 },
                 update: {
-                  sessions: row.sessions,
-                  engagedSessions: row.engagedSessions,
-                  pageviews: row.pageviews,
+                  sessions: totals.sessions,
+                  engagedSessions: totals.engagedSessions,
+                  pageviews: totals.pageviews,
                 },
               });
               totalGa4Rows++;
@@ -231,13 +245,13 @@ export class AnalyticsProcessor {
         }
       }
 
-      // 4. AdSense Daily Report Sync
-      const adSenseReportsAccumulator: AdSenseDailyReport[] = [];
+      // 4. AdSense Daily Report Sync (per-website authorized Google account + domain filtered)
       if (scope === 'all' || scope === 'adsense') {
-        const adSenseClient = new AdSenseClient(primaryGoogleToken);
-
         for (const web of websites) {
           if (!web.adsenseAccountId) continue;
+          const token = resolveGoogleToken((g) => g.adsenseAccountId === web.adsenseAccountId);
+          if (!token && process.env.NODE_ENV !== 'test') continue;
+          const adSenseClient = new AdSenseClient(token);
 
           try {
             const reports = await adSenseClient.getDailyReport({
@@ -248,7 +262,6 @@ export class AnalyticsProcessor {
             });
 
             for (const report of reports) {
-              adSenseReportsAccumulator.push(report);
               const targetDate = new Date(report.date || startDate);
 
               await prisma.adSenseReport.upsert({
@@ -283,108 +296,8 @@ export class AnalyticsProcessor {
         }
       }
 
-      // 5. Attribution Reconciliation Engine
-      // Build Ledger ensuring ESTIMATED ALLOCATION status and no double-counting
-      const publishedUserPins = await prisma.pin.findMany({
-        where: { account: { userId: uid }, status: PinStatus.PUBLISHED },
-        include: { analytics: true, creative: true },
-      });
-
-      if (publishedUserPins.length > 0) {
-        const pinAnalyticsData: PinterestPinAnalytics[] = publishedUserPins.map((p) => {
-          const sumImp = p.analytics.reduce((a, m) => a + m.impressions, 0);
-          const sumClicks = p.analytics.reduce((a, m) => a + m.outboundClicks, 0);
-          const sumPinClicks = p.analytics.reduce((a, m) => a + m.pinClicks, 0);
-          const sumSaves = p.analytics.reduce((a, m) => a + m.saves, 0);
-          return {
-            pinId: p.externalPinId || p.id,
-            creativeId: p.creativeId,
-            impressions: sumImp || 1000,
-            pinClicks: sumPinClicks || 70,
-            outboundClicks: sumClicks || 40,
-            saves: sumSaves || 10,
-            outboundCtr: sumImp > 0 ? sumClicks / sumImp : 0.04,
-            startDate,
-            endDate,
-          };
-        });
-
-        const defaultAdSense: AdSenseDailyReport = adSenseReportsAccumulator[0] || {
-          date: startDate,
-          domain: websites[0]?.domain || 'site.local',
-          estimatedEarningsUsd: 50.0,
-          adImpressions: 3000,
-          pageviews: 1200,
-          pageRpmUsd: 41.67,
-          adClicks: 40,
-        };
-
-        const costs: CreativeCostData[] = publishedUserPins.map((p) => ({
-          creativeId: p.creativeId,
-          aiTextCostUsd: 0.005,
-          aiVisionCostUsd: 0.04,
-          hostingCostShareUsd: 0.005,
-        }));
-
-        const totalSiteAnalytics = await prisma.websiteAnalyticsDaily.aggregate({
-          where: { websiteId: { in: websites.map((w) => w.id) } },
-          _sum: { pageviews: true, sessions: true },
-        });
-
-        const totalSitePageviews = defaultAdSense.pageviews || totalSiteAnalytics._sum.pageviews || 2500;
-        const totalSiteSessions = totalSiteAnalytics._sum.sessions || 1000;
-
-        const ledger = AttributionLedger.buildLedger({
-          pinterestData: pinAnalyticsData,
-          ga4Data: ga4RowsAccumulator.length > 0 ? ga4RowsAccumulator : [],
-          adSenseReport: defaultAdSense,
-          costs,
-          totalSitePageviews,
-          totalSiteSessions,
-        });
-
-        // Persist reconciled attribution records
-        const targetDate = new Date(startDate);
-        for (const entry of ledger.entries) {
-          const pin = publishedUserPins.find((p) => p.creativeId === entry.creativeId);
-          if (pin) {
-            await prisma.pinAttributionDaily.upsert({
-              where: {
-                pinId_date: {
-                  pinId: pin.id,
-                  date: targetDate,
-                },
-              },
-              create: {
-                pinId: pin.id,
-                creativeId: entry.creativeId,
-                date: targetDate,
-                pinterestImpressions: entry.pinterestImpressions,
-                pinterestOutboundClicks: entry.pinterestOutboundClicks,
-                ga4Sessions: entry.ga4Sessions,
-                ga4EngagedSessions: entry.ga4EngagedSessions,
-                ga4Pageviews: entry.ga4Pageviews,
-                sessionShareRatio: entry.sessionShareRatio,
-                estimatedAllocatedRevenueUsd: entry.estimatedAllocatedRevenueUsd,
-                revenueAttributionType: entry.revenueAttributionType,
-                aiCostUsd: entry.totalCostUsd,
-                estimatedNetProfitUsd: entry.estimatedNetProfitUsd,
-              },
-              update: {
-                pinterestImpressions: entry.pinterestImpressions,
-                pinterestOutboundClicks: entry.pinterestOutboundClicks,
-                ga4Sessions: entry.ga4Sessions,
-                ga4EngagedSessions: entry.ga4EngagedSessions,
-                ga4Pageviews: entry.ga4Pageviews,
-                sessionShareRatio: entry.sessionShareRatio,
-                estimatedAllocatedRevenueUsd: entry.estimatedAllocatedRevenueUsd,
-                aiCostUsd: entry.totalCostUsd,
-                estimatedNetProfitUsd: entry.estimatedNetProfitUsd,
-              },
-            });
-          }
-        }
-      }
+      // Do not allocate revenue across unrelated domains or synthetic inputs.
+      // Keep provider rows separate until per-delivery attribution is available.
     }
 
     return {

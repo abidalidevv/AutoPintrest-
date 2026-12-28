@@ -439,14 +439,14 @@
         <h3>💻 Option B: Developer PC Par (Source Code + Docker)</h3>
         <p>Agar aap main repo folder par kaam kar rahe hain jahan Node.js, pnpm aur Docker Desktop maujood hain:</p>
         <ol>
-          <li>Bas root folder mein <code>run.bat</code> ya <code>RUN_PINPILOT.bat</code> double-click karein.</li>
-          <li>Script khud <code>pnpm install</code> (agar zaroorat ho), Docker PostgreSQL (<code>5432</code>) + Redis (<code>6379</code>), Prisma schema push/seed, API, Worker aur Web UI start karega.</li>
+          <li>Root folder mein <code>start.bat</code> double-click karein ya terminal mein <code>pnpm dev</code> chalayein.</li>
+          <li>Pehli baar Docker PostgreSQL (<code>5432</code>) + Redis (<code>6379</code>), Prisma migrations (<code>migrate deploy</code>) aur <code>INITIAL_ADMIN_PASSWORD</code> env variable ke sath seed chalayein.</li>
           <li>Browser khud <code>http://localhost:3000/login</code> par khul jayega.</li>
         </ol>
         <div class="cred-box">
-          <strong>Default Login Credentials (1st Login Ke Liye):</strong><br>
-          • Operator Account: <code>owner@pinpilot.local</code> / <code>OwnerSecret2026!</code><br>
-          • Admin Account: <code>admin@pinpilot.ai</code> / <code>PinPilotAdmin2026!</code>
+          <strong>First-Time Login Credentials (Har Machine Par Unique):</strong><br>
+          • Standalone Mode: Email <code>owner@pinpilot.local</code> — password pehli dafa start hone par khud generate ho kar <code>data\logs\initial-credentials.txt</code> mein save hota hai.<br>
+          • Source Mode: <code>ADMIN_EMAIL</code> aur aapka private <code>INITIAL_ADMIN_PASSWORD</code> (16+ characters).
         </div>
       </div>
     </div>
@@ -539,8 +539,8 @@
         <div class="screen-controls">
           <h4>Har Button Aur Option Ka Matlab:</h4>
           <ul>
-            <li><span class="btn-tag">Email Field</span><span class="btn-desc">Default: <code>owner@pinpilot.local</code> ya <code>admin@pinpilot.ai</code> dalen.</span></li>
-<li><span class="btn-tag">Password Field + Eye Icon</span><span class="btn-desc">Password: <code>OwnerSecret2026!</code> — eye icon se password dekh ya chhupa sakte hain.</span></li>
+            <li><span class="btn-tag">Email Field</span><span class="btn-desc">Standalone mein <code>owner@pinpilot.local</code> (ya Source mein apna <code>ADMIN_EMAIL</code>) dalen.</span></li>
+<li><span class="btn-tag">Password Field + Eye Icon</span><span class="btn-desc">Standalone ke pehli dafa generate shuda password <code>data\logs\initial-credentials.txt</code> se dekh kar dalen — eye icon se dekh ya chhupa sakte hain.</span></li>
 <li><span class="btn-tag">Sign In Button</span><span class="btn-desc">256-bit secure session token banata hai aur seedha Overview Dashboard par le jata hai.</span></li>
           </ul>
         </div>
@@ -1138,7 +1138,7 @@
         <tr>
           <td><strong>Open karte hi Login Page aata hai</strong></td>
           <td>Security ke liye har session Argon2id password + cookie token maangta hai.</td>
-          <td>Default credentials use karein: <code>owner@pinpilot.local</code> / <code>OwnerSecret2026!</code> (ya Admin: <code>admin@pinpilot.ai</code> / <code>PinPilotAdmin2026!</code>).</td>
+          <td>Standalone folder ke <code>data\logs\initial-credentials.txt</code> mein generated Email aur 16+ char Password dekhein (Source mode mein apna <code>INITIAL_ADMIN_PASSWORD</code> use karein).</td>
         </tr>
         <tr>
           <td><strong>Port 3000 / 4000 / 5432 / 5433 / 6379 / 6380 Already in Use</strong></td>
@@ -1219,8 +1219,8 @@
         <div class="stat-lbl">API concurrency storm (p95 = 204ms, 0% errors) aur 500 duplicate dispatch idempotency guard 1.6–2.7ms mein.</div>
       </div>
       <div class="stat-box">
-        <div class="stat-val">26 / 26 Test Suites</div>
-        <div class="stat-lbl">252 automated integration &amp; stress tests + AES-256-GCM token encryption (2,000 ops / 228ms) verified passing.</div>
+        <div class="stat-val">27 / 27 Test Suites</div>
+        <div class="stat-lbl">256 automated integration &amp; stress tests + AES-256-GCM token encryption (2,000 ops / 228ms) verified passing.</div>
       </div>
       <div class="stat-box">
         <div class="stat-val">~408 MB RAM</div>
@@ -1232,9 +1232,20 @@
       </div>
     </div>
 
+    <div class="card" style="margin-top:18px; margin-bottom:18px;">
+      <h3>🆕 Naye Pro Automation Upgrades (Latest Release)</h3>
+      <ol>
+        <li><strong>Website Auto-Detect &amp; Bulk 100-Site Importer (<code>/websites</code>):</strong> Sirf domain URL dal kar <b>Auto-Detect</b> dabayein — site name, RSS feed aur XML sitemap khud fill honge (manual edit bhi khula hai), aur <b>Bulk Import (Up to 100)</b> se 100 websites ek sath add kar sakte hain.</li>
+        <li><strong>Create Niche AI Auto-Fill (<code>/niches</code>):</strong> Apni website ya topic hint select kar ke <b>AI Auto-Fill</b> dabayein — target audience, keywords aur board name khud tayyar honge.</li>
+        <li><strong>Multi-Key AI &amp; Stock Pools + <code>Test Key</code> (<code>/settings</code>):</strong> Ek hi provider (<code>Groq</code>, <code>Cerebras</code>, <code>OpenRouter</code>, <code>Gemini</code>, <code>OpenAI</code>, <code>Pexels</code>, <code>Unsplash</code>, <code>Pixabay</code>) mein comma se alag multiple keys daal kar traffic divide aur 429 failover chala sakte hain, sath zero-key <b>Openverse</b> aur <b>NASA</b> stock adapters + Cloudflare <b>R2 Public HTTPS URL</b> setting bhi mojood hai.</li>
+        <li><strong>Pinterest Direct Token &amp; Public RSS Auto-Publish Feed (<code>/pinterest</code> &amp; <code>/campaigns</code>):</strong> UI mein seedha <code>App ID / Secret</code> ya <code>pina_...</code> Access Token connect karein, ya <code>/api/v1/feeds/pinterest/all.xml</code> RSS URL copy kar ke Pinterest Business <i>Auto-publish from RSS</i> par lagayein.</li>
+        <li><strong>Zero-Manual Mode C (<code>FULL_WORKFLOW</code>) 24/7 Round-Robin Autopilot (<code>/queue</code>):</strong> Quality-passing pins auto-approve ho kar randomized multi-domain round-robin (<code>Domain 1 → Domain 2 → ... → Domain N</code>) schedule par 24h URL cooldown aur safe daily account cap ke sath Redis-synced Circuit Breaker ke niche dispatch hote hain.</li>
+      </ol>
+    </div>
+
     <div class="alert info">
       <strong>📌 Imandaar Limits (Real-World Usage Ki Sachayi):</strong><br>
-      • Local core software <b>95–98% ready</b> hai, magar real traffic/publishing ke liye aap ko apni <b>Pinterest/Google/AI API keys</b> aur images host karne ke liye ek <b>public HTTPS URL (<code>PUBLIC_ASSET_BASE_URL</code>)</b> chahiye hoga.<br>
+      • Local core software <b>95–98% ready</b> hai, magar real traffic/publishing ke liye aap ko apni <b>Pinterest/Google/AI API keys</b> aur images host karne ke liye ek <b>public HTTPS URL (<code>R2_PUBLIC_URL</code> / <code>PUBLIC_ASSET_BASE_URL</code>)</b> chahiye hoga.<br>
       • <b>Facebook Pages</b> module abhi Phase 2 hai (sidebar mein sirf future placeholder hai), aur live production mein sab se ahem factor Pinterest ki spam/policy limits aur aap ke articles ki content quality hoti hai.
     </div>
   </section>

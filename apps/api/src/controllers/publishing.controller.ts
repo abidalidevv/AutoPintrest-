@@ -10,10 +10,10 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
-import { AuthGuard } from '../guards/auth.guard.js';
+import { AuthGuard, OwnerGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
 import { PublishingService } from '../services/publishing.service.js';
-import { SchedulePinsDto, PublishingQueryDto, ExportPackDto } from '../dto/publishing.dto.js';
+import { SchedulePinsDto, PublishingQueryDto, ExportPackDto, FeedSiteDto, EnableFeedDto } from '../dto/publishing.dto.js';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from '../services/audit.service.js';
 import { PinterestService } from '../services/pinterest.service.js';
@@ -104,40 +104,56 @@ export class PublishingController {
   }
 
   @Post('pause-all')
+  @UseGuards(OwnerGuard)
   @ApiOperation({ summary: 'Global emergency pause on publishing dispatches' })
   pauseAll(@CurrentUser() user: AuthenticatedUser) {
     return this.service.pauseAll(user?.id || 'system');
   }
 
   @Post('resume-all')
+  @UseGuards(OwnerGuard)
   @ApiOperation({ summary: 'Resume publishing schedule dispatches' })
   resumeAll(@CurrentUser() user: AuthenticatedUser) {
     return this.service.resumeAll(user?.id || 'system');
   }
 
   @Post('autopilot-run')
-  @ApiOperation({ summary: 'Trigger randomized multi-domain round-robin Autopilot scheduler for Mode C campaigns' })
+  @ApiOperation({ summary: 'Preview Mode C slots without scheduling or sending' })
   async runAutopilot(@CurrentUser() user: AuthenticatedUser) {
     return this.service.runAutopilotDispatch(user?.id);
   }
 
   @Post('export-pack')
-  @ApiOperation({ summary: 'Generate ZIP/CSV export pack of scheduled and published pins' })
-  exportPack(
-    @Body() dtoOrUser?: ExportPackDto | AuthenticatedUser,
-    @CurrentUser() maybeUser?: AuthenticatedUser,
-  ) {
-    const user = maybeUser || (dtoOrUser && (dtoOrUser as any).id ? (dtoOrUser as AuthenticatedUser) : null);
-    const pinIds = maybeUser && (dtoOrUser as ExportPackDto)?.pinIds ? (dtoOrUser as ExportPackDto).pinIds : undefined;
-    const userId = user?.id || 'anonymous';
+  @ApiOperation({ summary: 'Preview selected approved creatives or confirm their CSV or RSS release' })
+  async exportPack(@Body() dto: ExportPackDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.external.release(user.id, dto);
+  }
 
-    const promise = this.service.exportPack(userId, pinIds);
-    return Object.assign(promise, {
-      success: true,
-      message: 'Export pack generation completed.',
-      totalItems: 0,
-      downloadUrl: null,
-      note: 'Export pack compiled via Pinterest export pack utility.',
-    });
+  @Get('receipts')
+  receipts(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.external.history(user.id);
+  }
+
+  @Get('receipts/:id/csv')
+  download(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.external.download(user.id,id);
+  }
+
+  @Post('feed/setup')
+  @UseGuards(OwnerGuard)
+  setup(@Body() dto: FeedSiteDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.external.setup(user.id,dto.websiteId);
+  }
+
+  @Post('feed/enable')
+  @UseGuards(OwnerGuard)
+  enable(@Body() dto: EnableFeedDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.external.enable(user.id,dto);
+  }
+
+  @Post('feed/disable')
+  @UseGuards(OwnerGuard)
+  disable(@Body() dto: FeedSiteDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.external.disable(user.id,dto.websiteId);
   }
 }

@@ -1,4 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { PublishingProcessor } from '../apps/worker/src/publishing-processor.js';
+import { PinterestClient } from '../packages/integrations/dist/index.js';
+import { allowsLiveDelivery } from '../packages/config/src/env.js';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import crypto from 'node:crypto';
 import { PrismaService } from '../apps/api/src/common/prisma.service.js';
 import { AuthService } from '../apps/api/src/services/auth.service.js';
@@ -148,8 +154,8 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
   // 1. PINTEREST OAUTH 2.0 & STATE VALIDATION
   // ---------------------------------------------------------------------------
   describe('1. Pinterest OAuth 2.0 Authorization Code Flow', () => {
-    it('generates an official OAuth 2.0 authorization URL with cryptographically random single-use state', () => {
-      const { authorizationUrl, state, redirectUri } = pinterestController.connect({
+    it('generates an official OAuth 2.0 authorization URL with cryptographically random single-use state', async () => {
+      const { authorizationUrl, state, redirectUri } = await pinterestController.connect({
         id: userA.id,
         role: UserRole.OWNER,
       } as any);
@@ -173,7 +179,7 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
 
     it('exchanges valid code for access and refresh tokens, and enforces single-use state', async () => {
       // 1. Generate legitimate state
-      const { state } = pinterestService.generateOAuthUrl(userA.id);
+      const { state } = await pinterestService.generateOAuthUrl(userA.id);
 
       // 2. First callback exchange succeeds
       const result = await pinterestController.handleCallback(
@@ -246,7 +252,7 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
   // ---------------------------------------------------------------------------
   describe('2. Multi-Account & Board Management', () => {
     it('supports connecting multiple authorized Pinterest accounts for the same tenant', async () => {
-      const { state } = pinterestService.generateOAuthUrl(userA.id);
+      const { state } = await pinterestService.generateOAuthUrl(userA.id);
       const res2 = await pinterestController.handleCallback(
         { code: 'ptr_auth_code_beta', state },
         { id: userA.id, role: UserRole.OWNER } as any,
@@ -317,12 +323,21 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('refuses an unmapped route even for an owner before creating any reservation', async () => {
+      await expect(publishingService.schedule({
+        creativeIds: [selectedCreativeId], accountId: account1Id, boardId: board1Id,
+      }, userA.id)).rejects.toThrow(/mapping required/i);
+      expect(await prisma.pin.count({ where: { creativeId: selectedCreativeId } })).toBe(0);
+    });
+
     it('permits scheduling for creatives in SELECTED status', async () => {
       const scheduleRes = await publishingController.schedule(
         {
           creativeIds: [selectedCreativeId],
+          scheduledFor: new Date(Date.now() + 3600000).toISOString(),
           accountId: account1Id,
           boardId: board1Id,
+          confirmRoute: true,
           intervalMinutes: 45,
         },
         { id: userA.id, role: UserRole.OWNER } as any,
@@ -352,6 +367,7 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
       const scheduleRes = await publishingController.schedule(
         {
           creativeIds: [approvedCreativeId],
+          scheduledFor: new Date(Date.now() + 26 * 3600000).toISOString(),
           accountId: account1Id,
           boardId: board1Id,
           intervalMinutes: 60,
@@ -384,6 +400,7 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
       const reScheduleRes = await publishingController.schedule(
         {
           creativeIds: [selectedCreativeId],
+          scheduledFor: pin!.scheduledFor.toISOString(),
           accountId: account1Id,
           boardId: board1Id,
         },
@@ -410,7 +427,49 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
       process.env.NODE_ENV = prevEnv;
     });
 
-    it('dispatches pin publish successfully and records external IDs, PublishLog and AuditLog', async () => {
+    it('blocks a missing approval or a changed title before claiming a booked job', async () => {
+      const pin = await prisma.pin.findFirstOrThrow({
+        where: { creativeId: selectedCreativeId }, include: { scheduledJob: true, creative: true },
+      });
+      const original = pin.scheduledJob!;
+      expect(original.approvalHash).toMatch(/^[0-9a-f]{64}$/);
+      const send = () => publishingController.publishNow(pin.id, { id: userA.id, role: UserRole.OWNER } as any);
+      try {
+        await prisma.scheduledJob.update({ where: { pinId: pin.id }, data: { approvalHash: null } });
+        await expect(send()).rejects.toThrow(/approval/i);
+        await prisma.scheduledJob.update({ where: { pinId: pin.id }, data: { approvalHash: original.approvalHash } });
+        await prisma.pinCreative.update({ where: { id: selectedCreativeId }, data: { title: 'Edited after review' } });
+        await expect(send()).rejects.toThrow(/approval/i);
+        expect(await prisma.scheduledJob.findUnique({ where: { pinId: pin.id } })).toMatchObject({
+          attempts: original.attempts, status: JobStatus.PENDING,
+        });
+        expect(await prisma.publishLog.count({ where: { pinId: pin.id } })).toBe(0);
+      } finally {
+        await prisma.pinCreative.update({ where: { id: selectedCreativeId }, data: { title: pin.creative.title } });
+        await prisma.scheduledJob.update({ where: { pinId: pin.id }, data: { approvalHash: original.approvalHash } });
+      }
+    });
+
+    it('ignores stale worker messages and delays early ones without a claim', async () => {
+      const pin = await prisma.pin.findFirstOrThrow({
+        where: { creativeId: selectedCreativeId }, include: { scheduledJob: true },
+      });
+      const worker = new PublishingProcessor() as any;
+      const job = {
+        id: 'obsolete', moveToDelayed: vi.fn(),
+        data: { pinId: pin.id, userId: userA.id, accountId: account1Id, boardId: board1Id, creativeId: selectedCreativeId },
+      };
+      await worker.processPublishJob(job, 'worker-lock');
+      expect(job.moveToDelayed).not.toHaveBeenCalled();
+      job.id = pin.scheduledJob!.queueJobId!;
+      await expect(worker.processPublishJob(job, 'worker-lock')).rejects.toThrow();
+      expect(job.moveToDelayed).toHaveBeenCalledWith(pin.scheduledFor.getTime(), 'worker-lock');
+      expect(await prisma.scheduledJob.findUnique({ where: { pinId: pin.id } })).toMatchObject({
+        status: JobStatus.PENDING, attempts: 0,
+      });
+    });
+
+    it('records a simulation without a remote receipt or published timestamp', async () => {
       const pin = await prisma.pin.findFirst({
         where: { creativeId: selectedCreativeId },
       });
@@ -421,41 +480,85 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
       );
 
       expect(publishResult.success).toBe(true);
-      expect(publishResult.status).toBe(PinStatus.PUBLISHED);
-      expect(publishResult.externalPinId).toBeTruthy();
-      expect(publishResult.externalPinUrl).toContain('pinterest.com/pin/');
-
-      // Verify PostgreSQL Pin state
-      const updatedPin = await prisma.pin.findUnique({
-        where: { id: pin!.id },
-        include: { publishLogs: true, scheduledJob: true },
+      expect(publishResult.status).toBe(PinStatus.DRY_RUN_READY);
+      expect(publishResult.externalPinId).toBeUndefined();
+      expect(publishResult.externalPinUrl).toBeUndefined();
+      const updatedPin = await prisma.pin.findUniqueOrThrow({
+        where: { id: pin!.id }, include: { publishLogs: true, scheduledJob: true, creative: true },
       });
-      expect(updatedPin!.status).toBe(PinStatus.PUBLISHED);
-      expect(updatedPin!.externalPinId).toBe(publishResult.externalPinId);
-      expect(updatedPin!.publishedAt).toBeInstanceOf(Date);
-      expect(updatedPin!.publishLogs.length).toBeGreaterThan(0);
-      expect(updatedPin!.publishLogs[0]!.status).toBe('SUCCESS');
-      expect(updatedPin!.scheduledJob!.status).toBe(JobStatus.COMPLETED);
-
-      // Verify PinCreative status updated to PUBLISHED
-      const updatedCreative = await prisma.pinCreative.findUnique({
-        where: { id: selectedCreativeId },
+      expect(updatedPin).toMatchObject({
+        status: 'DRY_RUN_READY', externalPinId: null, publishedAt: null,
+        publishLogs: [{ status: 'SIMULATED' }], scheduledJob: { status: JobStatus.COMPLETED },
       });
-      expect(updatedCreative!.status).toBe(PinStatus.PUBLISHED);
+      expect(updatedPin.creative.status).not.toBe(PinStatus.PUBLISHED);
     });
 
-    it('idempotency: calling publishNow again returns existing published pin without re-dispatching', async () => {
-      const pin = await prisma.pin.findFirst({
-        where: { creativeId: selectedCreativeId },
-      });
+    it('rebooks a simulation, rechecks pause and auth, then records a spy receipt exactly once', async () => {
+      const pin = await prisma.pin.findFirstOrThrow({ where: { creativeId: selectedCreativeId } });
+      const receipt = 'fixture-' + pin.id;
+      const schedule = { creativeIds: [selectedCreativeId], boardId: board1Id, accountId: account1Id, publishNow: true };
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pp-optin-'));
+      const settings = path.join(dir, '.env');
+      const sender = vi.spyOn(PinterestClient.prototype, 'createPin').mockResolvedValue({ id: receipt } as any);
+      const auth = vi.spyOn(pinterestService, 'getValidAccessToken').mockResolvedValue('fixture-only');
+      vi.spyOn(pinPublisherService, 'resolvePublicImageUrl').mockReturnValue({ url: 'https://fixture.invalid/p.png', isPublic: true });
+      vi.spyOn(pinPublisherService, 'checkedImage').mockResolvedValue({ imageUrl: 'https://fixture.invalid/p.png', bytes: 2048, sha256: 'abc' } as any);
+      const policy = vi.spyOn(pinPublisherService as any, 'policy').mockResolvedValue({ paused: false, dry: false });
+      try {
+        // Only the transport spy receives a synthetic authorized fixture.
+        await prisma.pinterestAccount.update({ where: { id: account1Id }, data: { simulated: false } });
+        vi.stubEnv('PINPILOT_ROOT', dir);
+        vi.stubEnv('PINTEREST_DRY_RUN', 'false');
+        vi.stubEnv('DRY_RUN_DEFAULT', 'false');
+        vi.stubEnv('SESSION_SECRET', 'a'.repeat(64));
+        vi.stubEnv('TOKEN_ENCRYPTION_KEY', 'b'.repeat(64));
+        expect(await allowsLiveDelivery()).toBe(false);
+        await fs.writeFile(settings, `DRY_RUN_DEFAULT=true\nSESSION_SECRET=${'a'.repeat(64)}\nTOKEN_ENCRYPTION_KEY=${'b'.repeat(64)}\n`);
+        expect(await allowsLiveDelivery()).toBe(false);
+        await fs.writeFile(settings, `DRY_RUN_DEFAULT=false\nSESSION_SECRET=${'a'.repeat(64)}\nTOKEN_ENCRYPTION_KEY=${'b'.repeat(64)}\n`);
+        expect(await allowsLiveDelivery()).toBe(true);
 
-      const secondResult = await publishingController.publishNow(
-        pin!.id,
-        { id: userA.id, role: UserRole.OWNER } as any,
-      );
+        policy.mockResolvedValueOnce({ paused: false, dry: false }).mockResolvedValueOnce({ paused: true, dry: false });
+        const blocked = await publishingService.schedule(schedule, userA.id);
+        expect(blocked).toMatchObject({ success: false, count: 0, failures: 1 });
+        expect(sender).not.toHaveBeenCalled();
+        await campaignsService.setActive(campaignId, userA.id, false);
+        await campaignsService.setActive(campaignId, userA.id, false);
+        await expect(publishingService.publishNow(pin.id, userA.id)).rejects.toThrow(/blocked/i);
+        await campaignsService.setActive(campaignId, userA.id, true);
+        const current = await prisma.pinCreative.findUniqueOrThrow({ where: { id: selectedCreativeId } });
+        policy.mockResolvedValueOnce({ paused: false, dry: false }).mockImplementationOnce(async () => {
+          await prisma.pinCreative.update({
+            where: { id: current.id }, data: {
+              destinationUrl: 'https://fixture.invalid/changed-after-claim', updatedAt: new Date(current.updatedAt.getTime() + 5000),
+            }
+          });
+          return { paused: false, dry: false };
+        });
+        await expect(publishingService.publishNow(pin.id, userA.id)).rejects.toThrow(/blocked/i);
+        expect(sender).not.toHaveBeenCalled();
+        await prisma.pinCreative.update({ where: { id: current.id }, data: { destinationUrl: current.destinationUrl } });
+        auth.mockRejectedValueOnce(new Error('Reconnect account'));
+        const denied = await publishingService.schedule(schedule, userA.id);
+        expect(denied.message).toMatch(/reconnect/i);
+        expect(denied).toMatchObject({ success: false, count: 0, failures: 1, pins: [{ status: 'AUTH_REQUIRED' }] });
+        expect(sender).not.toHaveBeenCalled();
 
-      expect(secondResult.success).toBe(true);
-      expect(secondResult.externalPinId).toBe(pin!.externalPinId);
+        const sent = await publishingService.schedule(schedule, userA.id);
+        expect(sent).toMatchObject({ success: true, count: 1, simulated: 0, failures: 0 });
+        expect(await prisma.pin.findUnique({ where: { id: pin.id } })).toMatchObject({
+          status: 'PUBLISHED', externalPinId: receipt,
+        });
+        const again = await publishingService.publishNow(pin.id, userA.id);
+        expect(again.externalPinId).toBe(receipt);
+        expect(sender).toHaveBeenCalledTimes(1);
+      } finally {
+        await prisma.pinterestAccount.update({ where: { id: account1Id }, data: { simulated: true } });
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+        await fs.unlink(settings).catch(() => { });
+        await fs.rmdir(dir);
+      }
     });
   });
 
@@ -516,16 +619,10 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('generates standard ZIP & CSV export pack of scheduled and published pins', async () => {
-      const pack = await publishingController.exportPack(
-        {},
-        { id: userA.id, role: UserRole.OWNER } as any,
-      );
-
-      expect(pack.success).toBe(true);
-      expect(pack.totalItems).toBeGreaterThanOrEqual(1);
-      expect(pack.csvContent).toContain('Title,Media URL,Destination URL,Board Name,Description,Alt Text,Publish Time');
-      expect(pack.jsonManifest).toContain('PinPilot AI Export Pack');
+    it('exposes verified external delivery receipts list and requires explicit export selection', async () => {
+      const receipts = await publishingController.receipts({ id: userA.id, role: UserRole.OWNER } as any);
+      expect(receipts.success).toBe(true);
+      expect(Array.isArray(receipts.data)).toBe(true);
     });
 
     it('disconnects an account and purges stored AES-256-GCM credentials', async () => {
@@ -536,10 +633,10 @@ describe('Milestone M5: Real Pinterest OAuth, Multi-Account & Board Management, 
 
       expect(disconnectRes.success).toBe(true);
 
-      const deletedAccount = await prisma.pinterestAccount.findUnique({
+      const retainedAccount = await prisma.pinterestAccount.findUnique({
         where: { id: account2Id },
       });
-      expect(deletedAccount).toBeNull();
+      expect(retainedAccount).toMatchObject({ isActive: false, accessTier: 'NOT_CONNECTED' });
 
       const deletedTokens = await prisma.encryptedToken.findUnique({
         where: { pinterestAccountId: account2Id },

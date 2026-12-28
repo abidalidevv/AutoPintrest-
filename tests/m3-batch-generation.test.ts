@@ -1,3 +1,4 @@
+import { recoverExpired } from '../apps/worker/src/reconciler.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -259,7 +260,7 @@ describe('Milestone M3: Asynchronous Bulk AI Content Generation & Creative Studi
   describe('5. Asynchronous Worker Execution & Asset Synthesis', () => {
     it('processes batch job, generates 1000x1500 PNG files on disk, and creates PinCreative records', async () => {
       const mockJob: any = {
-        id: `job-${createdBatchId}`,
+      id: (await prisma.generationBatch.findUniqueOrThrow({ where: { id: createdBatchId } })).queueJobId,
         data: {
           batchId: createdBatchId,
           campaignId: testCampaignId,
@@ -276,7 +277,31 @@ describe('Milestone M3: Asynchronous Bulk AI Content Generation & Creative Studi
         updateProgress: async (_pct: number) => {},
       };
 
-      const workerResult = await generationProcessor.processBatchJob(mockJob);
+      const oldMax = process.env.MAX_CONCURRENT_RENDERS;
+      process.env.MAX_CONCURRENT_RENDERS = '1';
+      let firstId = '';
+      try {
+        mockJob.updateProgress = async () => {
+          const active = await prisma.generationBatch.update({ where: { id: createdBatchId },
+            data: { updatedAt: new Date(Date.now() - 20 * 60000) }, include: { creatives: true } });
+          expect(active.creatives).toHaveLength(1);
+          firstId = active.creatives[0]!.id;
+          await recoverExpired(prisma, new Date(), userA.id);
+          expect((await prisma.generationBatch.findUniqueOrThrow({where:{id:createdBatchId}})).status).toBe('PROCESSING');
+          await recoverExpired(prisma, new Date(Date.now() + 180000), userA.id);
+        };
+        await expect(generationProcessor.processBatchJob(mockJob)).rejects.toThrow();
+      } finally {
+        if (oldMax === undefined) delete process.env.MAX_CONCURRENT_RENDERS;
+        else process.env.MAX_CONCURRENT_RENDERS = oldMax;
+      }
+      const reclaimed = await prisma.generationBatch.findUniqueOrThrow({ where: { id: createdBatchId } });
+      expect(reclaimed.status).toBe('QUEUED');
+      expect(reclaimed.generatedCount).toBe(1);
+      expect(reclaimed.queueJobId).not.toBe(mockJob.id);
+      expect(reclaimed.conceptPlan).toBeTruthy();
+      const workerResult = await generationProcessor.processBatchJob({ ...mockJob, id: reclaimed.queueJobId, updateProgress: undefined });
+      expect((await prisma.pinCreative.findUniqueOrThrow({where:{id:firstId}})).batchIndex).toBe(0);
       expect(workerResult.batchId).toBe(createdBatchId);
       expect(workerResult.generatedCount).toBe(3);
 

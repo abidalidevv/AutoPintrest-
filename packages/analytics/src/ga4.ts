@@ -1,5 +1,7 @@
 export interface GA4ReportRow {
+  date?: string; // YYYY-MM-DD
   landingPage: string;
+  pinId?: string;
   creativeId?: string; // from utm_content
   campaignId?: string; // from utm_campaign
   sessions: number;
@@ -23,12 +25,15 @@ export class GA4Client {
    * Fetches or simulates GA4 Data API runReport response filtered by Pinterest traffic.
    */
   async getPinterestTrafficReport(options: GA4QueryOptions): Promise<GA4ReportRow[]> {
-    if (!this.accessToken || this.accessToken.startsWith('mock_') || process.env.NODE_ENV === 'test') {
-      // In sandbox/testing mode, return mock verified data structure
-      return this.getMockTrafficData(options);
+    if (!this.accessToken || this.accessToken.startsWith('mock_')) {
+      if (process.env.NODE_ENV === 'test' && process.env.DISABLE_ANALYTICS_MOCKS !== 'true') {
+        return this.getMockTrafficData(options);
+      }
+      throw new Error('Analytics unavailable. A live provider connection is required.');
     }
 
-    const endpoint = `https://analyticsdata.googleapis.com/v1beta/properties/${options.propertyId}:runReport`;
+    const cleanPropertyId = options.propertyId.replace(/^properties\//, '');
+    const endpoint = `https://analyticsdata.googleapis.com/v1beta/properties/${cleanPropertyId}:runReport`;
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -38,10 +43,11 @@ export class GA4Client {
       body: JSON.stringify({
         dateRanges: [{ startDate: options.startDate, endDate: options.endDate }],
         dimensions: [
+          { name: 'date' },
           { name: 'landingPagePlusQueryString' },
           { name: 'sessionSource' },
           { name: 'sessionMedium' },
-          { name: 'manualAdContent' }, // utm_content holds creativeId
+          { name: 'manualAdContent' }, // utm_content holds creativeId or pinId:creativeId
           { name: 'campaignName' }, // utm_campaign
         ],
         metrics: [
@@ -76,9 +82,17 @@ export class GA4Client {
     if (!data.rows) return [];
 
     return data.rows.map((row: any) => {
-      const landingPage = row.dimensionValues?.[0]?.value || '';
-      const creativeId = row.dimensionValues?.[3]?.value || undefined;
-      const campaignId = row.dimensionValues?.[4]?.value || undefined;
+      const rawDate = row.dimensionValues?.[0]?.value || '';
+      const formattedDate =
+        /^\d{8}$/.test(rawDate)
+          ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
+          : rawDate || undefined;
+      const landingPage = row.dimensionValues?.[1]?.value || '';
+      const rawAdContent = row.dimensionValues?.[4]?.value || undefined;
+      const [maybePinId, maybeCreativeId] = rawAdContent?.includes(':')
+        ? rawAdContent.split(':', 2)
+        : [undefined, rawAdContent];
+      const campaignId = row.dimensionValues?.[5]?.value || undefined;
 
       const sessions = parseInt(row.metricValues?.[0]?.value || '0', 10);
       const engagedSessions = parseInt(row.metricValues?.[1]?.value || '0', 10);
@@ -87,8 +101,10 @@ export class GA4Client {
       const averageEngagementTimeSeconds = parseFloat(row.metricValues?.[4]?.value || '0');
 
       return {
+        date: formattedDate,
         landingPage,
-        creativeId,
+        pinId: maybePinId,
+        creativeId: maybeCreativeId,
         campaignId,
         sessions,
         engagedSessions,

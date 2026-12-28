@@ -47,8 +47,8 @@ export function evaluateQualityGate(input: QualityEvaluationInput, minAutoApprov
     originalityScore = 0;
     hardFails.push('Perceptual hash collision: Image duplicates a recently published creative.');
   } else if (input.isDuplicateText) {
-    originalityScore = 3;
-    reasons.push('Copy text similarity is high compared to existing active pins.');
+    originalityScore = 0;
+    hardFails.push('Copy text duplicates an existing creative on this campaign.');
   }
 
   // 3. Visual Dimensions & Ratio (15 pts)
@@ -95,7 +95,7 @@ export function evaluateQualityGate(input: QualityEvaluationInput, minAutoApprov
     }
   }
 
-  // 6. Article Semantic Alignment (25 pts)
+  // 6. Article Semantic & Factual Alignment (25 pts relevance + 20 pts accuracy)
   const titleWords = input.title.toLowerCase().split(/\s+/).filter((w) => w.length > 3);
   const articleLower = input.articleText.toLowerCase();
   const matchedWords = titleWords.filter((w) => articleLower.includes(w));
@@ -103,7 +103,11 @@ export function evaluateQualityGate(input: QualityEvaluationInput, minAutoApprov
 
   if (overlapRatio < 0.3) {
     relevanceScore -= 12;
+    accuracyScore -= 8;
     reasons.push('Title terminology has weak semantic overlap with destination article content.');
+  }
+  if (articleLower.length >= 60 && overlapRatio < 0.15) {
+    hardFails.push('Headline claims do not align with the destination article content.');
   }
 
   const totalScore = Math.max(

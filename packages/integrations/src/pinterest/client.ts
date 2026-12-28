@@ -107,16 +107,14 @@ export class PinterestClient {
 
       const retryAfterHeader = response.headers.get('retry-after');
       if (retryAfterHeader) {
-        const seconds = parseInt(retryAfterHeader, 10);
-        if (!Number.isNaN(seconds)) {
-          retryAfterMs = seconds * 1000;
-        }
+        const ms = /^\d+$/.test(retryAfterHeader) ? Number(retryAfterHeader) * 1000 : Date.parse(retryAfterHeader) - Date.now();
+        if (Number.isFinite(ms) && ms >= 0) retryAfterMs = ms;
       } else if (response.status === 429) {
         retryAfterMs = 60000; // default 1 min on 429 if no header
       }
 
       throw new PinterestApiError(
-        `Pinterest API Error (${response.status}): ${errorText}`,
+        `Pinterest API Error (${response.status})`,
         response.status,
         retryAfterMs,
         this.lastRateLimit,
@@ -132,7 +130,22 @@ export class PinterestClient {
   }
 
   async getBoards(): Promise<{ items: PinterestBoard[] }> {
-    return this.request<{ items: PinterestBoard[] }>('/boards');
+    const items: PinterestBoard[] = [];
+    const seen = new Set<string>();
+    let bookmark: string | undefined;
+    do {
+      const route = bookmark ? '/boards?' + new URLSearchParams({ bookmark }) : '/boards';
+      const page: { items: PinterestBoard[]; bookmark?: string | null } = await this.request(route);
+      if (!Array.isArray(page.items) || page.items.some(b => !b?.id || !b.name)) {
+        throw new Error('Invalid board page.');
+      }
+      items.push(...page.items);
+      if (page.bookmark != null && typeof page.bookmark !== 'string') throw new Error('Invalid board cursor.');
+      bookmark = page.bookmark || undefined;
+      if (bookmark && seen.has(bookmark)) throw new Error('Repeated board cursor.');
+      if (bookmark) seen.add(bookmark);
+    } while (bookmark);
+    return { items };
   }
 
   async createPin(input: CreatePinInput): Promise<PinterestPinResponse> {
@@ -189,8 +202,7 @@ export class PinterestClient {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new PinterestApiError(`Pinterest OAuth Token Exchange Failed (${response.status}): ${errorText}`, response.status);
+      throw new PinterestApiError(`Pinterest OAuth Token Exchange Failed (${response.status})`, response.status);
     }
 
     return response.json() as Promise<OAuthTokenResponse>;
@@ -221,8 +233,7 @@ export class PinterestClient {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      throw new PinterestApiError(`Pinterest OAuth Token Refresh Failed (${response.status}): ${errorText}`, response.status);
+      throw new PinterestApiError(`Pinterest OAuth Token Refresh Failed (${response.status})`, response.status);
     }
 
     return response.json() as Promise<OAuthTokenResponse>;

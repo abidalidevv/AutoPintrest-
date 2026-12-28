@@ -1,4 +1,4 @@
-import { Injectable, CanActivate, ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { Injectable, CanActivate, ExecutionContext, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from '../services/auth.service.js';
 
 @Injectable()
@@ -15,9 +15,7 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Authentication required. Missing session cookie or Bearer token.');
     }
 
-    const session = this.authService.validateSessionAsync
-      ? await this.authService.validateSessionAsync(token)
-      : await this.authService.validateSession(token);
+    const session = await this.authService.validateSessionAsync(token);
     request.user = {
       id: session.userId,
       email: session.email,
@@ -25,6 +23,15 @@ export class AuthGuard implements CanActivate {
       fullName: session.fullName,
     };
 
+    return true;
+  }
+}
+
+@Injectable()
+export class OwnerGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const user = context.switchToHttp().getRequest().user;
+    if (user?.role !== 'OWNER') throw new ForbiddenException('Owner permission required.');
     return true;
   }
 }

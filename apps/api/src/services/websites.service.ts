@@ -2,7 +2,7 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException 
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
 import { CreateWebsiteDto, UpdateWebsiteDto } from '../dto/website.dto.js';
-import { PlatformType } from '@pinpilot/database';
+import { PlatformType, PinStatus } from '@pinpilot/database';
 import {
   WordPressClient,
   RssParser,
@@ -11,11 +11,15 @@ import {
   cleanHtmlText,
   validateSafeUrl,
   safeFetch,
+  safeFetchText,
+  linkIdentity,
   SSRFSecurityError,
 } from '@pinpilot/integrations';
 
 @Injectable()
 export class WebsitesService {
+  private readonly syncInFlight = new Map<string, Promise<any>>();
+
   constructor(
     private readonly prisma: PrismaService = new PrismaService(),
     private readonly auditService: AuditService = new AuditService(prisma),
@@ -102,8 +106,16 @@ export class WebsitesService {
       throw new BadRequestException(`Website domain '${domain}' is already registered.`);
     }
 
+    if (
+      data.importFrequencyMin !== undefined &&
+      data.scrapeFrequencyMinutes !== undefined &&
+      data.importFrequencyMin !== data.scrapeFrequencyMinutes
+    ) {
+      throw new BadRequestException('Conflicting sync frequencies supplied.');
+    }
+
     const resolvedRssUrl = data.rssUrl ?? data.feedUrl ?? null;
-    const resolvedImportFrequency = data.importFrequencyMin ?? data.scrapeFrequencyMinutes ?? 60;
+    const resolvedImportFrequency = data.scrapeFrequencyMinutes ?? data.importFrequencyMin ?? 60;
 
     const newWebsite = await this.prisma.website.create({
       data: {
@@ -195,11 +207,30 @@ export class WebsitesService {
   }
 
   /**
-   * Synchronizes articles from the website's WordPress REST API or RSS feed with SSRF protection.
+   * Synchronizes articles from WordPress REST, RSS feed, and XML Sitemap with deduplication, versioning, and SSRF protection.
    */
-  async syncWebsite(id: string, userId: string) {
+  async syncWebsite(id: string, userId: string, options?: { startPage?: number; maxPages?: number }) {
     const website = await this.findById(id, userId);
 
+    const existingPromise = this.syncInFlight.get(website.id);
+    if (existingPromise && !options?.startPage) {
+      return existingPromise;
+    }
+
+    const task = this.executeWebsiteSync(website, userId, options).finally(() => {
+      this.syncInFlight.delete(website.id);
+    });
+    if (!options?.startPage) {
+      this.syncInFlight.set(website.id, task);
+    }
+    return task;
+  }
+
+  private async executeWebsiteSync(
+    website: Awaited<ReturnType<WebsitesService['findById']>>,
+    userId: string,
+    options?: { startPage?: number; maxPages?: number },
+  ) {
     const syncLog = await this.prisma.websiteSync.create({
       data: {
         websiteId: website.id,
@@ -210,9 +241,23 @@ export class WebsitesService {
     let articlesFound = 0;
     let articlesNew = 0;
     let articlesUpdated = 0;
+    let partialCursor: number | null = null;
+    let wpWarning: string | undefined;
 
     try {
-      const candidateItems: Array<{
+      const candidateByKey = new Map<
+        string,
+        {
+          canonicalUrl: string;
+          title: string;
+          excerpt: string;
+          content: string;
+          featuredImage?: string | null;
+          author?: string | null;
+          publishDate?: Date | null;
+        }
+      >();
+      const registerCandidate = (item: {
         canonicalUrl: string;
         title: string;
         excerpt: string;
@@ -220,23 +265,41 @@ export class WebsitesService {
         featuredImage?: string | null;
         author?: string | null;
         publishDate?: Date | null;
-      }> = [];
+      }) => {
+        if (!item.canonicalUrl) return;
+        let identityKey = item.canonicalUrl.trim();
+        try {
+          identityKey = linkIdentity(item.canonicalUrl);
+        } catch {}
+        if (!candidateByKey.has(identityKey)) {
+          candidateByKey.set(identityKey, item);
+        }
+      };
 
-      // 1. Try WordPress REST API when configured or platform is WORDPRESS
-      const wpEndpoint = website.wpRestUrl || (website.platform === PlatformType.WORDPRESS ? `${website.baseUrl.replace(/\/$/, '')}/wp-json` : null);
+      // 1. WordPress REST API (resumable paginated backfill)
+      const wpEndpoint =
+        website.wpRestUrl ||
+        (website.platform === PlatformType.WORDPRESS ? `${website.baseUrl.replace(/\/$/, '')}/wp-json` : null);
       if (wpEndpoint) {
         try {
           const cleanWpBase = wpEndpoint.replace(/\/wp\/v2\/posts\/?$/i, '').replace(/\/$/, '');
           await validateSafeUrl(`${cleanWpBase}/wp/v2/posts`);
           const wpClient = new WordPressClient(cleanWpBase);
-          const posts = await wpClient.fetchAllRecentPosts(6, 50);
-          for (const p of posts) {
+          const wpRes = await wpClient.fetchPostsWithResume({
+            startPage: options?.startPage ?? 1,
+            maxPages: options?.maxPages ?? 50,
+            perPage: 50,
+            allowPartial: true,
+          });
+          partialCursor = wpRes.nextResumePage;
+          wpWarning = wpRes.errorMessage;
+          for (const p of wpRes.posts) {
             const title = cleanHtmlText(p.title?.rendered || 'Untitled Post');
             const content = cleanHtmlText(p.content?.rendered || p.excerpt?.rendered || title);
             const excerpt = cleanHtmlText(p.excerpt?.rendered || content.slice(0, 220));
             const embeddedMedia = p._embedded?.['wp:featuredmedia']?.[0]?.source_url || null;
             if (p.link) {
-              candidateItems.push({
+              registerCandidate({
                 canonicalUrl: p.link,
                 title,
                 excerpt,
@@ -248,93 +311,111 @@ export class WebsitesService {
           }
         } catch (wpErr: any) {
           if (wpErr instanceof SSRFSecurityError) throw wpErr;
-          // Fall back to RSS feed if WordPress REST endpoint is unavailable
+          wpWarning = wpErr?.message;
         }
       }
 
-      // 2. Fallback or primary RSS feed discovery
-      if (candidateItems.length === 0) {
+      // 2. RSS/Atom feed discovery (reconcile additional URLs cleanly)
+      try {
+        const rssTarget = website.rssUrl || `${website.baseUrl.replace(/\/$/, '')}/feed`;
+        await validateSafeUrl(rssTarget);
+        const parser = new RssParser();
+        const feedItems = await parser.parseFeed(rssTarget);
+        for (const item of feedItems.slice(0, 200)) {
+          const cleanDesc = cleanHtmlText(item.description || item.title);
+          registerCandidate({
+            canonicalUrl: item.link,
+            title: cleanHtmlText(item.title),
+            excerpt: cleanDesc.slice(0, 240),
+            content: cleanDesc || item.title,
+            publishDate: item.pubDate ? new Date(item.pubDate) : null,
+          });
+        }
+      } catch (rssErr: any) {
+        if (rssErr instanceof SSRFSecurityError) throw rssErr;
+      }
+
+      // 3. XML Sitemap discovery (always check archive URLs not already discovered by WP/RSS, capped per run)
+      const sitemapCandidates = [
+        website.sitemapUrl,
+        `${website.baseUrl.replace(/\/$/, '')}/wp-sitemap.xml`,
+        `${website.baseUrl.replace(/\/$/, '')}/sitemap.xml`,
+      ].filter(Boolean) as string[];
+
+      const sitemapUrls = new Set<string>();
+      for (const smUrl of sitemapCandidates) {
         try {
-          const rssTarget = website.rssUrl || `${website.baseUrl.replace(/\/$/, '')}/feed`;
-          await validateSafeUrl(rssTarget);
-          const parser = new RssParser();
-          const feedItems = await parser.parseFeed(rssTarget);
-          for (const item of feedItems.slice(0, 100)) {
-            const cleanDesc = cleanHtmlText(item.description || item.title);
-            candidateItems.push({
-              canonicalUrl: item.link,
-              title: cleanHtmlText(item.title),
-              excerpt: cleanDesc.slice(0, 240),
-              content: cleanDesc || item.title,
-              publishDate: item.pubDate ? new Date(item.pubDate) : null,
+          const urls = await this.collectSitemapPageUrls(smUrl, 2);
+          for (const u of urls) {
+            let key = u;
+            try {
+              key = linkIdentity(u);
+            } catch {}
+            if (!candidateByKey.has(key)) {
+              sitemapUrls.add(u);
+            }
+            if (sitemapUrls.size >= 40) break;
+          }
+          if (sitemapUrls.size > 0) break;
+        } catch {}
+      }
+
+      const sitemapBatch = [...sitemapUrls].slice(0, 25);
+      for (let i = 0; i < sitemapBatch.length; i += 4) {
+        const slice = sitemapBatch.slice(i, i + 4);
+        const extracted = await Promise.allSettled(slice.map((u) => extractArticleFromHtml(u)));
+        for (const r of extracted) {
+          if (r.status === 'fulfilled' && r.value.wordCount >= 30) {
+            registerCandidate({
+              canonicalUrl: r.value.canonicalUrl,
+              title: r.value.title,
+              excerpt: r.value.excerpt,
+              content: r.value.content,
+              featuredImage: r.value.featuredImage,
+              publishDate: r.value.publishDate ? new Date(r.value.publishDate) : null,
             });
           }
-        } catch (rssErr: any) {
-          if (rssErr instanceof SSRFSecurityError) throw rssErr;
         }
       }
 
-      // 3. XML Sitemap fallback / archive discovery when WP REST and RSS return 0 items
+      const candidateItems = Array.from(candidateByKey.values());
       if (candidateItems.length === 0) {
-        const sitemapCandidates = [
-          website.sitemapUrl,
-          `${website.baseUrl.replace(/\/$/, '')}/wp-sitemap.xml`,
-          `${website.baseUrl.replace(/\/$/, '')}/sitemap.xml`,
-        ].filter(Boolean) as string[];
-
-        const pageUrls = new Set<string>();
-        for (const smUrl of sitemapCandidates) {
-          try {
-            const urls = await this.collectSitemapPageUrls(smUrl, 2);
-            for (const u of urls) {
-              if (pageUrls.size >= 40) break;
-              pageUrls.add(u);
-            }
-            if (pageUrls.size > 0) break;
-          } catch {
-            // Try next sitemap candidate
-          }
-        }
-
-        const urlList = [...pageUrls].slice(0, 25);
-        for (let i = 0; i < urlList.length; i += 4) {
-          const slice = urlList.slice(i, i + 4);
-          const extracted = await Promise.allSettled(slice.map((u) => extractArticleFromHtml(u)));
-          for (const r of extracted) {
-            if (r.status === 'fulfilled' && r.value.wordCount >= 30) {
-              candidateItems.push({
-                canonicalUrl: r.value.canonicalUrl,
-                title: r.value.title,
-                excerpt: r.value.excerpt,
-                content: r.value.content,
-                featuredImage: r.value.featuredImage,
-                publishDate: r.value.publishDate ? new Date(r.value.publishDate) : null,
-              });
-            }
-          }
-        }
-      }
-
-      if (candidateItems.length === 0) {
-        throw new Error('Could not discover posts via WordPress REST, RSS feed, or XML Sitemap.');
+        throw new Error(
+          wpWarning || 'Could not discover posts via WordPress REST, RSS feed, or XML Sitemap.',
+        );
       }
 
       articlesFound = candidateItems.length;
 
+      // Batch-fetch existing website articles once (prevents N+1 per-item queries and normalizes canonical identity)
+      const existingArticles = await this.prisma.article.findMany({
+        where: { websiteId: website.id },
+        select: {
+          id: true,
+          canonicalUrl: true,
+          contentHash: true,
+          featuredImage: true,
+        },
+      });
+      const existingByIdentity = new Map<string, (typeof existingArticles)[number]>();
+      for (const ex of existingArticles) {
+        existingByIdentity.set(ex.canonicalUrl, ex);
+        try {
+          existingByIdentity.set(linkIdentity(ex.canonicalUrl), ex);
+        } catch {}
+      }
+
       for (const item of candidateItems) {
         const contentHash = computeContentHash(item.canonicalUrl, item.title, item.content);
         const wordCount = item.content.split(/\s+/).filter(Boolean).length;
-        const existing = await this.prisma.article.findUnique({
-          where: {
-            websiteId_canonicalUrl: {
-              websiteId: website.id,
-              canonicalUrl: item.canonicalUrl,
-            },
-          },
-        });
+        let idKey = item.canonicalUrl;
+        try {
+          idKey = linkIdentity(item.canonicalUrl);
+        } catch {}
+        const existing = existingByIdentity.get(idKey) || existingByIdentity.get(item.canonicalUrl);
 
         if (!existing) {
-          await this.prisma.article.create({
+          const created = await this.prisma.article.create({
             data: {
               websiteId: website.id,
               canonicalUrl: item.canonicalUrl,
@@ -349,20 +430,54 @@ export class WebsitesService {
               healthStatus: 'HEALTHY',
             },
           });
-          articlesNew++;
-        } else if (existing.contentHash !== contentHash) {
-          await this.prisma.article.update({
-            where: { id: existing.id },
+          await this.prisma.articleVersion.create({
             data: {
-              title: item.title,
-              excerpt: item.excerpt,
-              content: item.content,
-              featuredImage: item.featuredImage ?? existing.featuredImage,
-              wordCount,
+              articleId: created.id,
               contentHash,
-              healthStatus: 'HEALTHY',
+              title: item.title,
+              content: item.content,
             },
           });
+          existingByIdentity.set(idKey, {
+            id: created.id,
+            canonicalUrl: created.canonicalUrl,
+            contentHash,
+            featuredImage: created.featuredImage,
+          });
+          articlesNew++;
+        } else if (existing.contentHash !== contentHash) {
+          await this.prisma.$transaction(async (tx) => {
+            await tx.article.update({
+              where: { id: existing.id },
+              data: {
+                title: item.title,
+                excerpt: item.excerpt,
+                content: item.content,
+                featuredImage: item.featuredImage ?? existing.featuredImage,
+                wordCount,
+                contentHash,
+                healthStatus: 'HEALTHY',
+              },
+            });
+            await tx.articleVersion.create({
+              data: {
+                articleId: existing.id,
+                contentHash,
+                title: item.title,
+                content: item.content,
+              },
+            });
+            // Flag unscheduled draft/approved creatives for re-review when source content changed
+            await tx.pinCreative.updateMany({
+              where: {
+                articleId: existing.id,
+                status: { in: [PinStatus.DRAFT, PinStatus.REVIEWED, PinStatus.SELECTED, PinStatus.APPROVED] },
+                externalDelivery: null,
+              },
+              data: { status: PinStatus.NEEDS_REVIEW },
+            });
+          });
+          existing.contentHash = contentHash;
           articlesUpdated++;
         }
       }
@@ -374,13 +489,17 @@ export class WebsitesService {
           articlesFound,
           articlesNew,
           articlesUpdated,
+          errorMessage: partialCursor ? `Partial resume cursor: page ${partialCursor}` : null,
           completedAt: new Date(),
         },
       });
 
       await this.prisma.website.update({
         where: { id: website.id },
-        data: { lastSyncAt: new Date(), lastSyncError: null },
+        data: {
+          lastSyncAt: new Date(),
+          lastSyncError: partialCursor ? `Resumable at page ${partialCursor}` : null,
+        },
       });
 
       await this.auditService.logAction({
@@ -388,7 +507,7 @@ export class WebsitesService {
         action: 'WEBSITE_SYNCED',
         resourceType: 'WEBSITE',
         resourceId: website.id,
-        diffJson: { articlesFound, articlesNew, articlesUpdated },
+        diffJson: { articlesFound, articlesNew, articlesUpdated, nextResumePage: partialCursor },
       });
 
       return {
@@ -398,7 +517,10 @@ export class WebsitesService {
         articlesFound,
         articlesNew,
         articlesUpdated,
-        message: `Synced ${articlesFound} article(s): ${articlesNew} new, ${articlesUpdated} updated.`,
+        nextResumePage: partialCursor,
+        message: `Synced ${articlesFound} article(s): ${articlesNew} new, ${articlesUpdated} updated.${
+          partialCursor ? ` Resumable from page ${partialCursor}.` : ''
+        }`,
       };
     } catch (err: any) {
       if (err instanceof SSRFSecurityError && !err.message.includes('DNS resolution failure')) {
@@ -537,28 +659,21 @@ export class WebsitesService {
     }
 
     try {
-      const headers = { 'User-Agent': 'PinPilot-LinkProbe/1.0' };
-      let res = await fetch(trimmed, {
-        method: 'HEAD',
-        redirect: 'follow',
-        headers,
-        signal: AbortSignal.timeout(5000),
-      });
+      let res = await safeFetch(
+        trimmed,
+        { method: 'HEAD', headers: { 'User-Agent': 'PinPilot-LinkProbe/1.0' } },
+        3,
+        5000,
+      );
 
       if (res.status === 405 || res.status === 403 || res.status === 501) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
-        try {
-          res = await fetch(trimmed, {
-            method: 'GET',
-            redirect: 'follow',
-            headers: { ...headers, Range: 'bytes=0-1023' },
-            signal: controller.signal,
-          });
-          await res.body?.cancel().catch(() => {});
-        } finally {
-          clearTimeout(timer);
-        }
+        res = await safeFetch(
+          trimmed,
+          { method: 'GET', headers: { 'User-Agent': 'PinPilot-LinkProbe/1.0', Range: 'bytes=0-1023' } },
+          3,
+          5000,
+        );
+        await res.body?.cancel().catch(() => {});
       }
 
       const latencyMs = Date.now() - start;
@@ -599,9 +714,9 @@ export class WebsitesService {
 
   private async collectSitemapPageUrls(sitemapUrl: string, depth = 1): Promise<string[]> {
     await validateSafeUrl(sitemapUrl);
-    const res = await safeFetch(sitemapUrl);
+    const res = await safeFetchText(sitemapUrl, 5 * 1024 * 1024, 15000);
     if (!res.ok) return [];
-    const xml = await res.text();
+    const xml = res.text;
     const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?(https?:\/\/[^<\s\]]+)(?:\]\]>)?\s*<\/loc>/gi)].map((m) =>
       m[1].trim(),
     );
@@ -609,12 +724,12 @@ export class WebsitesService {
     if (depth > 0 && /<sitemapindex/i.test(xml)) {
       const postSitemaps = locs
         .filter((u) => /post|article|blog|news|page/i.test(u) || !/user|author|tag|category/i.test(u))
-        .slice(0, 4);
+        .slice(0, 15);
       const nested: string[] = [];
       for (const child of postSitemaps) {
         try {
           nested.push(...(await this.collectSitemapPageUrls(child, depth - 1)));
-          if (nested.length >= 60) break;
+          if (nested.length >= 250) break;
         } catch {}
       }
       return nested;
@@ -741,6 +856,9 @@ export class WebsitesService {
               userId,
             );
             results.push({ url: rawUrl, domain: info.domain, status: 'created', websiteId: created.id });
+            if (process.env.NODE_ENV !== 'test') {
+              void this.syncWebsite(created.id, userId).catch(() => {});
+            }
           } catch (err: any) {
             results.push({ url: rawUrl, status: 'failed', reason: err?.message || 'Import failed' });
           }

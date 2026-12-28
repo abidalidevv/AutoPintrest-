@@ -195,7 +195,9 @@ describe('Milestone M8: Analytics Sync & Attribution Ledger', () => {
       // Cost = $0.05 -> Net Profit = $30.11 - $0.05 = $30.06
       expect(pieEntry.totalCostUsd).toBe(0.05);
       expect(pieEntry.estimatedNetProfitUsd).toBeGreaterThan(30.0);
-      expect(pieEntry.netUnitMarginPercent).toBeGreaterThan(50000); // Massive positive ROI on organic traffic
+      expect(pieEntry.netUnitMarginPercent).toBeGreaterThan(99);
+      expect(pieEntry.netUnitMarginPercent).toBeLessThanOrEqual(100);
+      expect(pieEntry.roiPercent).toBeGreaterThan(50000); // Massive positive ROI on organic traffic
 
       // Summary checks
       expect(summary.totalGa4Sessions).toBe(357);

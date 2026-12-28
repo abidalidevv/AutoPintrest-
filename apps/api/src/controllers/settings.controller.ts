@@ -2,11 +2,11 @@ import { Controller, Get, Patch, Post, Body, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { SettingsService } from '../services/settings.service.js';
 import { UpdateSettingsDto, TestStockProviderDto, TestAiProviderDto } from '../dto/settings.dto.js';
-import { AuthGuard } from '../guards/auth.guard.js';
+import { AuthGuard, OwnerGuard } from '../guards/auth.guard.js';
 
 @ApiTags('Settings')
 @ApiBearerAuth()
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, OwnerGuard)
 @Controller('settings')
 export class SettingsController {
   constructor(private readonly settingsService: SettingsService) {}

@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsUUID, IsEnum, IsOptional, IsInt, Min, Max, IsArray, IsBoolean } from 'class-validator';
+import { IsTimeZone, IsString, IsNotEmpty, IsUUID, IsEnum, IsOptional, IsInt, Min, Max, IsArray, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ApprovalMode } from '@pinpilot/database';
@@ -78,20 +78,27 @@ export class CreateCampaignDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  dailyPinCap?: number = 5;
+  @Max(50)
+  dailyPinCap?: number;
 
   @ApiPropertyOptional({ default: 5 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(50)
   dailyPinBudget?: number;
 
-  @ApiPropertyOptional({ default: 2 })
+  @IsOptional()
+  @IsTimeZone()
+  timeZone?: string;
+
+  @ApiPropertyOptional({ maximum: 168 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(168)
   pinIntervalHours?: number;
 
   @ApiPropertyOptional({ default: true })
@@ -145,6 +152,11 @@ export class GenerateBatchDto {
   @IsString()
   provider?: 'auto' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini';
 
+  @ApiPropertyOptional({ example: false, description: 'Allow automatic failover to other configured providers when an explicit provider fails' })
+  @IsOptional()
+  @IsBoolean()
+  allowFailover?: boolean;
+
   @ApiPropertyOptional({ example: 3 })
   @IsOptional()
   @IsInt()
@@ -193,6 +205,17 @@ export class UpdateCampaignDto {
   @Min(1)
   @Max(50)
   dailyPinBudget?: number;
+
+  @IsOptional()
+  @IsTimeZone()
+  timeZone?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(168)
+  pinIntervalHours?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

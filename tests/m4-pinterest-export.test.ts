@@ -54,9 +54,10 @@ describe('Milestone M4: Pinterest Integration & Export Pack Utility', () => {
       const pack = generateExportPack(pins);
 
       expect(pack.totalItems).toBe(2);
-      expect(pack.csvContent).toContain('Title,Media URL,Destination URL,Board Name,Description,Alt Text,Publish Time');
+      expect(pack.csvContent).toContain('Title,Media URL,Pinterest board,Thumbnail,Description,Link,Publish date,Keywords');
       expect(pack.csvContent).toContain('"Sourdough Open Crumb Secrets, Step-by-Step"');
       expect(pack.csvContent).toContain('"Learn the exact fermentation window and ""hydration"" formula for airy bread."');
+      expect(pack.csvContent).toContain('2026-11-20T18:00:00');
 
       // Check JSON manifest
       const manifest = JSON.parse(pack.jsonManifest);

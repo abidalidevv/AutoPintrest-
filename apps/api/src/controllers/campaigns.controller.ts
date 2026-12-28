@@ -54,7 +54,7 @@ export class CampaignsController {
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.campaignsService.togglePause(id, user.id);
+    return this.campaignsService.setActive(id, user.id, false);
   }
 
   @Post(':id/resume')
@@ -63,7 +63,7 @@ export class CampaignsController {
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.campaignsService.togglePause(id, user.id);
+    return this.campaignsService.setActive(id, user.id, true);
   }
 
   @Post(':id/generate')

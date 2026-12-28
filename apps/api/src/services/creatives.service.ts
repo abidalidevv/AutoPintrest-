@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service.js';
+import { awaitHandoff, getSharedQueue } from '../common/redis.service.js';
 import { AuditService } from './audit.service.js';
 import { CreateCreativeDto, UpdateCreativeDto, CreativeQueryDto } from '../dto/creative.dto.js';
 import { PinStatus } from '@pinpilot/database';
@@ -104,12 +105,14 @@ export class CreativesService {
       this.prisma.pinCreative.findMany({
         where,
         include: {
+          externalDelivery: { select: { channel: true, releaseAt: true, batchId: true } },
           article: { select: { id: true, title: true, canonicalUrl: true } },
           campaign: {
             select: {
               id: true,
               name: true,
               nicheId: true,
+              website: { select: { id: true, domain: true } },
               niche: { select: { id: true, name: true } },
             },
           },
@@ -220,9 +223,15 @@ export class CreativesService {
       throw new BadRequestException('Cannot modify metadata of already published pins.');
     }
 
+    if (existing.status === PinStatus.SCHEDULED || existing.status === PinStatus.PROCESSING) {
+      throw new BadRequestException('Cancel scheduled deliveries before editing this creative.');
+    }
     const updated = await this.prisma.pinCreative.update({
-      where: { id },
+      where: { id, externalDelivery: null, updatedAt: existing.updatedAt, pins: { none: {
+        status: { in: ['SCHEDULED', 'PROCESSING', 'RETRY_WAIT', 'RATE_LIMITED'] },
+      } } },
       data: {
+        status: PinStatus.DRAFT,
         title: data.title !== undefined ? data.title.trim() : undefined,
         description: data.description !== undefined ? data.description.trim() : undefined,
         destinationUrl: data.destinationUrl !== undefined ? data.destinationUrl.trim() : undefined,
@@ -253,7 +262,7 @@ export class CreativesService {
     this.validateStatusTransition(existing.status, PinStatus.REVIEWED);
 
     const updated = await this.prisma.pinCreative.update({
-      where: { id },
+      where: { id, externalDelivery: null, updatedAt: existing.updatedAt, status: existing.status },
       data: {
         status: PinStatus.REVIEWED,
       },
@@ -277,7 +286,7 @@ export class CreativesService {
     this.validateStatusTransition(existing.status, PinStatus.SELECTED);
 
     const updated = await this.prisma.pinCreative.update({
-      where: { id },
+      where: { id, externalDelivery: null, updatedAt: existing.updatedAt, status: existing.status },
       data: {
         status: PinStatus.SELECTED,
       },
@@ -301,7 +310,7 @@ export class CreativesService {
     this.validateStatusTransition(existing.status, PinStatus.APPROVED);
 
     const updated = await this.prisma.pinCreative.update({
-      where: { id },
+      where: { id, externalDelivery: null, updatedAt: existing.updatedAt, status: existing.status },
       data: {
         status: PinStatus.APPROVED,
         rejectionReason: null,
@@ -326,7 +335,7 @@ export class CreativesService {
     this.validateStatusTransition(existing.status, PinStatus.REJECTED);
 
     const updated = await this.prisma.pinCreative.update({
-      where: { id },
+      where: { id, externalDelivery: null, updatedAt: existing.updatedAt, status: existing.status },
       data: {
         status: PinStatus.REJECTED,
         rejectionReason: reason,
@@ -352,7 +361,7 @@ export class CreativesService {
     this.validateStatusTransition(existing.status, PinStatus.ARCHIVED);
 
     const updated = await this.prisma.pinCreative.update({
-      where: { id },
+      where: { id, externalDelivery: null, updatedAt: existing.updatedAt, status: existing.status },
       data: {
         status: PinStatus.ARCHIVED,
       },
@@ -376,7 +385,7 @@ export class CreativesService {
     this.validateStatusTransition(existing.status, PinStatus.REGENERATE_REQUIRED);
 
     const updated = await this.prisma.pinCreative.update({
-      where: { id },
+      where: { id, externalDelivery: null, updatedAt: existing.updatedAt, status: existing.status },
       data: {
         status: PinStatus.REGENERATE_REQUIRED,
       },
@@ -391,6 +400,18 @@ export class CreativesService {
       resourceType: 'CREATIVE',
       resourceId: id,
     });
+
+    if (process.env.NODE_ENV !== 'test') {
+      try {
+        await awaitHandoff(
+          getSharedQueue('pin-generation').add(
+            'regenerate-creative',
+            { creativeId: id, userId },
+            { jobId: `regen_${id}_${Date.now()}`, removeOnComplete: 200, removeOnFail: 100 },
+          ),
+        );
+      } catch {}
+    }
 
     return { success: true, ...updated, creative: updated };
   }
@@ -416,7 +437,7 @@ export class CreativesService {
         id: { in: cleanIds },
         campaign: { userId },
       },
-      select: { id: true, status: true },
+      select: { id: true, status: true, updatedAt: true },
     });
 
     if (ownedCreatives.length !== cleanIds.length) {
@@ -439,13 +460,16 @@ export class CreativesService {
     const rejectionReason = action === 'REJECT' ? (reason || 'Bulk operator rejection') : null;
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.pinCreative.updateMany({
-        where: { id: { in: cleanIds } },
+      const changed = await tx.pinCreative.updateMany({
+        where: { externalDelivery: null, OR: ownedCreatives.map(({ id, status, updatedAt }) => ({ id, status, updatedAt })) },
         data: {
           status: targetStatus,
           rejectionReason,
         },
       });
+      if (changed.count !== cleanIds.length) {
+        throw new BadRequestException('A creative changed while reviewing. Refresh before trying again.');
+      }
 
       await tx.auditLog.create({
         data: {
@@ -456,6 +480,20 @@ export class CreativesService {
         },
       });
     });
+
+    if (action === 'REGENERATE' && process.env.NODE_ENV !== 'test') {
+      for (const cid of cleanIds) {
+        try {
+          await awaitHandoff(
+            getSharedQueue('pin-generation').add(
+              'regenerate-creative',
+              { creativeId: cid, userId },
+              { jobId: `regen_${cid}_${Date.now()}`, removeOnComplete: 200, removeOnFail: 100 },
+            ),
+          );
+        } catch {}
+      }
+    }
 
     return {
       success: true,
