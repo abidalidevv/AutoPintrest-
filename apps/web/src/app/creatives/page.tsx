@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { publishingApi } from '@/lib/api/publishing.api';
-import { websitesApi } from '@/lib/api/websites.api';
+import { WordPressDeliveryModal } from '@/components/WordPressDeliveryModal';
 import Link from 'next/link';
 import {
   Images,
@@ -62,6 +62,7 @@ export default function CreativesPage() {
 
   // Selection State
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [wpDeliveryTarget, setWpDeliveryTarget] = useState<{ websiteId: string; campaignId?: string; creativeIds: string[] } | null>(null);
 
   // Inspect / Edit Modal State
   const [inspectCreative, setInspectCreative] = useState<PinCreative | null>(null);
@@ -591,25 +592,18 @@ export default function CreativesPage() {
                 Export CSV / RSS ({selectedIds.length})
               </button>
               <button
-                onClick={async () => {
+                onClick={() => {
                   const first = creatives.find((c: any) => c.id === selectedIds[0]) as any;
                   const siteId = first?.campaign?.websiteId || first?.websiteId;
                   if (!siteId) {
-                    window.alert('Select creatives linked to a website to test WordPress Connector push.');
+                    window.alert('Select creatives linked to a website to open WordPress Connector delivery.');
                     return;
                   }
-                  try {
-                    const res = await websitesApi.pushWordPressConnector(siteId, {
-                      creativeIds: selectedIds,
-                      campaignId: first?.campaignId,
-                      dryRun: true,
-                    });
-                    window.alert(
-                      `WordPress Connector Dry-Run Preview:\nWould Push: ${res.wouldPushCount ?? 0}\nBlocked (Duplicates/Mismatch): ${res.blockedCount ?? 0}\nRSS Feed: ${res.rssFeedUrl}`,
-                    );
-                  } catch (e: any) {
-                    window.alert(e?.message || 'WordPress Connector is disabled or not configured for this site.');
-                  }
+                  setWpDeliveryTarget({
+                    websiteId: siteId,
+                    campaignId: first?.campaignId,
+                    creativeIds: [...selectedIds],
+                  });
                 }}
                 className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-sm flex items-center gap-1 cursor-pointer"
               >
@@ -1251,6 +1245,15 @@ export default function CreativesPage() {
       )}
 
       {/* SCHEDULE TO PINTEREST MODAL */}
+      {wpDeliveryTarget && (
+        <WordPressDeliveryModal
+          websiteId={wpDeliveryTarget.websiteId}
+          campaignId={wpDeliveryTarget.campaignId}
+          creativeIds={wpDeliveryTarget.creativeIds}
+          onClose={() => setWpDeliveryTarget(null)}
+          onDelivered={() => void refetch()}
+        />
+      )}
       {scheduleCreativeIds && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-xl bg-white p-6 shadow-xl dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">

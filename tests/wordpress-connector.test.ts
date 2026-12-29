@@ -1,10 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
-import { EncryptionService } from '../packages/shared/src/index.js';
+import { EncryptionService, PAUSE_KEY } from '../packages/shared/src/index.js';
 import {
   WordPressConnectorService,
   WORDPRESS_CONNECTOR_CHANNEL,
 } from '../apps/api/src/services/wordpress-connector.service.js';
+import { syncWordPressConnectorAutoSchedule } from '../apps/worker/src/wordpress-connector-sync.js';
 
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -264,5 +267,180 @@ describe('Optional WordPress Connector v1.1 (Additive & Backward Compatible)', (
       reason: 'DUPLICATE_EXTERNAL_DELIVERY',
       existingChannel: WORDPRESS_CONNECTOR_CHANNEL,
     });
+  });
+
+  it('uses shared PAUSE_KEY (pinpilot:publishing_paused) and fails closed when Redis is unavailable', async () => {
+    const apiSrc = readFileSync(
+      path.resolve(process.cwd(), 'apps/api/src/services/wordpress-connector.service.ts'),
+      'utf8',
+    );
+    const workerSrc = readFileSync(
+      path.resolve(process.cwd(), 'apps/worker/src/wordpress-connector-sync.ts'),
+      'utf8',
+    );
+    expect(PAUSE_KEY).toBe('pinpilot:publishing_paused');
+    expect(apiSrc).not.toContain('pinpilot:global_pause');
+    expect(apiSrc).toContain('redis.get(PAUSE_KEY)');
+    expect(apiSrc).toContain('if (!redis) return true;');
+    expect(workerSrc).toContain('redis.get(PAUSE_KEY)');
+    expect(workerSrc).toContain('if (!redis) return true;');
+
+    // In NODE_ENV=test getSharedRedis() returns null -> real default pauseChecker MUST fail closed
+    const { prisma } = makeBaseMocks({
+      wpConnectorEnabled: true,
+      preferredPublishingMethod: 'WORDPRESS_CONNECTOR',
+    });
+    const service = new WordPressConnectorService(prisma);
+    await expect(
+      service.pushCreatives('site-1', 'owner-1', { creativeIds: ['c-1'], dryRun: false }),
+    ).rejects.toThrow(/PUBLISHING_PAUSED_OR_REDIS_UNAVAILABLE/);
+  });
+
+  it('rejects malformed or missing acceptedIds acknowledgements and rolls back reservations', async () => {
+    const creative = {
+      id: 'c-ack-1',
+      status: 'APPROVED',
+      title: 'Ack Check',
+      description: 'Desc',
+      destinationUrl: 'https://gardencrafted.online/ack',
+      imageUrl: 'http://localhost:4000/uploads/creatives/c-ack-1.png',
+      externalDelivery: null,
+      pins: [],
+    };
+    const { prisma, deliveries } = makeBaseMocks({
+      wpConnectorEnabled: true,
+      preferredPublishingMethod: 'WORDPRESS_CONNECTOR',
+      creatives: [creative],
+    });
+    const service = new WordPressConnectorService(prisma);
+    service.setPauseCheckerForTest(async () => false);
+    service.setLocalPngReaderForTest(async () => ({ buffer: TINY_PNG, filename: 'c-ack-1.png' }));
+    service.setHttpFetcherForTest(async (url) => {
+      if (url.endsWith('/media')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, url: 'https://gardencrafted.online/wp-content/uploads/c-ack-1.png' }),
+          text: async () => '',
+        };
+      }
+      // Missing acceptedIds must NOT be treated as success!
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true }),
+        text: async () => '',
+      };
+    });
+
+    await expect(
+      service.pushCreatives('site-1', 'owner-1', { creativeIds: ['c-ack-1'], dryRun: false }),
+    ).rejects.toThrow(/INVALID_WORDPRESS_ACK/);
+    expect(deliveries.size).toBe(0);
+  });
+
+  it('runs persistent background wpConnectorAutoSchedule worker with spacing, pause guard, and rollback recovery', async () => {
+    const deliveries = new Map<string, any>();
+    const site = {
+      id: 'site-auto-1',
+      userId: 'owner-1',
+      name: 'Garden Crafted',
+      domain: 'gardencrafted.online',
+      baseUrl: 'https://gardencrafted.online',
+      preferredPublishingMethod: 'WORDPRESS_CONNECTOR',
+      wpConnectorEnabled: true,
+      wpConnectorAutoSchedule: true,
+      wpConnectorDefaultBoard: 'Auto Board',
+      wpConnectorUrl: 'https://gardencrafted.online/wp-json/pinpilot-connector/v1',
+      wpConnectorTokenEncrypted: makeEncryptedToken('pp_wp_worker_tok'),
+    };
+    const db: any = {
+      $queryRaw: vi.fn().mockResolvedValue([{ id: 'owner-1' }]),
+      website: {
+        findMany: vi.fn().mockResolvedValue([site]),
+        update: vi.fn().mockResolvedValue(site),
+      },
+      pinCreative: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'wc-1',
+            title: 'Auto Pin 1',
+            description: 'Desc 1',
+            destinationUrl: 'https://gardencrafted.online/p1',
+            imageUrl: 'http://localhost:4000/uploads/creatives/wc-1.png',
+            campaign: { preferredPublishingMethod: 'WORDPRESS_CONNECTOR', wpConnectorEnabled: true, pinIntervalHours: 2 },
+          },
+          {
+            id: 'wc-2',
+            title: 'Auto Pin 2',
+            description: 'Desc 2',
+            destinationUrl: 'https://gardencrafted.online/p2',
+            imageUrl: 'http://localhost:4000/uploads/creatives/wc-2.png',
+            campaign: { preferredPublishingMethod: 'WORDPRESS_CONNECTOR', wpConnectorEnabled: true, pinIntervalHours: 2 },
+          },
+        ]),
+      },
+      externalDelivery: {
+        findFirst: vi.fn().mockResolvedValue({ releaseAt: new Date('2027-02-01T10:00:00.000Z') }),
+        findUnique: vi.fn().mockImplementation(async ({ where }) => deliveries.get(where.creativeId) ?? null),
+        create: vi.fn().mockImplementation(async ({ data }) => {
+          deliveries.set(data.creativeId, data);
+          return data;
+        }),
+        deleteMany: vi.fn().mockImplementation(async ({ where }) => {
+          for (const [k, v] of deliveries.entries()) {
+            if (where.batchId && v.batchId !== where.batchId) continue;
+            if (where.creativeId?.in && !where.creativeId.in.includes(k)) continue;
+            deliveries.delete(k);
+          }
+          return { count: 1 };
+        }),
+      },
+      pin: { findFirst: vi.fn().mockResolvedValue(null) },
+      $transaction: async (fn: any) => fn(db),
+    };
+
+    // 1. Paused -> skipped cleanly
+    const pausedRes = await syncWordPressConnectorAutoSchedule({
+      db,
+      isPaused: async () => true,
+      validateUrl: async () => ({}),
+    });
+    expect(pausedRes.skippedPaused).toBe(true);
+    expect(pausedRes.pushedCount).toBe(0);
+
+    // 2. Active -> uploads PNGs, spaces releaseAt by 2h after latest, verifies explicit ack
+    const posted: any[] = [];
+    const okRes = await syncWordPressConnectorAutoSchedule({
+      db,
+      isPaused: async () => false,
+      validateUrl: async () => ({}),
+      now: () => new Date('2027-01-31T10:00:00.000Z'),
+      readLocalPng: async () => ({ buffer: TINY_PNG, filename: 'pin.png' }),
+      httpFetch: async (url, init) => {
+        if (url.endsWith('/media')) {
+          const b = JSON.parse(String(init.body));
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, url: `https://gardencrafted.online/wp-content/uploads/${b.creativeId}.png` }),
+            text: async () => '',
+          };
+        }
+        const b = JSON.parse(String(init.body));
+        posted.push(b);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, acceptedIds: ['wc-1', 'wc-2'], duplicateIds: [] }),
+          text: async () => '',
+        };
+      },
+    });
+    expect(okRes.skippedPaused).toBe(false);
+    expect(okRes.pushedCount).toBe(2);
+    expect(posted[0].items[0].releaseAt).toBe('2027-02-01T12:00:00.000Z');
+    expect(posted[0].items[1].releaseAt).toBe('2027-02-01T14:00:00.000Z');
+    expect(deliveries.size).toBe(2);
   });
 });

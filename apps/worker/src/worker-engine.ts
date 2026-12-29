@@ -9,6 +9,7 @@ import {
 import { DEMO_SCHEDULED_PINS, ScheduledPinDto } from '@pinpilot/shared';
 import { reconcileOrphanedJobs, closeReconcilerQueues } from './reconciler.js';
 import { syncDueWebsites } from './website-sync.js';
+import { syncWordPressConnectorAutoSchedule } from './wordpress-connector-sync.js';
 
 export interface WorkerConfig {
   pollIntervalMs?: number; // Default 10 seconds
@@ -22,6 +23,7 @@ export class WorkerEngine {
   private pollTimer?: NodeJS.Timeout;
   private reconcileTimer?: NodeJS.Timeout;
   private websiteSyncTimer?: NodeJS.Timeout;
+  private wpConnectorTimer?: NodeJS.Timeout;
   private dispatcher: PinDispatcher;
   private reconciler: JobReconciler;
   private inMemoryQueue: ScheduledPinDto[] =
@@ -65,6 +67,14 @@ export class WorkerEngine {
         });
       }, 300000);
       this.websiteSyncTimer.unref?.();
+
+      // 5. Optional WordPress Connector auto-schedule sweep (only for opted-in sites, fail-closed on PAUSE_KEY)
+      this.wpConnectorTimer = setInterval(() => {
+        this.runWordPressConnectorAutoSchedule().catch((err) => {
+          console.error('[Worker Engine] Error in WordPress Connector auto-schedule:', err.message);
+        });
+      }, 120000);
+      this.wpConnectorTimer.unref?.();
     }
 
     // Slot proposals are read-only. Only the explicit scheduling endpoint may enqueue jobs.
@@ -77,6 +87,7 @@ export class WorkerEngine {
     if (this.pollTimer) clearInterval(this.pollTimer);
     if (this.reconcileTimer) clearInterval(this.reconcileTimer);
     if (this.websiteSyncTimer) clearInterval(this.websiteSyncTimer);
+    if (this.wpConnectorTimer) clearInterval(this.wpConnectorTimer);
     await closeReconcilerQueues();
     console.log('[Worker Engine] Daemon stopped cleanly.');
   }
@@ -84,6 +95,11 @@ export class WorkerEngine {
   async runScheduledWebsiteSync(): Promise<number> {
     if (process.env.NODE_ENV === 'test') return 0;
     return syncDueWebsites(new Date());
+  }
+
+  async runWordPressConnectorAutoSchedule() {
+    if (process.env.NODE_ENV === 'test') return null;
+    return syncWordPressConnectorAutoSchedule();
   }
 
   async runReconciliation(): Promise<number> {

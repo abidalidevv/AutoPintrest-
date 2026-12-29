@@ -114,7 +114,10 @@ This feature is **optional and disabled by default**. All existing methods (Offi
    - Click **Test Connection** in PinPilot AI (confirms plugin version & health).
    - Click **Test Image Upload** (uploads a tiny test PNG to your WordPress Media Library and verifies the permanent public `https://` URL returned).
 4. **Push & Schedule Pins (Works While Your PC Is Off):**
-   - In **Creatives**, select approved Pins and click **WP Connector** to preview (dry-run shows duplicates blocked across CSV, RSS, API, and Sandbox).
+   - In **Creatives**, select approved Pins and click **WP Connector** to open the delivery modal.
+   - Choose **Board Name**, **Start Date & Time**, and **Interval (minutes)**, click **Preview (Dry-Run)** first, then check the confirmation box and click **Confirm Real Delivery**.
+   - Alternatively, enable **Automatic RSS Scheduling** (`wpConnectorAutoSchedule`) inside **Websites → WP Connector** so the background worker automatically uploads approved PNGs and spaces future UTC releases every 2 minutes while PinPilot is running.
+   - **Emergency Pause Note:** `PAUSE ALL` (`pinpilot:publishing_paused`) stops all new deliveries immediately (and fails closed if Redis is offline). Previously transferred releases already stored on your WordPress site must be cancelled or suspended separately in WordPress Admin.
    - When real PNGs are pushed (read from `C:`, `D:`, or any configured Pin Storage drive), WordPress hosts permanent public HTTPS URLs and serves scheduled future `releaseAt` items automatically in:
      - Website feed: `https://YOURSITE/wp-json/pinpilot-connector/v1/rss.xml`
      - Per-board feed: `https://YOURSITE/wp-json/pinpilot-connector/v1/boards/<board-slug>.xml`

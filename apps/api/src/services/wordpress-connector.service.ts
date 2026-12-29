@@ -10,7 +10,7 @@ import path from 'node:path';
 import { resolvePinReadRoot, resolveUploadsDir } from '@pinpilot/config';
 import { lockOwner, matchesWebsite } from '@pinpilot/database';
 import { validateSafeUrl } from '@pinpilot/integrations';
-import { EncryptionService } from '@pinpilot/shared';
+import { EncryptionService, PAUSE_KEY } from '@pinpilot/shared';
 import { PrismaService } from '../common/prisma.service.js';
 import { getSharedRedis } from '../common/redis.service.js';
 import type {
@@ -22,7 +22,6 @@ import type {
 export const WORDPRESS_CONNECTOR_CHANNEL = 'WORDPRESS_CONNECTOR';
 
 const BLOCKING_PIN_STATUSES = ['SCHEDULED', 'PROCESSING', 'PUBLISHED', 'DRY_RUN_READY'] as const;
-const GLOBAL_PAUSE_REDIS_KEY = 'pinpilot:global_pause';
 
 // Valid minimal 1x1 PNG (68 bytes) for verifying WordPress Media Library write end-to-end
 const TEST_PNG_BUFFER = Buffer.from(
@@ -139,12 +138,13 @@ export class WordPressConnectorService {
   private httpFetcher: ConnectorHttpFetcher = (url, init) => fetch(url, init) as any;
   private pauseChecker: () => Promise<boolean> = async () => {
     const redis = await getSharedRedis();
-    if (!redis) return false;
+    // Fail closed: if Redis is unavailable we cannot verify Emergency Pause All status.
+    if (!redis) return true;
     try {
-      const val = await redis.get(GLOBAL_PAUSE_REDIS_KEY);
+      const val = await redis.get(PAUSE_KEY);
       return val === 'true' || val === '1';
     } catch {
-      return false;
+      return true;
     }
   };
   private localPngReader: (imageUrl: string) => Promise<{ buffer: Buffer; filename: string } | null> =
@@ -528,7 +528,7 @@ export class WordPressConnectorService {
     const isDryRun = dto.dryRun !== false;
     if (!isDryRun && (await this.pauseChecker())) {
       throw new ServiceUnavailableException(
-        'GLOBAL_PAUSE_ACTIVE: Emergency Pause All is enabled. Resume publishing before sending to WordPress Connector.',
+        'PUBLISHING_PAUSED_OR_REDIS_UNAVAILABLE: Emergency Pause All (pinpilot:publishing_paused) is active or Redis is unavailable. Previously transferred WordPress releases require separate cancellation or suspension in WordPress Admin.',
       );
     }
 
@@ -839,11 +839,33 @@ export class WordPressConnectorService {
         throw new ServiceUnavailableException(msg);
       }
 
-      const ack = await res.json().catch(() => ({}));
-      const acceptedIds: string[] = Array.isArray(ack?.acceptedIds)
-        ? ack.acceptedIds
-        : reserved.map((r) => r.creativeId);
-      const duplicateIds: string[] = Array.isArray(ack?.duplicateIds) ? ack.duplicateIds : [];
+      let ack: any;
+      try {
+        ack = await res.json();
+      } catch {
+        ack = null;
+      }
+
+      if (!ack || typeof ack !== 'object' || ack.ok !== true || !Array.isArray(ack.acceptedIds)) {
+        await this.prisma.externalDelivery.deleteMany({
+          where: { userId, batchId, channel: WORDPRESS_CONNECTOR_CHANNEL },
+        });
+        const msg =
+          'INVALID_WORDPRESS_ACK: WordPress did not return a valid acceptance acknowledgement ({ ok: true, acceptedIds: [...] }). Reservations rolled back; retry safely.';
+        await this.prisma.website.update({
+          where: { id: website.id },
+          data: { wpConnectorLastError: msg },
+        });
+        throw new ServiceUnavailableException(msg);
+      }
+
+      const reservedIdSet = new Set(reserved.map((r) => r.creativeId));
+      const acceptedIds: string[] = ack.acceptedIds.filter(
+        (id: unknown): id is string => typeof id === 'string' && reservedIdSet.has(id),
+      );
+      const duplicateIds: string[] = Array.isArray(ack.duplicateIds)
+        ? ack.duplicateIds.filter((id: unknown): id is string => typeof id === 'string' && reservedIdSet.has(id))
+        : [];
       const confirmedSet = new Set([...acceptedIds, ...duplicateIds]);
 
       // Remove reservations for any item WordPress explicitly rejected so it stays retryable
