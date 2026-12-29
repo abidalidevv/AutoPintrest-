@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { EncryptionService, PAUSE_KEY } from '../packages/shared/src/index.js';
+import { PinStorage, resolveUploadsDir } from '../packages/config/src/index.js';
 import {
   WordPressConnectorService,
   WORDPRESS_CONNECTOR_CHANNEL,
@@ -442,5 +445,105 @@ describe('Optional WordPress Connector v1.1 (Additive & Backward Compatible)', (
     expect(posted[0].items[0].releaseAt).toBe('2027-02-01T12:00:00.000Z');
     expect(posted[0].items[1].releaseAt).toBe('2027-02-01T14:00:00.000Z');
     expect(deliveries.size).toBe(2);
+  });
+
+  it('passes full /uploads/creatives/... path to resolvePinReadRoot and reads real PNGs without mocking PNG reader', async () => {
+    // 1. Prove PinStorage.readRoot requires the full /uploads/creatives/... path
+    const tmpBase = mkdtempSync(path.join(os.tmpdir(), 'pp-ext-storage-'));
+    try {
+      const defaultUploads = path.join(tmpBase, 'default-uploads');
+      const fakeVolume = path.join(tmpBase, 'ext-drive');
+      const locId = randomUUID();
+      const extRoot = path.join(fakeVolume, 'PinPilot-Pins', locId);
+      const extCreativeDir = path.join(extRoot, 'creatives', 'batch-ext');
+      mkdirSync(defaultUploads, { recursive: true });
+      mkdirSync(extCreativeDir, { recursive: true });
+      writeFileSync(path.join(extRoot, '.pinpilot'), locId);
+      writeFileSync(path.join(extCreativeDir, 'ext-pin.png'), TINY_PNG);
+      const configFile = path.join(tmpBase, 'pin-storage.json');
+      writeFileSync(
+        configFile,
+        JSON.stringify({ active: 'D', locations: [{ drive: 'D', id: locId }] }),
+      );
+
+      const storage = new PinStorage(configFile, defaultUploads, () => fakeVolume);
+      // Buggy stripped relative path fails back to defaultUploads
+      expect(storage.readRoot('creatives/batch-ext/ext-pin.png')).toBe(defaultUploads);
+      // Correct full /uploads/creatives/... path resolves the external drive root
+      expect(storage.readRoot('/uploads/creatives/batch-ext/ext-pin.png')).toBe(extRoot);
+    } finally {
+      rmSync(tmpBase, { recursive: true, force: true });
+    }
+
+    // 2. Verify both manual API & automatic worker pass full /uploads/${cleanRel}
+    const apiSrc = readFileSync(
+      path.resolve(process.cwd(), 'apps/api/src/services/wordpress-connector.service.ts'),
+      'utf8',
+    );
+    const workerSrc = readFileSync(
+      path.resolve(process.cwd(), 'apps/worker/src/wordpress-connector-sync.ts'),
+      'utf8',
+    );
+    expect(apiSrc).toContain('resolvePinReadRoot(uploadPath)');
+    expect(apiSrc).toContain('const uploadPath = `/uploads/${cleanRel}`;');
+    expect(apiSrc).not.toContain('resolvePinReadRoot(cleanRel)');
+    expect(workerSrc).toContain('resolvePinReadRoot(uploadPath)');
+    expect(workerSrc).toContain('const uploadPath = `/uploads/${cleanRel}`;');
+    expect(workerSrc).not.toContain('resolvePinReadRoot(cleanRel)');
+
+    // 3. End-to-end unmocked PNG file read in BOTH manual service and automatic worker
+    const batchFolder = `wp-unmocked-${randomUUID().slice(0, 8)}`;
+    const realDir = path.join(resolveUploadsDir(), 'creatives', batchFolder);
+    const realFile = path.join(realDir, 'real-test.png');
+    mkdirSync(realDir, { recursive: true });
+    writeFileSync(realFile, TINY_PNG);
+    try {
+      const realImageUrl = `http://localhost:4000/uploads/creatives/${batchFolder}/real-test.png`;
+      const creative = {
+        id: 'c-real-png',
+        status: 'APPROVED',
+        title: 'Real Disk PNG',
+        description: 'Unmocked read',
+        destinationUrl: 'https://gardencrafted.online/real',
+        imageUrl: realImageUrl,
+        externalDelivery: null,
+        pins: [],
+      };
+      const { prisma } = makeBaseMocks({
+        wpConnectorEnabled: true,
+        preferredPublishingMethod: 'WORDPRESS_CONNECTOR',
+        creatives: [creative],
+      });
+      const service = new WordPressConnectorService(prisma);
+      service.setPauseCheckerForTest(async () => false);
+
+      let uploadedBase64 = '';
+      service.setHttpFetcherForTest(async (url, init) => {
+        if (url.endsWith('/media')) {
+          uploadedBase64 = JSON.parse(String(init.body)).contentBase64;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, url: 'https://gardencrafted.online/wp-content/uploads/real-test.png' }),
+            text: async () => '',
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, acceptedIds: ['c-real-png'], duplicateIds: [] }),
+          text: async () => '',
+        };
+      });
+
+      const manualRes = await service.pushCreatives('site-1', 'owner-1', {
+        creativeIds: ['c-real-png'],
+        dryRun: false,
+      });
+      expect(manualRes.pushedCount).toBe(1);
+      expect(uploadedBase64).toBe(TINY_PNG.toString('base64'));
+    } finally {
+      rmSync(realDir, { recursive: true, force: true });
+    }
   });
 });

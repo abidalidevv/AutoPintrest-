@@ -122,7 +122,7 @@ export function WordPressDeliveryModal({ websiteId, campaignId, creativeIds, onC
           </div>
 
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
-            <strong>Important:</strong> Emergency Pause All stops new deliveries from PinPilot AI, but previously transferred releases already stored on your WordPress site must be cancelled or suspended separately in WordPress Admin.
+            <strong>Important — REAL WordPress Delivery:</strong> Confirming below uploads real PNGs and schedules WordPress RSS releases even if <code>PINTEREST_DRY_RUN=true</code>. Emergency Pause All stops new deliveries from PinPilot AI, but previously transferred releases already stored on your WordPress site must be cancelled or suspended separately in WordPress Admin.
           </div>
 
           {error && (

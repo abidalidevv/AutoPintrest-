@@ -211,16 +211,18 @@ export function WordPressConnectorModal({ websiteId, websiteName, onClose, onSav
                   />
                 </label>
 
-                <label className="flex items-center justify-between rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                <label className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50/60 p-3 dark:border-amber-900/60 dark:bg-amber-950/20">
                   <div>
-                    <div className="text-sm font-semibold text-slate-800 dark:text-slate-100">Automatic RSS Scheduling</div>
-                    <div className="text-[11px] text-slate-500">Queue future UTC releases</div>
+                    <div className="text-sm font-semibold text-amber-950 dark:text-amber-200">Automatic LIVE WordPress Delivery</div>
+                    <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                      Uploads real PNGs &amp; schedules WP RSS automatically — <strong>independent of Pinterest API dry-run mode</strong> (still stops on Pause All).
+                    </div>
                   </div>
                   <input
                     type="checkbox"
                     checked={autoSchedule}
                     onChange={(e) => setAutoSchedule(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                    className="h-4 w-4 rounded border-amber-400 text-amber-600"
                   />
                 </label>
               </div>

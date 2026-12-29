@@ -68,9 +68,10 @@ async function defaultReadLocalPng(imageUrl: string): Promise<{ buffer: Buffer; 
   }
   if (!relative) return null;
   const cleanRel = relative.replace(/^\/+/, '').replace(/\.\./g, '');
+  const uploadPath = `/uploads/${cleanRel}`;
   const roots = new Set<string>();
   try {
-    roots.add(resolvePinReadRoot(cleanRel));
+    roots.add(resolvePinReadRoot(uploadPath));
   } catch {
     // ignore
   }
