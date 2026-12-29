@@ -20,6 +20,9 @@ export interface Website {
   brandLogoUrl?: string | null;
   preferredLayouts?: string[];
   cropPosition?: string;
+  preferredPublishingMethod?: 'PINTEREST_API' | 'EXISTING_RSS' | 'CSV_EXPORT' | 'SANDBOX_DRY_RUN' | 'WORDPRESS_CONNECTOR';
+  wpConnectorEnabled?: boolean;
+  wpConnectorUrl?: string | null;
   isActive: boolean;
   userId: string;
   createdAt: string;
@@ -140,5 +143,25 @@ export const websitesApi = {
     },
   ): Promise<Website> => {
     return http.patch<Website>(`/websites/${id}/brand-kit`, data);
+  },
+
+  getWordPressConnector: async (id: string) => {
+    return http.get(`/websites/${id}/wordpress-connector`);
+  },
+
+  configureWordPressConnector: async (
+    id: string,
+    data: {
+      preferredPublishingMethod?: 'PINTEREST_API' | 'EXISTING_RSS' | 'CSV_EXPORT' | 'SANDBOX_DRY_RUN' | 'WORDPRESS_CONNECTOR';
+      enabled?: boolean;
+      connectorUrl?: string;
+      rotateToken?: boolean;
+    },
+  ) => {
+    return http.patch(`/websites/${id}/wordpress-connector`, data);
+  },
+
+  testWordPressConnector: async (id: string) => {
+    return http.post(`/websites/${id}/wordpress-connector/test`);
   },
 };

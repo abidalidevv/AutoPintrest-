@@ -521,6 +521,12 @@ export class CampaignsService {
           ...(data.creativeCount !== undefined ? { creativeCount: data.creativeCount } : {}),
           ...(data.utmTemplate !== undefined ? { utmTemplate: data.utmTemplate } : {}),
           ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+          ...(data.preferredPublishingMethod !== undefined
+            ? { preferredPublishingMethod: data.preferredPublishingMethod || null }
+            : {}),
+          ...(data.wpConnectorEnabled !== undefined
+            ? { wpConnectorEnabled: data.wpConnectorEnabled }
+            : {}),
         },
         include: {
           website: { select: { id: true, name: true, domain: true } },

@@ -16,6 +16,8 @@ export interface Campaign {
   simulationId?: string | null;
   simulationBoardId?: string | null;
   simulationResult?: string | null;
+  preferredPublishingMethod?: 'PINTEREST_API' | 'EXISTING_RSS' | 'CSV_EXPORT' | 'SANDBOX_DRY_RUN' | 'WORDPRESS_CONNECTOR' | null;
+  wpConnectorEnabled?: boolean;
   id: string;
   name: string;
   description: string | null;
@@ -126,6 +128,8 @@ export interface UpdateCampaignInput {
   websiteId?: string;
   nicheId?: string;
   boardId?: string;
+  preferredPublishingMethod?: 'PINTEREST_API' | 'EXISTING_RSS' | 'CSV_EXPORT' | 'SANDBOX_DRY_RUN' | 'WORDPRESS_CONNECTOR' | null;
+  wpConnectorEnabled?: boolean;
 }
 
 export interface CampaignListResponse {

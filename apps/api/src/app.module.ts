@@ -17,6 +17,7 @@ import { FeedsController } from './controllers/feeds.controller.js';
 import { AuthService } from './services/auth.service.js';
 import { AuditService } from './services/audit.service.js';
 import { WebsitesService } from './services/websites.service.js';
+import { WordPressConnectorService } from './services/wordpress-connector.service.js';
 import { NichesService } from './services/niches.service.js';
 import { CampaignsService } from './services/campaigns.service.js';
 import { ArticlesService } from './services/articles.service.js';
@@ -57,6 +58,7 @@ import { RedisService } from './common/redis.service.js';
     AuthService,
     AuditService,
     WebsitesService,
+    WordPressConnectorService,
     NichesService,
     CampaignsService,
     ArticlesService,
@@ -77,6 +79,7 @@ import { RedisService } from './common/redis.service.js';
     AuthService,
     AuditService,
     WebsitesService,
+    WordPressConnectorService,
     NichesService,
     CampaignsService,
     ArticlesService,

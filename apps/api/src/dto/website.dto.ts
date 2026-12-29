@@ -246,3 +246,58 @@ export class UpdateBrandKitDto {
   @IsEnum(['attention', 'entropy', 'center', 'top'])
   cropPosition?: 'attention' | 'entropy' | 'center' | 'top';
 }
+
+export const PUBLISHING_METHODS = [
+  'PINTEREST_API',
+  'EXISTING_RSS',
+  'CSV_EXPORT',
+  'SANDBOX_DRY_RUN',
+  'WORDPRESS_CONNECTOR',
+] as const;
+
+export type PublishingMethod = (typeof PUBLISHING_METHODS)[number];
+
+export class ConfigureWordPressConnectorDto {
+  @ApiPropertyOptional({ enum: PUBLISHING_METHODS })
+  @IsOptional()
+  @IsEnum(PUBLISHING_METHODS)
+  preferredPublishingMethod?: PublishingMethod;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @ApiPropertyOptional({ example: 'https://gardencrafted.online/wp-json/pinpilot-connector/v1' })
+  @IsOptional()
+  @IsString()
+  connectorUrl?: string;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  rotateToken?: boolean;
+}
+
+export class PushWordPressConnectorDto {
+  @ApiProperty({ example: ['creative-uuid-1'] })
+  @IsArray()
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  creativeIds!: string[];
+
+  @ApiPropertyOptional({ example: 'Garden Ideas' })
+  @IsOptional()
+  @IsString()
+  boardName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  campaignId?: string;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean = true;
+}

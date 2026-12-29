@@ -252,4 +252,14 @@ export class UpdateCampaignDto extends IngestPolicyDto {
   @ApiPropertyOptional()
   @IsOptional()
   isActive?: boolean;
+
+  @ApiPropertyOptional({ enum: ['PINTEREST_API', 'EXISTING_RSS', 'CSV_EXPORT', 'SANDBOX_DRY_RUN', 'WORDPRESS_CONNECTOR'] })
+  @ValidateIf((_, v) => v !== undefined && v !== null && v !== '')
+  @IsIn(['PINTEREST_API', 'EXISTING_RSS', 'CSV_EXPORT', 'SANDBOX_DRY_RUN', 'WORDPRESS_CONNECTOR'])
+  preferredPublishingMethod?: 'PINTEREST_API' | 'EXISTING_RSS' | 'CSV_EXPORT' | 'SANDBOX_DRY_RUN' | 'WORDPRESS_CONNECTOR' | null;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  wpConnectorEnabled?: boolean;
 }

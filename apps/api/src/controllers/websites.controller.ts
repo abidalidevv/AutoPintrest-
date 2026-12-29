@@ -1,9 +1,10 @@
-import { Controller, Get, Post, Patch, Delete, Param, Body, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, Headers, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { WebsitesService } from '../services/websites.service.js';
+import { WordPressConnectorService } from '../services/wordpress-connector.service.js';
 import { AuthGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
-import { CreateWebsiteDto, UpdateWebsiteDto, UpdateBrandKitDto, ImportArticleUrlDto, ProbeUrlDto, AutoDetectWebsiteDto, BulkImportWebsitesDto } from '../dto/website.dto.js';
+import { CreateWebsiteDto, UpdateWebsiteDto, UpdateBrandKitDto, ImportArticleUrlDto, ProbeUrlDto, AutoDetectWebsiteDto, BulkImportWebsitesDto, ConfigureWordPressConnectorDto, PushWordPressConnectorDto } from '../dto/website.dto.js';
 
 @ApiTags('Websites')
 @Controller('websites')
@@ -11,7 +12,10 @@ import { CreateWebsiteDto, UpdateWebsiteDto, UpdateBrandKitDto, ImportArticleUrl
 @ApiCookieAuth()
 @ApiBearerAuth()
 export class WebsitesController {
-  constructor(private readonly websitesService: WebsitesService) {}
+  constructor(
+    private readonly websitesService: WebsitesService,
+    private readonly wpConnectorService: WordPressConnectorService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'List all websites owned by authenticated user' })
@@ -106,5 +110,47 @@ export class WebsitesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.websitesService.importUrl(id, body.url, user.id);
+  }
+
+  @Get(':id/wordpress-connector')
+  @ApiOperation({ summary: 'Get optional WordPress Connector status (disabled by default)' })
+  async getWordPressConnector(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.wpConnectorService.getStatus(id, user.id);
+  }
+
+  @Patch(':id/wordpress-connector')
+  @ApiOperation({ summary: 'Configure optional WordPress Connector and preferred publishing method' })
+  async configureWordPressConnector(
+    @Param('id') id: string,
+    @Body() body: ConfigureWordPressConnectorDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.wpConnectorService.configure(id, user.id, body);
+  }
+
+  @Post(':id/wordpress-connector/test')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Test optional WordPress Connector health endpoint (SSRF-safe)' })
+  async testWordPressConnector(
+    @Param('id') id: string,
+    @Headers('x-pinpilot-token') token: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.wpConnectorService.testConnection(id, user.id, token);
+  }
+
+  @Post(':id/wordpress-connector/push')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Push approved creatives to optional WordPress Connector with cross-method dedup (dry-run by default)' })
+  async pushWordPressConnector(
+    @Param('id') id: string,
+    @Body() body: PushWordPressConnectorDto,
+    @Headers('x-pinpilot-token') token: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.wpConnectorService.pushCreatives(id, user.id, body, token);
   }
 }
