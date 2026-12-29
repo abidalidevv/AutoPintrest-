@@ -50,12 +50,19 @@ apps/api/public/uploads/*
 
 # Private local recovery copies
 /backups/
+/data/pin-storage.json*
 
 # Portable packages
 PinPilot_Portable/
 PinPilot_Portable.zip
 PinPilot_Standalone/
 PinPilot_Standalone.zip
+PinPilot_Standalone_Storage.zip
+PinPilot_Standalone_Checked.zip
+PinPilot_Source_Checked.zip
+PinPilot_Source.zip
+PinPilot_FINAL_Windows.zip
+PinPilot_FINAL_Source.zip
 PinPilot_Source_For_Claude.zip
 PinPilot_Source_For_ChatGPT.zip
 

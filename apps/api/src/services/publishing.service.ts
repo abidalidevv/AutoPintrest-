@@ -1,3 +1,5 @@
+import { configureSandbox, eligibleSandboxDraft } from './sandbox-route.js';
+import type { SandboxRouteDto } from '../dto/publishing.dto.js';
 import { ExternalDeliveryService } from './external-delivery.service.js';
 import { lockOwner, loadUses, refreshCreative } from '@pinpilot/database';
 import { slotProblem } from '@pinpilot/integrations';
@@ -17,7 +19,7 @@ import { PrismaService } from '../common/prisma.service.js';
 import { awaitHandoff, getSharedQueue, getSharedRedis, getRedisConnectionConfig } from '../common/redis.service.js';
 import { AuditService } from './audit.service.js';
 import { PinPublisherService } from './pin-publisher.service.js';
-import { SchedulePinsDto, PublishingQueryDto } from '../dto/publishing.dto.js';
+import { SchedulePinsDto, PublishingQueryDto, CalendarQueryDto } from '../dto/publishing.dto.js';
 import { matchesWebsite, approvalHash, PinStatus, JobStatus, ApprovalMode } from '@pinpilot/database';
 import { planAutopilotRoundRobin } from '@pinpilot/integrations';
 
@@ -40,6 +42,70 @@ export class PublishingService {
   ) { this.external = new ExternalDeliveryService(prisma, () => this.readPauseStateFromRedis()); }
 
   readonly external: ExternalDeliveryService;
+
+  private sandboxTimer?: NodeJS.Timeout;
+  private sweeping = false;
+
+  onModuleInit() {
+    if (process.env.NODE_ENV === 'test') return;
+    this.sandboxTimer = setInterval(() => {
+      void this.sweepSandbox().catch(() => this.logger.warn('Sandbox planner unavailable. Will retry.'));
+    }, 30000);
+    this.sandboxTimer.unref();
+  }
+
+  onModuleDestroy() { if (this.sandboxTimer) clearInterval(this.sandboxTimer); }
+
+  setSandboxRoute(dto: SandboxRouteDto, userId: string) {
+    return configureSandbox(this.prisma, userId, dto);
+  }
+
+  async sweepSandbox(userId?: string) {
+    if (this.sweeping) return 0;
+    this.sweeping = true;
+    let planned = 0;
+    try {
+      const routes = await this.prisma.campaign.findMany({
+        where: { userId, simulationId: { not: null }, approvalMode: 'FULL_WORKFLOW',
+          autoGenerateOnIngest: true, isActive: true, website: { isActive: true }, user: { isActive: true, role: 'OWNER' } },
+        orderBy: [{ simulationCheckedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
+        take: 20,
+      });
+      for (const c of routes) {
+        if (!c.simulationSince || !c.simulationId || !c.simulationBoardId) continue;
+        if (await this.readPauseStateFromRedis()) break;
+        const board = await this.prisma.board.findUnique({where:{id:c.simulationBoardId}, select:{accountId:true}});
+        let status = board ? 'WAITING_FOR_NEW_DRAFT' : 'CHECK_BOARD';
+        if (board) {
+          const draft = await this.prisma.pinCreative.findFirst({
+            where: { campaignId: c.id, createdAt: {gte:c.simulationSince}, articleId:{not:null}, status:'DRAFT',
+              batch:{status:'COMPLETED',userId:c.userId}, externalDelivery:null,pins:{none:{}},
+              qualityCheck:{hardFails:{isEmpty:true},totalScore:{gte:c.qualityThreshold}},
+              article:{events:{some:{campaignId:c.id,policyRevision:c.policyRevision,status:'COMPLETED',
+                eventType:{in:['CREATED','UPDATED']},createdAt:{gte:c.simulationSince}}}}},
+            orderBy:[{createdAt:'asc'},{id:'asc'}],select:{id:true,updatedAt:true},
+          });
+          if (draft) {
+            try {
+              await this.reserve({creativeIds:[draft.id],accountId:board.accountId,boardId:c.simulationBoardId,
+                scheduledFor:new Date(Date.now()+60000).toISOString()},c.userId,c.simulationId);
+              planned++;
+              status='SANDBOX_SCHEDULED';
+            } catch (error) {
+              if (error instanceof BadRequestException && error.message === 'Review the draft before simulation.') {
+                await this.prisma.pinCreative.updateMany({where:{id:draft.id,updatedAt:draft.updatedAt,status:'DRAFT',
+                  campaign:{simulationId:c.simulationId}},data:{status:'NEEDS_REVIEW'}});
+                status='NEEDS_REVIEW';
+              } else status='CHECK_ROUTE_OR_CAPACITY';
+            }
+          }
+        }
+        await this.prisma.campaign.updateMany({where:{id:c.id,simulationId:c.simulationId},
+          data:{simulationCheckedAt:new Date(),simulationResult:status}});
+      }
+      return planned;
+    } finally { this.sweeping=false; }
+  }
 
   private getPublishingQueue(): Queue {
     return getSharedQueue(PUBLISHING_QUEUE_NAME);
@@ -74,6 +140,10 @@ export class PublishingService {
    * Unreviewed or raw DRAFT pins must never be scheduled or published directly.
    */
   async schedule(dto: SchedulePinsDto, userId: string) {
+    return this.reserve(dto,userId);
+  }
+
+  private async reserve(dto: SchedulePinsDto, userId: string, simulationId?: string) {
     if (!dto.creativeIds || dto.creativeIds.length === 0) {
       throw new BadRequestException('At least one creative ID must be provided for scheduling.');
     }
@@ -143,7 +213,16 @@ export class PublishingService {
         (c) => c.status !== PinStatus.SELECTED && c.status !== PinStatus.APPROVED && c.status !== PinStatus.SCHEDULED,
       );
 
-      if (unapproved.length > 0) {
+      if (!simulationId && await tx.scheduledJob.count({where:{
+        simulationId:{not:null},status:{in:['PENDING','LOCKED']},pin:{creativeId:{in:dto.creativeIds}},
+      }})) throw new BadRequestException('Stop the simulation and review this draft before scheduling.');
+      if (simulationId) {
+        if (creatives.length !== 1 || account.simulated !== true || dto.publishNow || dto.confirmRoute || dto.preview ||
+            await this.readPauseStateFromRedis()) throw new ForbiddenException('Sandbox route unavailable.');
+        if (!await eligibleSandboxDraft(tx,userId,creatives[0]!.id,board.id,simulationId)) {
+          throw new BadRequestException('Review the draft before simulation.');
+        }
+      } else if (unapproved.length > 0) {
         const invalidIds = unapproved.map((c) => c.id).join(', ');
         throw new BadRequestException(
           `Only creatives in SELECTED or APPROVED status can be scheduled for publishing. ` +
@@ -196,7 +275,20 @@ export class PublishingService {
       }
       const baseTime = dto.publishNow ? new Date() : new Date(dto.scheduledFor!);
       const at = (i: number) => new Date(+baseTime + i * intervalMinutes * 60000);
-      const uses = await loadUses(tx, userId, baseTime, at(creatives.length - 1));
+      const uses = await loadUses(tx, userId, baseTime, at(creatives.length - 1), undefined, !!simulationId);
+      // The history window spans seven days either side. Search at most six days.
+      if (simulationId) {
+        const creative = creatives[0]!;
+        for (let i = 0; i < 288; i++) {
+          const problem = slotProblem({ accountId:account.id, campaignId:creative.campaignId, at:baseTime,
+            websiteId:creative.campaign.websiteId, articleId:creative.articleId,
+            canonicalUrl:creative.article?.canonicalUrl, destinationUrl:creative.destinationUrl }, uses,
+            {...creative.campaign, createdAt:account.createdAt, cooldownUntil:account.cooldownUntil});
+          if (!problem) break;
+          baseTime.setTime(+baseTime + 1800000);
+        }
+        if (await this.readPauseStateFromRedis()) throw new ForbiddenException('Sandbox paused.');
+      }
       const keys = creatives.map(c => 'pinpilot:' + account.id + ':' + board.id + ':' + c.id);
       const previous = await tx.pin.findMany({
         where: { idempotencyKey: { in: keys } }, include: { scheduledJob: true },
@@ -236,7 +328,7 @@ export class PublishingService {
           create: reservation, update: { ...reservation, lastError: null },
         });
         const queueJobId = dto.publishNow ? null : 'publish_' + randomUUID();
-        const intent = { runAt, queueJobId, approvalHash: approved, lockedAt: null, lockedBy: null,
+        const intent = { simulationId: simulationId ?? null, runAt, queueJobId, approvalHash: approved, lockedAt: null, lockedBy: null,
           status: JobStatus.PENDING, leaseUntil: null, sendStartedAt: null, retryCount: 0, queueCheckAt: new Date() };
         await tx.scheduledJob.upsert({ where: { pinId: pin.id }, create: { pinId: pin.id, ...intent }, update: intent });
         bookings.push({ pin, queueJobId });
@@ -395,32 +487,113 @@ export class PublishingService {
   }
 
   /**
-   * Retrieves scheduled calendar slots.
+   * Retrieves scheduled calendar slots across a time window using a stable (scheduledFor, id) cursor,
+   * including both Pinterest API Pins and ExternalDelivery (CSV / RSS) releases.
    */
-  async getCalendar(userId: string) {
-    const pins = await this.prisma.pin.findMany({
-      where: {
-        account: { userId },
-      },
-      include: {
-        creative: { select: { id: true, title: true, imageUrl: true } },
-        board: { select: { id: true, name: true } },
-      },
-      orderBy: { scheduledFor: 'asc' },
-      take: 500,
-    });
+  async getCalendar(userId: string, query?: CalendarQueryDto) {
+    const limit = Math.min(Math.max(query?.limit ?? 200, 1), 200);
+    const includeExternal = query?.includeExternal !== 'false';
+    const startAt = query?.startDate ? new Date(query.startDate) : undefined;
+    const endAt = query?.endDate ? new Date(query.endDate) : undefined;
 
-    return {
-      ...await this.getPauseStatus(),
-      scheduledSlots: pins.map((p) => ({
+    if (startAt && !Number.isFinite(startAt.getTime())) {
+      throw new BadRequestException('Invalid startDate filter.');
+    }
+    if (endAt && !Number.isFinite(endAt.getTime())) {
+      throw new BadRequestException('Invalid endDate filter.');
+    }
+    if (startAt && endAt && startAt > endAt) {
+      throw new BadRequestException('startDate must be before endDate.');
+    }
+
+    const cursorTime = query?.cursorScheduledFor ? new Date(query.cursorScheduledFor) : undefined;
+    const cursorId = query?.cursorId;
+
+    const pinWindow: any = {};
+    if (startAt) pinWindow.gte = startAt;
+    if (endAt) pinWindow.lte = endAt;
+
+    const pinWhere: any = {
+      account: { userId },
+      ...(startAt || endAt ? { scheduledFor: pinWindow } : {}),
+      ...(cursorTime && cursorId
+        ? {
+            OR: [
+              { scheduledFor: { gt: cursorTime } },
+              { scheduledFor: cursorTime, id: { gt: cursorId } },
+            ],
+          }
+        : {}),
+    };
+
+    const extWhere: any = {
+      userId,
+      ...(startAt || endAt ? { releaseAt: pinWindow } : {}),
+      ...(cursorTime && cursorId
+        ? {
+            OR: [
+              { releaseAt: { gt: cursorTime } },
+              { releaseAt: cursorTime, id: { gt: cursorId } },
+            ],
+          }
+        : {}),
+    };
+
+    const [pins, externals] = await Promise.all([
+      this.prisma.pin.findMany({
+        where: pinWhere,
+        include: {
+          creative: { select: { id: true, title: true, imageUrl: true } },
+          board: { select: { id: true, name: true } },
+        },
+        orderBy: [{ scheduledFor: 'asc' }, { id: 'asc' }],
+        take: limit + 1,
+      }),
+      includeExternal
+        ? this.prisma.externalDelivery.findMany({
+            where: extWhere,
+            orderBy: [{ releaseAt: 'asc' }, { id: 'asc' }],
+            take: limit + 1,
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const merged = [
+      ...pins.map((p) => ({
         id: p.id,
         scheduledFor: p.scheduledFor.toISOString(),
         title: p.creative?.title || 'Pin Creative',
         boardName: p.board.name,
         status: p.status,
+        channel: 'PINTEREST_API' as const,
         externalPinId: p.status === 'PUBLISHED' ? p.externalPinId : null,
         externalPinUrl: p.status === 'PUBLISHED' ? p.externalPinUrl : null,
       })),
+      ...externals.map((e) => ({
+        id: e.id,
+        scheduledFor: e.releaseAt.toISOString(),
+        title: e.title,
+        boardName: e.boardName,
+        status: `EXTERNAL_${e.channel}`,
+        channel: e.channel as 'CSV' | 'RSS',
+        externalPinId: null,
+        externalPinUrl: null,
+      })),
+    ].sort((a, b) => {
+      const tDiff = Date.parse(a.scheduledFor) - Date.parse(b.scheduledFor);
+      if (tDiff !== 0) return tDiff;
+      return a.id.localeCompare(b.id);
+    });
+
+    const hasMore = merged.length > limit;
+    const pageRows = merged.slice(0, limit);
+    const last = pageRows.length > 0 ? pageRows[pageRows.length - 1]! : null;
+
+    return {
+      ...await this.getPauseStatus(),
+      scheduledSlots: pageRows,
+      hasMore,
+      nextCursor: hasMore && last ? { scheduledFor: last.scheduledFor, id: last.id } : null,
     };
   }
 
@@ -456,6 +629,9 @@ export class PublishingService {
         });
       }
       await refreshCreative(tx, pin.creativeId, 'APPROVED');
+      if (pin.scheduledJob?.simulationId) {
+        await tx.pinCreative.updateMany({where:{id:pin.creativeId,status:'APPROVED'},data:{status:'NEEDS_REVIEW'}});
+      }
 
       await tx.auditLog.create({
         data: {
@@ -514,8 +690,10 @@ export class PublishingService {
     return { success: true, isPausedAll: false, message: 'Publishing schedule resumed.' };
   }
 
+  private readonly autopilotCursors = new Map<string, string>();
+
   /** Read-only preview. A separate scheduling action must select the account, board and creative. */
-  async runAutopilotDispatch(userId: string) {
+  async runAutopilotDispatch(userId: string, afterId?: string) {
     if (!userId) throw new ForbiddenException('Authentication required.');
     if (await this.readPauseStateFromRedis()) {
       return {
@@ -523,23 +701,44 @@ export class PublishingService {
         scheduledCount: 0,
         skippedDueToCap: 0,
         skippedDueTo24hCooldown: 0,
+        nextCursor: null,
+        wrappedAround: false,
+        hasMore: false,
         message: 'Publishing is paused.',
       };
     }
     const now = new Date();
+    const cursorKey = `pinpilot:autopilot_cursor:${userId}`;
+    let startCursor = typeof afterId === 'string' ? afterId : '';
+    if (afterId === undefined) {
+      if (process.env.NODE_ENV !== 'test') {
+        const redis = await getSharedRedis().catch(() => null);
+        if (redis) {
+          startCursor = (await redis.get(cursorKey).catch(() => null)) || this.autopilotCursors.get(userId) || '';
+        } else {
+          startCursor = this.autopilotCursors.get(userId) || '';
+        }
+      } else {
+        startCursor = this.autopilotCursors.get(userId) || '';
+      }
+    }
+
     const accounts = await this.prisma.pinterestAccount.findMany({
       where: { userId }, orderBy: { id: 'asc' },
       select: { id: true, userId: true, isActive: true, createdAt: true, cooldownUntil: true,
         lastBoardSyncAt: true, boardSyncFailedAt: true, accessTier: true, simulated: true, grantedScopes: true,
         boards: { select: { id: true, isSyncActive: true }, orderBy: { id: 'asc' } } },
     });
+    const MAX_PREVIEW_CANDIDATES = 2500;
     const candidates: Parameters<typeof planAutopilotRoundRobin>[0] = [];
-    let lastId = '';
+    let lastId = startCursor;
+    let reachedEnd = false;
     for (;;) {
+      const lastPage = candidates.length + 250 === MAX_PREVIEW_CANDIDATES;
       const page = await this.prisma.pinCreative.findMany({
         where: { id: { gt: lastId }, status: PinStatus.APPROVED, externalDelivery: null, pins: { none: {} },
           campaign: { userId, isActive: true, approvalMode: ApprovalMode.FULL_WORKFLOW } },
-        orderBy: { id: 'asc' }, take: 250,
+        orderBy: { id: 'asc' }, take: lastPage ? 251 : 250,
         select: { id: true, campaignId: true, destinationUrl: true, articleId: true,
           article: { select: { canonicalUrl: true, websiteId: true } },
           campaign: { select: { websiteId: true, website: { select: { baseUrl: true } },
@@ -547,7 +746,7 @@ export class PublishingService {
             boardMappings: { select: { boardId: true, websiteId: true, nicheId: true },
               orderBy: [{ isDefault: 'desc' }, { boardId: 'asc' }] } } } },
       });
-      for (const c of page) {
+      for (const c of page.slice(0, 250)) {
         const camp = c.campaign;
         candidates.push({ id: c.id, campaignId: c.campaignId, userId, websiteId: camp.websiteId,
           destinationUrl: c.destinationUrl, articleId: c.articleId, canonicalUrl: c.article?.canonicalUrl,
@@ -556,8 +755,26 @@ export class PublishingService {
           boardIds: camp.boardMappings.filter(m => m.websiteId === camp.websiteId && m.nicheId === camp.nicheId).map(m => m.boardId),
           dailyCap: camp.dailyPinCap, pinIntervalHours: camp.pinIntervalHours, timeZone: camp.timeZone });
       }
-      if (page.length < 250) break;
-      lastId = page[page.length - 1]!.id;
+      if (page.length < 250 || (lastPage && page.length === 250)) {
+        reachedEnd = true;
+        break;
+      }
+      lastId = page[249]!.id;
+      if (candidates.length >= MAX_PREVIEW_CANDIDATES) break;
+    }
+    const wrappedAround = reachedEnd && Boolean(startCursor);
+    const nextCursor = reachedEnd ? '' : lastId;
+    const hasMore = !reachedEnd;
+    if (afterId === undefined) {
+      if (nextCursor) this.autopilotCursors.set(userId, nextCursor);
+      else this.autopilotCursors.delete(userId);
+      if (process.env.NODE_ENV !== 'test') {
+        const redis = await getSharedRedis().catch(() => null);
+        if (redis) {
+          if (nextCursor) await redis.set(cursorKey, nextCursor, 'EX', 86400).catch(() => {});
+          else await redis.del(cursorKey).catch(() => {});
+        }
+      }
     }
     const history = await loadUses(this.prisma, userId, now, new Date(+now + 86400000));
     const plan = planAutopilotRoundRobin(candidates, accounts.map(a => ({
@@ -569,7 +786,15 @@ export class PublishingService {
       cooldownUntil: a.cooldownUntil, pinsScheduledLast24h: 0, recentDestinationUrls24h: [],
     })), now, { history });
     const { assignments, ...summary } = plan;
-    return { success: true, scheduledCount: 0, proposals: assignments, ...summary,
-      message: assignments.length + ' suggested slots. Nothing scheduled. Select Pins and confirm a board in Creatives.' };
+    return {
+      success: true,
+      scheduledCount: 0,
+      proposals: assignments,
+      nextCursor: nextCursor || null,
+      hasMore,
+      wrappedAround,
+      ...summary,
+      message: assignments.length + ' suggested slots. Nothing scheduled. Select Pins and confirm a board in Creatives.',
+    };
   }
 }

@@ -82,6 +82,8 @@ const EnvSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().optional().default(''),
   GOOGLE_REDIRECT_URI: z.string().default('http://localhost:4000/api/v1/integrations/google/callback'),
 
+  ASSET_SYNC_ENABLED: envBoolean.default(false),
+  R2_UPLOAD_ENABLED: envBoolean.default(false),
   R2_ACCOUNT_ID: z.string().optional().default(''),
   R2_ACCESS_KEY_ID: z.string().optional().default(''),
   R2_SECRET_ACCESS_KEY: z.string().optional().default(''),

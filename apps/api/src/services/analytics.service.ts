@@ -1,6 +1,8 @@
 import {
   Injectable,
   BadRequestException,
+  ForbiddenException,
+  NotFoundException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service.js';
@@ -9,7 +11,8 @@ import { GoogleAnalyticsService } from './google-analytics.service.js';
 import { AdSenseService } from './adsense.service.js';
 import { PinterestService } from './pinterest.service.js';
 import { AnalyticsQueryDto, SyncAnalyticsDto } from '../dto/analytics.dto.js';
-import { reportedPin } from '@pinpilot/database';
+import { reportedPin, PinStatus } from '@pinpilot/database';
+import { EDITORIAL_FAMILIES, PIN_TEMPLATES } from '@pinpilot/pin-render';
 
 function reportScope(userId: string, query?: AnalyticsQueryDto) {
   function midnight(value: string) {
@@ -43,7 +46,7 @@ export class AnalyticsService {
     private readonly googleAnalyticsService: GoogleAnalyticsService,
     private readonly adsenseService: AdSenseService,
     private readonly pinterestService: PinterestService,
-  ) {}
+  ) { }
 
   /**
    * Computes overview summary across all user assets (Pinterest, GA4, AdSense, AI Costs).
@@ -51,44 +54,71 @@ export class AnalyticsService {
    */
   async getOverview(userId: string, query?: AnalyticsQueryDto) {
     const { website, date, pins, batches: batchWhere } = reportScope(userId, query);
-    const pinterestAggregate = await this.prisma.pinterestAnalyticsDaily.aggregate({
-      where: { pin: pins, date },
-      _sum: {
-        impressions: true,
-        saves: true,
-        pinClicks: true,
-        outboundClicks: true,
-      },
-    });
-
-    // 2. Downstream GA4 Sessions from Pinterest (from WebsiteAnalyticsDaily)
-    const ga4Aggregate = await this.prisma.websiteAnalyticsDaily.aggregate({
-      where: {
-        website, date,
-        source: 'pinterest',
-      },
-      _sum: {
-        sessions: true,
-        engagedSessions: true,
-        pageviews: true,
-      },
-    });
-
-    // 3. AdSense Earnings & Impressions (from AdSenseReport)
-    const adsenseAggregate = await this.prisma.adSenseReport.aggregate({
-      where: { website, date },
-      _sum: {
-        estimatedEarnings: true,
-        pageViews: true,
-        adImpressions: true,
-      },
-    });
-
-    // 4. AI Generation Costs (Text, Image & Infrastructure) aggregated directly in PostgreSQL
-    const batchCostAgg = await this.prisma.generationBatch.aggregate({
-      where: batchWhere,
-      _sum: { tokenCostUsd: true, imageCostUsd: true },
-    });
+    const creativeScope = { userId, websiteId: query?.websiteId, id: query?.campaignId };
+    const [
+      pinterestAggregate,
+      pinterestReportRows,
+      ga4Aggregate,
+      ga4ReportRows,
+      adsenseAggregate,
+      adsenseReportRows,
+      batchCostAgg,
+      livePublishedCount,
+      dryRunSimulatedCount,
+      externalCsvCount,
+      externalRssCount,
+    ] = await Promise.all([
+      this.prisma.pinterestAnalyticsDaily.aggregate({
+        where: { pin: pins, date },
+        _sum: {
+          impressions: true,
+          saves: true,
+          pinClicks: true,
+          outboundClicks: true,
+        },
+      }),
+      this.prisma.pinterestAnalyticsDaily.count({ where: { pin: pins, date } }),
+      this.prisma.websiteAnalyticsDaily.aggregate({
+        where: { website, date, source: 'pinterest' },
+        _sum: { sessions: true, engagedSessions: true, pageviews: true },
+      }),
+      this.prisma.websiteAnalyticsDaily.count({ where: { website, date, source: 'pinterest' } }),
+      this.prisma.adSenseReport.aggregate({
+        where: { website, date },
+        _sum: { estimatedEarnings: true, pageViews: true, adImpressions: true },
+      }),
+      this.prisma.adSenseReport.count({ where: { website, date } }),
+      this.prisma.generationBatch.aggregate({
+        where: batchWhere,
+        _sum: { tokenCostUsd: true, imageCostUsd: true },
+      }),
+      this.prisma.pin.count({ where: { ...pins } }),
+      this.prisma.pin.count({
+        where: {
+          account: { userId },
+          creative: { campaign: creativeScope },
+          OR: [{ status: PinStatus.DRY_RUN_READY }, { account: { simulated: true } }],
+        },
+      }),
+      this.prisma.externalDelivery.count({
+        where: {
+          userId,
+          channel: 'CSV',
+          ...(query?.websiteId ? { websiteId: query.websiteId } : {}),
+          ...(query?.campaignId ? { creative: { campaignId: query.campaignId } } : {}),
+          ...(date.gte || date.lt ? { releaseAt: date } : {}),
+        },
+      }),
+      this.prisma.externalDelivery.count({
+        where: {
+          userId,
+          channel: 'RSS',
+          ...(query?.websiteId ? { websiteId: query.websiteId } : {}),
+          ...(query?.campaignId ? { creative: { campaignId: query.campaignId } } : {}),
+          ...(date.gte || date.lt ? { releaseAt: date } : {}),
+        },
+      }),
+    ]);
 
     const aiComputeCost =
       Number(batchCostAgg._sum.tokenCostUsd || 0) + Number(batchCostAgg._sum.imageCostUsd || 0);
@@ -165,6 +195,24 @@ export class AnalyticsService {
         metricType: 'ESTIMATED_ATTRIBUTION',
       },
 
+      // Separate data-completeness, date-window, and channel provenance
+      dateWindow: {
+        startDate: query?.startDate ?? null,
+        endDate: query?.endDate ?? null,
+      },
+      dataCompleteness: {
+        hasMissingReports: pinterestReportRows === 0,
+        pinterestReportRows,
+        ga4ReportRows,
+        adsenseReportRows,
+      },
+      channels: {
+        livePublishedCount,
+        dryRunSimulatedCount,
+        externalCsvCount,
+        externalRssCount,
+      },
+
       // Backwards compatible top-level fields for existing M2/M3 controllers & UI
       totalImpressions: totalPinterestImpressions,
       totalSaves: totalSaves,
@@ -224,43 +272,96 @@ export class AnalyticsService {
   /** Read-only. Older attribution rows can contain simulated revenue and costs. */
   async getAttributionLedger(userId: string, query?: AnalyticsQueryDto) {
     const { date, pins, website } = reportScope(userId, query);
-    const [creatives, earnings] = await Promise.all([
+    const page = Math.max(Number(query?.page) || 1, 1);
+    const limit = Math.min(Math.max(Number(query?.limit) || 50, 1), 100);
+    const skip = (page - 1) * limit;
+    const creativeWhere = { pins: { some: pins } };
+
+    const [creatives, totalCreatives, pinterestTotals, earnings] = await Promise.all([
       this.prisma.pinCreative.findMany({
-        where: { pins: { some: pins } },
-        orderBy: { updatedAt: 'desc' },
-        take: 500,
+        where: creativeWhere,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+        skip,
+        take: limit,
         select: {
-          id: true, title: true, imageUrl: true, destinationUrl: true, campaignId: true,
-          pins: { where: pins, select: { analytics: {
-            where: { date }, select: { impressions: true, outboundClicks: true },
-          } } },
+          id: true,
+          title: true,
+          imageUrl: true,
+          destinationUrl: true,
+          campaignId: true,
+          templateId: true,
+          updatedAt: true,
+          pins: {
+            where: pins,
+            select: {
+              id: true,
+              boardId: true,
+              board: { select: { name: true } },
+              analytics: {
+                where: { date },
+                select: { impressions: true, outboundClicks: true, saves: true },
+              },
+            },
+          },
         },
+      }),
+      this.prisma.pinCreative.count({ where: creativeWhere }),
+      this.prisma.pinterestAnalyticsDaily.aggregate({
+        where: { pin: pins, date },
+        _sum: { impressions: true, outboundClicks: true },
       }),
       this.prisma.adSenseReport.aggregate({
         where: { website, date }, _sum: { estimatedEarnings: true },
       }),
     ]);
-    const entries = creatives.map(({ id, pins: placements, ...details }) => {
-      const rows = placements.flatMap(p => p.analytics);
+    const entries = creatives.map(({ id, pins: placements, templateId, updatedAt, ...details }) => {
+      const rows = placements.flatMap((p) => p.analytics);
       return {
-        creativeId: id, ...details, hasMetrics: rows.length > 0,
+        creativeId: id,
+        templateId,
+        creativeVersionUpdatedAt: updatedAt,
+        placementsCount: placements.length,
+        routes: placements.map((p) => ({ pinId: p.id, boardId: p.boardId, boardName: p.board.name })),
+        ...details,
+        hasMetrics: rows.length > 0,
         pinterestImpressions: rows.reduce((sum, r) => sum + r.impressions, 0),
         pinterestOutboundClicks: rows.reduce((sum, r) => sum + r.outboundClicks, 0),
-        ga4Sessions: null, ga4EngagedSessions: null, ga4Pageviews: null, sessionShareRatio: null,
-        estimatedAllocatedRevenueUsd: null, revenueAttributionType: 'UNAVAILABLE' as const,
-        aiTextCostUsd: null, aiVisionCostUsd: null, totalCostUsd: null,
-        estimatedNetProfitUsd: null, netMarginPercent: null,
+        pinterestSaves: rows.reduce((sum, r) => sum + r.saves, 0),
+        ga4Sessions: null,
+        ga4EngagedSessions: null,
+        ga4Pageviews: null,
+        sessionShareRatio: null,
+        estimatedAllocatedRevenueUsd: null,
+        revenueAttributionType: 'UNAVAILABLE' as const,
+        aiTextCostUsd: null,
+        aiVisionCostUsd: null,
+        totalCostUsd: null,
+        estimatedNetProfitUsd: null,
+        netMarginPercent: null,
       };
     });
-    return { entries, summary: {
-      totalCreatives: entries.length,
-      totalPinterestImpressions: entries.reduce((s, e) => s + e.pinterestImpressions, 0),
-      totalPinterestOutboundClicks: entries.reduce((s, e) => s + e.pinterestOutboundClicks, 0),
-      totalGa4Sessions: null, totalGa4EngagedSessions: null,
-      totalSiteAdSenseRevenueUsd: earnings._sum.estimatedEarnings == null ? null : Number(earnings._sum.estimatedEarnings),
-      totalEstimatedAllocatedRevenueUsd: null, totalOperatingCostsUsd: null,
-      totalEstimatedNetProfitUsd: null, overallNetMarginPercent: null, revenueLabel: 'UNAVAILABLE' as const,
-    } };
+    return {
+      entries,
+      dateWindow: {
+        startDate: query?.startDate ?? null,
+        endDate: query?.endDate ?? null,
+      },
+      pagination: {
+        page,
+        limit,
+        total: totalCreatives,
+        totalPages: Math.ceil(totalCreatives / limit) || 1,
+      },
+      summary: {
+        totalCreatives,
+        totalPinterestImpressions: pinterestTotals._sum.impressions || 0,
+        totalPinterestOutboundClicks: pinterestTotals._sum.outboundClicks || 0,
+        totalGa4Sessions: null, totalGa4EngagedSessions: null,
+        totalSiteAdSenseRevenueUsd: earnings._sum.estimatedEarnings == null ? null : Number(earnings._sum.estimatedEarnings),
+        totalEstimatedAllocatedRevenueUsd: null, totalOperatingCostsUsd: null,
+        totalEstimatedNetProfitUsd: null, overallNetMarginPercent: null, revenueLabel: 'UNAVAILABLE' as const,
+      },
+    };
   }
 
   /**
@@ -505,5 +606,276 @@ export class AnalyticsService {
       syncedAdSenseReports,
       syncedAt: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Aggregates live reported placement metrics grouped by template family and route/board.
+   */
+  async getTemplatePerformance(userId: string, query?: AnalyticsQueryDto) {
+    const { pins, date } = reportScope(userId, query);
+    const livePins = await this.prisma.pin.findMany({
+      where: pins,
+      select: {
+        id: true,
+        boardId: true,
+        board: { select: { name: true } },
+        creativeId: true,
+        creative: {
+          select: {
+            templateId: true,
+            campaignId: true,
+            updatedAt: true,
+            campaign: { select: { websiteId: true, website: { select: { domain: true, name: true } } } },
+          },
+        },
+        analytics: {
+          where: { date },
+          select: { impressions: true, outboundClicks: true, saves: true, pinClicks: true },
+        },
+      },
+    });
+
+    const byTemplate = new Map<
+      string,
+      {
+        templateId: string;
+        impressions: number;
+        outboundClicks: number;
+        saves: number;
+        pinClicks: number;
+        samplePlacements: number;
+        creativeIds: Set<string>;
+        websiteIds: Set<string>;
+        routes: Map<string, { boardId: string; boardName: string; impressions: number; outboundClicks: number }>;
+      }
+    >();
+
+    const bySiteTemplate = new Map<
+      string,
+      {
+        websiteId: string;
+        templateId: string;
+        impressions: number;
+        outboundClicks: number;
+        saves: number;
+        pinClicks: number;
+        samplePlacements: number;
+        creativeIds: Set<string>;
+        routes: Map<string, { boardId: string; boardName: string; impressions: number; outboundClicks: number }>;
+      }
+    >();
+
+    let measuredPlacementTotal = 0;
+
+    for (const p of livePins) {
+      if (!p.analytics || p.analytics.length === 0) continue; // Only count distinct measured placements
+      measuredPlacementTotal++;
+      const tid = p.creative.templateId;
+      const wid = p.creative.campaign.websiteId;
+
+      const bucket = byTemplate.get(tid) ?? {
+        templateId: tid,
+        impressions: 0,
+        outboundClicks: 0,
+        saves: 0,
+        pinClicks: 0,
+        samplePlacements: 0,
+        creativeIds: new Set<string>(),
+        websiteIds: new Set<string>(),
+        routes: new Map(),
+      };
+      bucket.samplePlacements++;
+      bucket.creativeIds.add(p.creativeId);
+      bucket.websiteIds.add(wid);
+
+      const siteKey = `${wid}::${tid}`;
+      const siteBucket = bySiteTemplate.get(siteKey) ?? {
+        websiteId: wid,
+        templateId: tid,
+        impressions: 0,
+        outboundClicks: 0,
+        saves: 0,
+        pinClicks: 0,
+        samplePlacements: 0,
+        creativeIds: new Set<string>(),
+        routes: new Map(),
+      };
+      siteBucket.samplePlacements++;
+      siteBucket.creativeIds.add(p.creativeId);
+
+      let pinImp = 0;
+      let pinClicksOut = 0;
+      for (const a of p.analytics) {
+        bucket.impressions += a.impressions;
+        bucket.outboundClicks += a.outboundClicks;
+        bucket.saves += a.saves;
+        bucket.pinClicks += a.pinClicks;
+        siteBucket.impressions += a.impressions;
+        siteBucket.outboundClicks += a.outboundClicks;
+        siteBucket.saves += a.saves;
+        siteBucket.pinClicks += a.pinClicks;
+        pinImp += a.impressions;
+        pinClicksOut += a.outboundClicks;
+      }
+      const routeEntry = bucket.routes.get(p.boardId) ?? {
+        boardId: p.boardId,
+        boardName: p.board.name,
+        impressions: 0,
+        outboundClicks: 0,
+      };
+      routeEntry.impressions += pinImp;
+      routeEntry.outboundClicks += pinClicksOut;
+      bucket.routes.set(p.boardId, routeEntry);
+
+      const siteRouteEntry = siteBucket.routes.get(p.boardId) ?? {
+        boardId: p.boardId,
+        boardName: p.board.name,
+        impressions: 0,
+        outboundClicks: 0,
+      };
+      siteRouteEntry.impressions += pinImp;
+      siteRouteEntry.outboundClicks += pinClicksOut;
+      siteBucket.routes.set(p.boardId, siteRouteEntry);
+
+      byTemplate.set(tid, bucket);
+      bySiteTemplate.set(siteKey, siteBucket);
+    }
+
+    const templates = Array.from(byTemplate.values())
+      .map((t) => ({
+        templateId: t.templateId,
+        impressions: t.impressions,
+        outboundClicks: t.outboundClicks,
+        saves: t.saves,
+        pinClicks: t.pinClicks,
+        samplePlacements: t.samplePlacements,
+        sampleCreatives: t.creativeIds.size,
+        outboundCtr: t.impressions > 0 ? Number((t.outboundClicks / t.impressions).toFixed(4)) : 0,
+        saveRate: t.impressions > 0 ? Number((t.saves / t.impressions).toFixed(4)) : 0,
+        routes: Array.from(t.routes.values()),
+      }))
+      .sort((a, b) => b.outboundCtr - a.outboundCtr || b.impressions - a.impressions);
+
+    const byWebsite = Array.from(bySiteTemplate.values())
+      .map((t) => ({
+        websiteId: t.websiteId,
+        templateId: t.templateId,
+        impressions: t.impressions,
+        outboundClicks: t.outboundClicks,
+        saves: t.saves,
+        pinClicks: t.pinClicks,
+        samplePlacements: t.samplePlacements,
+        sampleCreatives: t.creativeIds.size,
+        outboundCtr: t.impressions > 0 ? Number((t.outboundClicks / t.impressions).toFixed(4)) : 0,
+        saveRate: t.impressions > 0 ? Number((t.saves / t.impressions).toFixed(4)) : 0,
+        routes: Array.from(t.routes.values()),
+      }))
+      .sort((a, b) => b.outboundCtr - a.outboundCtr || b.impressions - a.impressions);
+
+    return {
+      comparableDateWindow: {
+        startDate: query?.startDate ?? null,
+        endDate: query?.endDate ?? null,
+      },
+      totalSamplePlacements: measuredPlacementTotal,
+      templates,
+      byWebsite,
+    };
+  }
+
+  /**
+   * Generates learning recommendations strictly isolated per websiteId and gated on distinct measured placements.
+   * Never mixes analytics between websites and never modifies website presets automatically.
+   */
+  async getLearningRecommendations(
+    userId: string,
+    query?: AnalyticsQueryDto & { minImpressions?: number; minPlacements?: number; minOutboundCtr?: number },
+  ) {
+    const minImpressions = query?.minImpressions ?? 1000;
+    const minPlacements = query?.minPlacements ?? 3;
+    const minOutboundCtr = query?.minOutboundCtr ?? 0.025;
+
+    const perf = await this.getTemplatePerformance(userId, query);
+    const websites = await this.prisma.website.findMany({
+      where: { userId, ...(query?.websiteId ? { id: query.websiteId } : {}) },
+      select: { id: true, domain: true, name: true, preferredLayouts: true },
+    });
+
+    const recommendations = [];
+    for (const w of websites) {
+      const qualified = perf.byWebsite.filter(
+        (t) =>
+          t.websiteId === w.id &&
+          t.impressions >= minImpressions &&
+          t.samplePlacements >= minPlacements &&
+          t.outboundCtr >= minOutboundCtr,
+      );
+      const recommendedLayouts = qualified.map((t) => t.templateId).slice(0, 3);
+      if (recommendedLayouts.length > 0 && JSON.stringify(w.preferredLayouts) !== JSON.stringify(recommendedLayouts)) {
+        recommendations.push({
+          websiteId: w.id,
+          websiteDomain: w.domain,
+          websiteName: w.name,
+          currentLayouts: w.preferredLayouts,
+          recommendedLayouts,
+          sampleImpressions: qualified.reduce((s, q) => s + q.impressions, 0),
+          samplePlacements: qualified.reduce((s, q) => s + q.samplePlacements, 0),
+          topOutboundCtr: qualified[0]!.outboundCtr,
+          comparableDateWindow: perf.comparableDateWindow,
+          status: 'PENDING_OWNER_APPROVAL' as const,
+        });
+      }
+    }
+
+    return {
+      status: recommendations.length > 0 ? 'RECOMMENDATIONS_READY' : 'INSUFFICIENT_DATA',
+      recommendations,
+      sampleSummary: {
+        minImpressionsRequired: minImpressions,
+        minPlacementsRequired: minPlacements,
+        totalSamplePlacements: perf.totalSamplePlacements,
+        comparableDateWindow: perf.comparableDateWindow,
+      },
+    };
+  }
+
+  /**
+   * Explicitly applies an owner-approved layout recommendation to a website's brand kit preset,
+   * re-verifying that the requested layouts actually qualify for that exact websiteId.
+   */
+  async approvePresetRecommendation(websiteId: string, recommendedLayouts: string[], userId: string) {
+    const site = await this.prisma.website.findUnique({ where: { id: websiteId } });
+    if (!site) throw new NotFoundException(`Website '${websiteId}' not found.`);
+    if (site.userId !== userId) throw new ForbiddenException('Access denied: You do not own this website.');
+
+    const validIds = new Set<string>([...EDITORIAL_FAMILIES, ...PIN_TEMPLATES.map((t) => t.id)]);
+    const cleanLayouts = [...new Set(recommendedLayouts.filter((l) => validIds.has(l)))];
+    if (cleanLayouts.length === 0) {
+      throw new BadRequestException('At least one valid layout template must be selected.');
+    }
+
+    const recResult = await this.getLearningRecommendations(userId, { websiteId });
+    const siteRec = recResult.recommendations.find((r) => r.websiteId === websiteId);
+    const qualifiedSet = new Set(siteRec?.recommendedLayouts ?? []);
+    if (qualifiedSet.size === 0 || cleanLayouts.some((layout) => !qualifiedSet.has(layout))) {
+      throw new BadRequestException(
+        'Requested layouts do not have a qualified recommendation for this website. Use manual Brand Kit settings to override presets directly.',
+      );
+    }
+
+    const updated = await this.prisma.website.update({
+      where: { id: site.id },
+      data: { preferredLayouts: cleanLayouts },
+    });
+
+    await this.auditService.logAction({
+      userId,
+      action: 'PRESET_RECOMMENDATION_APPROVED',
+      resourceType: 'WEBSITE',
+      resourceId: site.id,
+      diffJson: { previousLayouts: site.preferredLayouts, preferredLayouts: cleanLayouts },
+    });
+
+    return updated;
   }
 }

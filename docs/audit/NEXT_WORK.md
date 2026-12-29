@@ -1,6 +1,21 @@
 # PinPilot AI | Next work
 
-## 29 December 2026 - Phases 0–9 Complete (Code & Verification)
+## 29 December 2026 - Phases 0–20 + Final Engineering Pass Complete
+
+All roadmap phases **0–9** (`00.1–09.6`), Master Plan phases **10–20**, `Settings -> Pin Storage`, multi-drive `version: 2` backup/restore, Sharp Windows stability (`concurrency(1)`), `LOW_DISK_WARNING`, and the `extractStepsFromArticleText` `<ol>`/`<ul>` fix have been verified across **`48/48` Vitest suites (`358/358` tests)**, **`8/8` lint**, **`10/10` monorepo build**, fresh PostgreSQL 16 (`13` migrations, `39` models, `0` drift), and real isolated Redis 8 kill/restart persistence. See [FINAL_RELEASE_REPORT.md](../../FINAL_RELEASE_REPORT.md), [OWNER_SETUP_GUIDE.md](../../OWNER_SETUP_GUIDE.md), and [ANTIGRAVITY_HANDOVER.md](../../ANTIGRAVITY_HANDOVER.md).
+
+- [x] **Phases 0–9**: Complete security, schema, scheduling, ingestion, quality, billing/cost, analytics truth, and standalone foundation (`36/36` suites, `307/307` tests).
+- [x] **Phases 10–13**: Fail-closed RSS/CSV channel separation, leased discovery & Auto drafts (`Phase 11`), public R2/HTTPS asset sync & 5,000-item RSS bound (`Phase 12`), and consent-gated Mode C Sandbox route (`Phase 13`).
+- [x] **Phases 14–16**: Editorial rendering engine with bundled fonts & WCAG contrast (`Phase 14`), per-site isolated Brand Kits + 8 families + Studio live preview (`Phase 15`), and topic-relevance + grounded copy + exact batch reconciliation (`Phase 16`).
+- [x] **Phases 17–19**: Sample-gated analytics & template recommendations (`Phase 17`), 100×100×1,000×1M capacity + chaos recovery (`Phase 18`), tracked release/verification scripts, clean `PinPilot_Standalone.zip` & `PinPilot_Source.zip`, upgrade/rollback rehearsal, and full documentation sync (`Phase 19`).
+
+### Operator-Only / Hardware Actions Left
+- [ ] Mount USB flash drive `G:\` and copy the verified `PinPilot_Standalone.zip` (or extract cleanly on a second Windows PC for offline hardware smoke check).
+- [ ] Before live publishing (`DRY_RUN_DEFAULT=false`, `PINTEREST_DRY_RUN=false`), back up owner DB & uploads (`node scripts/recovery.mjs create ...`), perform controlled `TOKEN_ENCRYPTION_KEY` / secret rotation (re-encrypting any stored credentials before replacing `.env`), configure public HTTPS image hosting (`R2_PUBLIC_URL`), connect real Pinterest Business / Google GA4 & AdSense OAuth apps, and run a 5–10 site pilot.
+
+---
+
+## Earlier Summary - Phases 0–9 Complete (Historical)
 
 All 10 phases (`00.1–09.6`) from [the audit roadmap](../../roadmap_issues.md) have been implemented and verified across **36/36 Vitest suites (`307/307` tests)**, **10/10 monorepo build**, real isolated PostgreSQL 16 migrations + schema diff, real isolated Redis 8 kill/restart persistence, and clean-PATH standalone ZIP verification (`test_usb_standalone.ps1`). See [AUDIT_LOG.md](AUDIT_LOG.md#29-december-2026---phases-49-completion--full-suite-verification).
 

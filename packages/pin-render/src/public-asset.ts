@@ -78,6 +78,17 @@ export async function inspectPinPng(bytes: Buffer) {
   return { imageBytes: bytes.length, imageSha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
+// Legacy imports may have no render metadata. For generated Pins, bind
+// verification to the original database digest even if both files changed.
+export function assertRenderDigest(source: string, assets: Array<{publicUrl:string;sha256Hash:string;fileSize:number}>,
+  checked: {imageSha256:string;imageBytes:number}) {
+  if (!source.startsWith('/uploads/')) return;
+  const originals = assets.filter(a => a.publicUrl === source);
+  if (originals.some(a => a.sha256Hash !== checked.imageSha256 || a.fileSize !== checked.imageBytes)) {
+    throw new Error('Image no longer matches the reviewed render.');
+  }
+}
+
 export async function verifyPublicImage(source: string, uploads: string, fetchFile = readPublicFile) {
   const imageUrl = publicImageUrl(source);
   const bytes = await fetchFile(imageUrl, MAX_PNG, 'image/png');

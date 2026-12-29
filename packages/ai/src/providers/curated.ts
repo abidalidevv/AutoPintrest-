@@ -127,6 +127,16 @@ export class CuratedStockAdapter extends BaseStockAdapter {
     const count = options.perPage || 10;
     const selected = pool.slice(0, count);
 
+    const altLabels: Record<string, string> = {
+      garden: 'garden botanical plants herbs foliage soil pot',
+      food: 'food culinary recipe baking kitchen meal',
+      decor: 'interior home decor room styling furniture',
+      fitness: 'fitness workout wellness exercise health',
+      fashion: 'fashion style apparel wardrobe outfit',
+      finance: 'finance savings planning notebook chart',
+      general: 'editorial lifestyle natural light photograph',
+    };
+
     return selected.map((url, idx) => ({
       id: `curated-${category}-${idx}`,
       url,
@@ -136,7 +146,7 @@ export class CuratedStockAdapter extends BaseStockAdapter {
       source: 'curated',
       width: 1000,
       height: 1500,
-      alt: `${category} inspiration`,
+      alt: `${altLabels[category] || category} visual photography`,
       license: 'PublicDomain',
       attributionRequired: false,
     }));

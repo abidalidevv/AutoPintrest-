@@ -1,0 +1,4 @@
+NotoSans-Bold.ttf
+Copyright 2012 Google Inc. All Rights Reserved.
+Licensed under the Apache License, Version 2.0
+Unmodified typeface supplied with the Noto family. See LICENSE.txt.

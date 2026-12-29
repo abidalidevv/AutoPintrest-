@@ -38,6 +38,32 @@ export function useTopCampaigns() {
   });
 }
 
+export function useTemplatePerformance(params?: AnalyticsQueryParams) {
+  return useQuery({
+    queryKey: [...ANALYTICS_QUERY_KEY, 'templates', params],
+    queryFn: () => analyticsApi.getTemplatePerformance(params),
+  });
+}
+
+export function useLearningRecommendations(params?: AnalyticsQueryParams) {
+  return useQuery({
+    queryKey: [...ANALYTICS_QUERY_KEY, 'recommendations', params],
+    queryFn: () => analyticsApi.getLearningRecommendations(params),
+  });
+}
+
+export function useApprovePresetRecommendation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { websiteId: string; recommendedLayouts: string[] }) =>
+      analyticsApi.approvePresetRecommendation(data.websiteId, data.recommendedLayouts),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ANALYTICS_QUERY_KEY });
+      queryClient.invalidateQueries({ queryKey: ['websites'] });
+    },
+  });
+}
+
 export function useSyncAnalytics() {
   const queryClient = useQueryClient();
   return useMutation({

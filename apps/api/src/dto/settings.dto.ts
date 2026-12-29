@@ -1,5 +1,11 @@
-import { IsString, IsOptional, IsBoolean, IsNumber, IsIn } from 'class-validator';
+import { IsString, IsOptional, IsBoolean, IsNumber, IsIn, Matches } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+export class PinStorageDto {
+  @IsString()
+  @Matches(/^(default|[C-Z])$/)
+  drive!: string;
+}
 
 const STOCK_PROVIDERS = [
   'auto',

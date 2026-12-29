@@ -229,9 +229,48 @@ export class StockPhotoService implements ImageAIProvider {
           }
         }
       }
+
+      // Drop obviously off-topic public results (e.g., "air conditioner" for "bedroom plants")
+      if (photos.length > 0) {
+        const stem = (w: string) => w.replace(/(?:ies)$/, 'y').replace(/(?:es|s)$/, '');
+        const hintWords = new Set(
+          `${query} ${options?.fallbackHint || ''}`
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 4 && !['with', 'from', 'that', 'this', 'best', 'guide', 'tips', 'home'].includes(w))
+            .map(stem),
+        );
+        const domainWords: Record<string, string[]> = {
+          garden: ['plant', 'herb', 'soil', 'leaf', 'flower', 'compost', 'terracotta', 'balcony', 'grow', 'garden', 'succulent', 'foliage', 'houseplant', 'fern', 'potted', 'botanical', 'indoor', 'green', 'greenery'],
+          food: ['recipe', 'cook', 'bake', 'bread', 'sourdough', 'kitchen', 'meal', 'breakfast'],
+          decor: ['room', 'bedroom', 'living', 'interior', 'furniture', 'lighting', 'shelf', 'decor'],
+        };
+        const expanded = new Set(hintWords);
+        for (const words of Object.values(domainWords)) {
+          if (words.some((w) => hintWords.has(w))) words.forEach((w) => expanded.add(w));
+        }
+        if (expanded.size > 0) {
+          const matched = photos.filter((p) => {
+            const altTokens = (p.alt || '')
+              .toLowerCase()
+              .replace(/[^a-z0-9\s]/g, ' ')
+              .split(/\s+/)
+              .filter((w) => w.length >= 4)
+              .map(stem);
+            return altTokens.some((tok) => expanded.has(tok));
+          });
+          if (matched.length > 0) {
+            photos = matched;
+          } else {
+            // None of the public unauthenticated results matched the actual topic; use curated niche pool cleanly
+            photos = [];
+          }
+        }
+      }
     }
 
-    // 4. Guaranteed fallback to Curated pool if all external APIs fail or are unconfigured
+    // 4. Guaranteed fallback to Curated pool if all external APIs fail or return off-topic candidates
     if (photos.length === 0) {
       photos = await this.curated.search({
         query: `${query} ${options?.fallbackHint || ''}`.trim(),

@@ -1,8 +1,20 @@
+import { EDITORIAL_LAYOUTS, EDITORIAL_FAMILIES, normalizeEditorialFamily, renderEditorial } from './editorial.js';
 import { RenderPinInput, RenderResult, TemplateStyle } from './types.js';
 import { PIN_TEMPLATES } from './templates.js';
 import sharp from 'sharp';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+
+// Mitigate sporadic Windows libvips/Pango heap corruption (exit code 3221226356 / 0xC0000374)
+// under parallel text-overlay renders while keeping cache bounded.
+if (process.platform === 'win32' || process.env.SHARP_CONCURRENCY) {
+  const configured = Number(process.env.SHARP_CONCURRENCY ?? (process.platform === 'win32' ? '1' : '0'));
+  if (Number.isFinite(configured) && configured >= 1) {
+    sharp.concurrency(Math.floor(configured));
+  }
+}
+sharp.cache({ memory: 64, files: 0, items: 64 });
 
 // O(1) template lookup cache
 const templateCache = new Map<string, TemplateStyle>(
@@ -63,8 +75,8 @@ function wrapSvgLines(raw: string, maxCharsPerLine: number, maxLines: number): s
 function buildPinSvgMarkup(input: RenderPinInput, template: TemplateStyle, hasBgPhoto: boolean): string {
   const width = template.width;
   const height = template.height;
-  const accentColor = (input.brandColors && input.brandColors.length > 0) ? input.brandColors[0] : template.accentColor;
-  const secondaryColor = (input.brandColors && input.brandColors.length > 1) ? input.brandColors[1] : accentColor;
+  const accentColor = /^#[0-9a-f]{6}$/i.test(input.brandColors?.[0] ?? '') ? input.brandColors![0] : template.accentColor;
+  const secondaryColor = /^#[0-9a-f]{6}$/i.test(input.brandColors?.[1] ?? '') ? input.brandColors![1] : accentColor;
 
   const cleanDomain = input.domain.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   const brandLabel = (input.brandName || cleanDomain || 'GUIDE').trim().toUpperCase().slice(0, 28);
@@ -345,7 +357,11 @@ async function fetchPublicImageSafely(initialUrl: string, maxRedirects = 3): Pro
     }
     const res = await fetch(currentUrl, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(4500),
+      headers: {
+        'User-Agent': 'PinPilotAI/1.0 (+https://pinpilot.local; image-renderer)',
+        Accept: 'image/webp,image/png,image/jpeg,image/*;q=0.8',
+      },
+      signal: AbortSignal.timeout(9000),
     });
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
@@ -361,6 +377,88 @@ async function fetchPublicImageSafely(initialUrl: string, maxRedirects = 3): Pro
   throw new Error('Exceeded image redirect limit.');
 }
 
+async function resolveImageSourceBuffer(url: string): Promise<Buffer | null> {
+  if (!url || typeof url !== 'string') return null;
+  try {
+    if (url.startsWith('data:image')) {
+      const base64Data = url.split(',')[1];
+      return base64Data ? Buffer.from(base64Data, 'base64') : null;
+    }
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      if (process.env.NODE_ENV === 'test') {
+        const seed = createHash('sha256').update(url).digest();
+        const c1 = `#${seed.subarray(0, 3).toString('hex')}`;
+        const c2 = `#${seed.subarray(3, 6).toString('hex')}`;
+        return sharp(
+          Buffer.from(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1200">
+              <rect width="800" height="1200" fill="${c1}"/>
+              <circle cx="${260 + (seed[6]! % 280)}" cy="${420 + (seed[7]! % 360)}" r="240" fill="${c2}"/>
+            </svg>`,
+          ),
+        )
+          .jpeg()
+          .toBuffer();
+      }
+      const cachedBuffer = IMAGE_BUFFER_CACHE.get(url);
+      if (cachedBuffer) return cachedBuffer;
+      const failedAt = FAILED_IMAGE_COOLDOWN.get(url);
+      if (failedAt && Date.now() - failedAt < FAILED_URL_TTL_MS) return null;
+      const res = await fetchPublicImageSafely(url, 3);
+      if (res.ok && Number(res.headers.get('content-length') || '0') <= 10 * 1024 * 1024) {
+        const arr = await res.arrayBuffer();
+        if (arr.byteLength <= 10 * 1024 * 1024) {
+          const buf = Buffer.from(arr);
+          if (IMAGE_BUFFER_CACHE.size >= MAX_IMAGE_CACHE_SIZE) {
+            const oldestKey = IMAGE_BUFFER_CACHE.keys().next().value;
+            if (oldestKey) IMAGE_BUFFER_CACHE.delete(oldestKey);
+          }
+          IMAGE_BUFFER_CACHE.set(url, buf);
+          return buf;
+        }
+      } else {
+        await res.body?.cancel().catch(() => {});
+        recordFailedImageUrl(url);
+      }
+      return null;
+    }
+    const stat = await fs.stat(url);
+    return stat.isFile() ? fs.readFile(url) : null;
+  } catch (err: any) {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      recordFailedImageUrl(url);
+    }
+    console.warn(`[renderPinToPng] Background image fetch error (${url.slice(0, 50)}): ${err.message}`);
+    return null;
+  }
+}
+
+async function resolveDistinctImageSet(input: RenderPinInput): Promise<Buffer[]> {
+  const raw: Buffer[] = [];
+  if (input.imageBuffer?.length) raw.push(input.imageBuffer);
+  else if (input.imageUrl) {
+    const b = await resolveImageSourceBuffer(input.imageUrl);
+    if (b?.length) raw.push(b);
+  }
+  for (const buf of input.secondaryImageBuffers ?? []) {
+    if (buf?.length) raw.push(buf);
+  }
+  for (const u of input.secondaryImageUrls ?? []) {
+    const b = await resolveImageSourceBuffer(u);
+    if (b?.length) raw.push(b);
+  }
+  const seen = new Set<string>();
+  const distinct: Buffer[] = [];
+  for (const buf of raw) {
+    const hash = createHash('sha256').update(buf).digest('hex');
+    if (!seen.has(hash)) {
+      seen.add(hash);
+      distinct.push(buf);
+    }
+  }
+  return distinct;
+}
+
 /**
  * Converts a styled 2:3 Pinterest Pin into an optimized 1000 x 1500 PNG binary Buffer.
  * Supports compositing over a real high-res photo background (Buffer or URL) with clean typographic cards.
@@ -370,81 +468,70 @@ export async function renderPinToPng(input: RenderPinInput): Promise<Buffer> {
   const width = template.width;
   const height = template.height;
 
-  let bgBuffer: Buffer | null = input.imageBuffer || null;
+  const bgBuffer: Buffer | null =
+    input.imageBuffer || (input.imageUrl ? await resolveImageSourceBuffer(input.imageUrl) : null);
 
-  // Resolve background photo if provided as URL or local file path
-  if (!bgBuffer && input.imageUrl && typeof input.imageUrl === 'string') {
-    try {
-      if (input.imageUrl.startsWith('data:image')) {
-        const base64Data = input.imageUrl.split(',')[1];
-        if (base64Data) {
-          bgBuffer = Buffer.from(base64Data, 'base64');
-        }
-      } else if (input.imageUrl.startsWith('http://') || input.imageUrl.startsWith('https://')) {
-        if (process.env.NODE_ENV === 'test') {
-          // Zero-latency test photo buffer during automated test runs
-          bgBuffer = await sharp({
-            create: {
-              width: 800,
-              height: 1200,
-              channels: 3,
-              background: { r: 70, g: 100, b: 150 },
-            },
-          })
-            .jpeg()
-            .toBuffer();
-        } else {
-          const cachedBuffer = IMAGE_BUFFER_CACHE.get(input.imageUrl);
-          if (cachedBuffer) {
-            bgBuffer = cachedBuffer;
-          } else {
-            const failedAt = FAILED_IMAGE_COOLDOWN.get(input.imageUrl);
-            if (failedAt && Date.now() - failedAt < FAILED_URL_TTL_MS) {
-              bgBuffer = null;
-            } else {
-              const res = await fetchPublicImageSafely(input.imageUrl, 3);
-              if (res.ok && Number(res.headers.get('content-length') || '0') <= 10 * 1024 * 1024) {
-                const arr = await res.arrayBuffer();
-                if (arr.byteLength <= 10 * 1024 * 1024) {
-                  bgBuffer = Buffer.from(arr);
-                  if (IMAGE_BUFFER_CACHE.size >= MAX_IMAGE_CACHE_SIZE) {
-                    const oldestKey = IMAGE_BUFFER_CACHE.keys().next().value;
-                    if (oldestKey) IMAGE_BUFFER_CACHE.delete(oldestKey);
-                  }
-                  IMAGE_BUFFER_CACHE.set(input.imageUrl, bgBuffer);
-                }
-              } else {
-                await res.body?.cancel().catch(() => {});
-                recordFailedImageUrl(input.imageUrl);
-              }
-            }
-          }
-        }
-      } else {
-        // Local file path
-        try {
-          const stat = await fs.stat(input.imageUrl);
-          if (stat.isFile()) {
-            bgBuffer = await fs.readFile(input.imageUrl);
-          }
-        } catch {
-          bgBuffer = null;
-        }
-      }
-    } catch (err: any) {
-      if (input.imageUrl.startsWith('http://') || input.imageUrl.startsWith('https://')) {
-        recordFailedImageUrl(input.imageUrl);
-      }
-      console.warn(`[renderPinToPng] Background image fetch error (${input.imageUrl.slice(0, 50)}): ${err.message}`);
-      bgBuffer = null;
+  const editorialFamily = normalizeEditorialFamily(input.templateId);
+  if (editorialFamily) {
+    const distinctPhotos = await resolveDistinctImageSet(input);
+    if (!distinctPhotos.length) throw Error('This layout needs a verified image.');
+    const logoBuffer = input.brandLogoUrl ? await resolveImageSourceBuffer(input.brandLogoUrl).catch(() => null) : null;
+    return renderEditorial(input, editorialFamily, distinctPhotos[0]!, distinctPhotos.slice(1), logoBuffer);
+  }
+
+  if (template.id === 'photo-collage') {
+    const photos = await resolveDistinctImageSet(input);
+    if (photos.length < 2) {
+      throw new Error('Multi-photo collage requires at least 2 distinct verified images.');
     }
+    const panes =
+      photos.length >= 3
+        ? [
+            { buf: photos[0]!, x: 0, y: 0, w: 1000, h: 744 },
+            { buf: photos[1]!, x: 0, y: 756, w: 494, h: 744 },
+            { buf: photos[2]!, x: 506, y: 756, w: 494, h: 744 },
+          ]
+        : [
+            { buf: photos[0]!, x: 0, y: 0, w: 1000, h: 744 },
+            { buf: photos[1]!, x: 0, y: 756, w: 1000, h: 744 },
+          ];
+    const tileLayers: sharp.OverlayOptions[] = await Promise.all(
+      panes.map(async (pane) => ({
+        input: await sharp(pane.buf).resize(pane.w, pane.h, { fit: 'cover', position: sharp.strategy.attention }).png().toBuffer(),
+        left: pane.x,
+        top: pane.y,
+      })),
+    );
+    tileLayers.push({ input: Buffer.from(renderPinOverlaySvg(input, template)), left: 0, top: 0 });
+    return sharp({ create: { width, height, channels: 3, background: '#ffffff' } })
+      .composite(tileLayers)
+      .png({ quality: input.quality || 90, compressionLevel: 6 })
+      .toBuffer();
+  }
+
+  if (template.id === 'before-after') {
+    const photos = await resolveDistinctImageSet(input);
+    if (!input.beforeAfterEvidence || photos.length < 2) {
+      throw new Error('Before & After comparison requires documented beforeAfterEvidence and 2 distinct images.');
+    }
+    const leftPane = await sharp(photos[0]!).resize(494, 860, { fit: 'cover', position: sharp.strategy.attention }).png().toBuffer();
+    const rightPane = await sharp(photos[1]!).resize(494, 860, { fit: 'cover', position: sharp.strategy.attention }).png().toBuffer();
+    const overlaySvg = renderPinOverlaySvg(input, template);
+    return sharp({ create: { width, height, channels: 3, background: '#0f172a' } })
+      .composite([
+        { input: leftPane, left: 0, top: 0 },
+        { input: rightPane, left: 506, top: 0 },
+        { input: Buffer.from(overlaySvg), left: 0, top: 0 },
+      ])
+      .png({ quality: input.quality || 90, compressionLevel: 6 })
+      .toBuffer();
   }
 
   // If a background photo was successfully resolved, composite overlay on top of it
   if (bgBuffer && bgBuffer.length > 0) {
     try {
       const resizedBg = await sharp(bgBuffer)
-        .resize(width, height, { fit: 'cover', position: 'center' })
+        .resize(width, height, { fit: 'cover', position: sharp.strategy.attention })
         .toBuffer();
 
       const overlaySvg = renderPinOverlaySvg(input, template);
@@ -501,6 +588,26 @@ export async function renderPinThumbnailFromPng(
     width,
     height,
     fileSize: thumb.byteLength,
+  };
+}
+
+/**
+ * Generates a narrow mobile feed preview PNG (160x240) from an already rendered 1000x1500 Pin buffer.
+ */
+export async function renderPinMobilePreviewFromPng(
+  pngBuffer: Buffer,
+  outputPath: string,
+  width = 160,
+  height = 240,
+): Promise<{ filePath: string; width: number; height: number; fileSize: number }> {
+  const mobile = await sharp(pngBuffer).resize(width, height, { fit: 'cover' }).png({ quality: 80 }).toBuffer();
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await fs.writeFile(outputPath, mobile);
+  return {
+    filePath: outputPath,
+    width,
+    height,
+    fileSize: mobile.byteLength,
   };
 }
 

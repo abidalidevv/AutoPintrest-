@@ -1,31 +1,21 @@
 import { Injectable, NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from './audit.service.js';
-import { CreateWebsiteDto, UpdateWebsiteDto } from '../dto/website.dto.js';
-import { PlatformType, PinStatus } from '@pinpilot/database';
+import { CreateWebsiteDto, UpdateWebsiteDto, UpdateBrandKitDto } from '../dto/website.dto.js';
+import { checkContrastRatio, EDITORIAL_FAMILIES } from '@pinpilot/pin-render';
+import { PlatformType, matchesWebsite, persistDiscovery } from '@pinpilot/database';
 import {
-  WordPressClient,
-  RssParser,
+  discoverArticles,
   extractArticleFromHtml,
-  computeContentHash,
   cleanHtmlText,
   validateSafeUrl,
   safeFetch,
-  safeFetchText,
   linkIdentity,
   SSRFSecurityError,
 } from '@pinpilot/integrations';
 
-function isUtilityPageUrl(rawUrl: string): boolean {
-  try {
-    const u = new URL(rawUrl);
-    const p = u.pathname.toLowerCase();
-    if (p === '' || p === '/') return true;
-    return /\/(sitemap|html-sitemap|sitemap-index|privacy-policy|privacy|terms|terms-of-service|terms-and-conditions|disclaimer|editorial-policy|corrections-policy|cookie-policy|affiliate-disclosure|disclosure|advertising-policy|gdpr|ccpa|copyright|dmca|about|about-us|contact|contact-us|advertise|cart|checkout|my-account|wp-admin|wp-login|category|tag|author|wp-content|feed)(\/|$)/i.test(p);
-  } catch {
-    return false;
-  }
-}
+
 
 @Injectable()
 export class WebsitesService {
@@ -142,6 +132,7 @@ export class WebsitesService {
         targetCountry: data.targetCountry || 'US',
         timezone: data.timezone || 'UTC',
         importFrequencyMin: resolvedImportFrequency,
+        nextSyncAt: new Date(),
         isActive: data.isActive ?? true,
       },
     });
@@ -200,6 +191,67 @@ export class WebsitesService {
     };
   }
 
+  /**
+   * Updates an isolated per-site brand kit (palette, fonts, logo, preferred layouts, crop strategy)
+   * without touching already-approved creatives or immutable delivery snapshots.
+   */
+  async updateBrandKit(id: string, data: UpdateBrandKitDto, userId: string) {
+    const site = await this.findById(id, userId);
+
+    const validateHex = (label: string, val?: string) => {
+      if (val !== undefined && !/^#[0-9a-f]{6}$/i.test(val.trim())) {
+        throw new BadRequestException(`${label} must be a valid 6-digit hex color (e.g. #345553).`);
+      }
+      return val?.trim().toUpperCase();
+    };
+
+    const brandPrimaryColor = validateHex('primaryColor', data.primaryColor);
+    const brandSecondaryColor = validateHex('secondaryColor', data.secondaryColor);
+    const brandSurfaceColor = validateHex('surfaceColor', data.surfaceColor);
+    const brandAccentColor = validateHex('accentColor', data.accentColor);
+
+    const inkToCheck = brandSecondaryColor ?? brandPrimaryColor ?? site.brandSecondaryColor ?? site.brandPrimaryColor;
+    const bgToCheck = brandSurfaceColor ?? site.brandSurfaceColor;
+    if (inkToCheck && bgToCheck && checkContrastRatio(inkToCheck, bgToCheck) < 4.5) {
+      throw new BadRequestException(`Contrast between ${inkToCheck} and ${bgToCheck} is below WCAG 4.5:1.`);
+    }
+
+    const allowedFamilies = new Set<string>(EDITORIAL_FAMILIES);
+    const preferredLayouts =
+      data.preferredLayouts !== undefined
+        ? data.preferredLayouts.filter((l) => allowedFamilies.has(l))
+        : undefined;
+
+    const updated = await this.prisma.website.update({
+      where: { id: site.id },
+      data: {
+        ...(brandPrimaryColor !== undefined ? { brandPrimaryColor } : {}),
+        ...(brandSecondaryColor !== undefined ? { brandSecondaryColor } : {}),
+        ...(brandSurfaceColor !== undefined ? { brandSurfaceColor } : {}),
+        ...(brandAccentColor !== undefined ? { brandAccentColor } : {}),
+        ...(data.fontSans !== undefined ? { brandFontSans: data.fontSans.trim() || 'Noto Sans' } : {}),
+        ...(data.fontSerif !== undefined ? { brandFontSerif: data.fontSerif.trim() || 'Noto Serif' } : {}),
+        ...(data.logoUrl !== undefined ? { brandLogoUrl: data.logoUrl.trim() || null } : {}),
+        ...(preferredLayouts !== undefined ? { preferredLayouts } : {}),
+        ...(data.cropPosition !== undefined ? { cropPosition: data.cropPosition } : {}),
+      },
+    });
+
+    await this.auditService.logAction({
+      userId,
+      action: 'WEBSITE_BRAND_KIT_UPDATED',
+      resourceType: 'WEBSITE',
+      resourceId: site.id,
+      diffJson: data,
+    });
+
+    return {
+      ...updated,
+      feedUrl: updated.rssUrl,
+      scrapeFrequencyMinutes: updated.importFrequencyMin,
+    };
+  }
+
   async delete(id: string, userId: string) {
     await this.findById(id, userId); // Ownership enforcement
 
@@ -228,8 +280,30 @@ export class WebsitesService {
       return existingPromise;
     }
 
-    const task = this.executeWebsiteSync(website, userId, options).finally(() => {
+    const now = new Date();
+    const leaseOwner = `manual-${randomUUID()}`;
+    const claimed = await this.prisma.website.updateMany({
+      where: {
+        id: website.id,
+        OR: [{ syncLeaseUntil: null }, { syncLeaseUntil: { lte: now } }],
+      },
+      data: {
+        syncLeaseOwner: leaseOwner,
+        syncLeaseUntil: new Date(now.getTime() + 5 * 60_000),
+      },
+    });
+    if (claimed.count === 0) {
+      throw new BadRequestException('A sync is already running for this website. Wait for completion and retry.');
+    }
+
+    const task = this.executeWebsiteSync(website, userId, leaseOwner, options).finally(async () => {
       this.syncInFlight.delete(website.id);
+      await this.prisma.website
+        .updateMany({
+          where: { id: website.id, syncLeaseOwner: leaseOwner },
+          data: { syncLeaseOwner: null, syncLeaseUntil: null },
+        })
+        .catch(() => {});
     });
     if (!options?.startPage) {
       this.syncInFlight.set(website.id, task);
@@ -240,6 +314,7 @@ export class WebsitesService {
   private async executeWebsiteSync(
     website: Awaited<ReturnType<WebsitesService['findById']>>,
     userId: string,
+    leaseOwner: string,
     options?: { startPage?: number; maxPages?: number },
   ) {
     const syncLog = await this.prisma.websiteSync.create({
@@ -253,245 +328,14 @@ export class WebsitesService {
     let articlesNew = 0;
     let articlesUpdated = 0;
     let partialCursor: number | null = null;
-    let wpWarning: string | undefined;
+
 
     try {
-      const candidateByKey = new Map<
-        string,
-        {
-          canonicalUrl: string;
-          title: string;
-          excerpt: string;
-          content: string;
-          featuredImage?: string | null;
-          author?: string | null;
-          publishDate?: Date | null;
-        }
-      >();
-      const registerCandidate = (item: {
-        canonicalUrl: string;
-        title: string;
-        excerpt: string;
-        content: string;
-        featuredImage?: string | null;
-        author?: string | null;
-        publishDate?: Date | null;
-      }) => {
-        if (!item.canonicalUrl || isUtilityPageUrl(item.canonicalUrl)) return;
-        let identityKey = item.canonicalUrl.trim();
-        try {
-          identityKey = linkIdentity(item.canonicalUrl);
-        } catch {}
-        if (!candidateByKey.has(identityKey)) {
-          candidateByKey.set(identityKey, item);
-        }
-      };
-
-      // 1. WordPress REST API (resumable paginated backfill)
-      const wpEndpoint =
-        website.wpRestUrl ||
-        (website.platform === PlatformType.WORDPRESS ? `${website.baseUrl.replace(/\/$/, '')}/wp-json` : null);
-      if (wpEndpoint) {
-        try {
-          const cleanWpBase = wpEndpoint.replace(/\/wp\/v2\/posts\/?$/i, '').replace(/\/$/, '');
-          await validateSafeUrl(`${cleanWpBase}/wp/v2/posts`);
-          const wpClient = new WordPressClient(cleanWpBase);
-          const wpRes = await wpClient.fetchPostsWithResume({
-            startPage: options?.startPage ?? 1,
-            maxPages: options?.maxPages ?? 50,
-            perPage: 50,
-            allowPartial: true,
-          });
-          partialCursor = wpRes.nextResumePage;
-          wpWarning = wpRes.errorMessage;
-          for (const p of wpRes.posts) {
-            const title = cleanHtmlText(p.title?.rendered || 'Untitled Post');
-            const content = cleanHtmlText(p.content?.rendered || p.excerpt?.rendered || title);
-            const excerpt = cleanHtmlText(p.excerpt?.rendered || content.slice(0, 220));
-            const embeddedMedia = p._embedded?.['wp:featuredmedia']?.[0]?.source_url || null;
-            if (p.link) {
-              registerCandidate({
-                canonicalUrl: p.link,
-                title,
-                excerpt,
-                content: content || excerpt || title,
-                featuredImage: p.jetpack_featured_media_url || embeddedMedia || null,
-                publishDate: p.date ? new Date(p.date) : null,
-              });
-            }
-          }
-        } catch (wpErr: any) {
-          if (wpErr instanceof SSRFSecurityError) throw wpErr;
-          wpWarning = wpErr?.message;
-        }
-      }
-
-      // 2. RSS/Atom feed discovery (reconcile additional URLs cleanly)
-      try {
-        const rssTarget = website.rssUrl || `${website.baseUrl.replace(/\/$/, '')}/feed`;
-        await validateSafeUrl(rssTarget);
-        const parser = new RssParser();
-        const feedItems = await parser.parseFeed(rssTarget);
-        for (const item of feedItems.slice(0, 200)) {
-          const cleanDesc = cleanHtmlText(item.description || item.title);
-          registerCandidate({
-            canonicalUrl: item.link,
-            title: cleanHtmlText(item.title),
-            excerpt: cleanDesc.slice(0, 240),
-            content: cleanDesc || item.title,
-            publishDate: item.pubDate ? new Date(item.pubDate) : null,
-          });
-        }
-      } catch (rssErr: any) {
-        if (rssErr instanceof SSRFSecurityError) throw rssErr;
-      }
-
-      // 3. XML Sitemap discovery (always check archive URLs not already discovered by WP/RSS, capped per run)
-      const sitemapCandidates = [
-        website.sitemapUrl,
-        `${website.baseUrl.replace(/\/$/, '')}/wp-sitemap.xml`,
-        `${website.baseUrl.replace(/\/$/, '')}/sitemap.xml`,
-      ].filter(Boolean) as string[];
-
-      const sitemapUrls = new Set<string>();
-      for (const smUrl of sitemapCandidates) {
-        try {
-          const urls = await this.collectSitemapPageUrls(smUrl, 2);
-          for (const u of urls) {
-            let key = u;
-            try {
-              key = linkIdentity(u);
-            } catch {}
-            if (!candidateByKey.has(key)) {
-              sitemapUrls.add(u);
-            }
-            if (sitemapUrls.size >= 40) break;
-          }
-          if (sitemapUrls.size > 0) break;
-        } catch {}
-      }
-
-      const sitemapBatch = [...sitemapUrls].slice(0, 25);
-      for (let i = 0; i < sitemapBatch.length; i += 4) {
-        const slice = sitemapBatch.slice(i, i + 4);
-        const extracted = await Promise.allSettled(slice.map((u) => extractArticleFromHtml(u)));
-        for (const r of extracted) {
-          if (r.status === 'fulfilled' && r.value.wordCount >= 30) {
-            registerCandidate({
-              canonicalUrl: r.value.canonicalUrl,
-              title: r.value.title,
-              excerpt: r.value.excerpt,
-              content: r.value.content,
-              featuredImage: r.value.featuredImage,
-              publishDate: r.value.publishDate ? new Date(r.value.publishDate) : null,
-            });
-          }
-        }
-      }
-
-      const candidateItems = Array.from(candidateByKey.values());
-      if (candidateItems.length === 0) {
-        throw new Error(
-          wpWarning || 'Could not discover posts via WordPress REST, RSS feed, or XML Sitemap.',
-        );
-      }
-
-      articlesFound = candidateItems.length;
-
-      // Batch-fetch existing website articles once (prevents N+1 per-item queries and normalizes canonical identity)
-      const existingArticles = await this.prisma.article.findMany({
-        where: { websiteId: website.id },
-        select: {
-          id: true,
-          canonicalUrl: true,
-          contentHash: true,
-          featuredImage: true,
-        },
-      });
-      const existingByIdentity = new Map<string, (typeof existingArticles)[number]>();
-      for (const ex of existingArticles) {
-        existingByIdentity.set(ex.canonicalUrl, ex);
-        try {
-          existingByIdentity.set(linkIdentity(ex.canonicalUrl), ex);
-        } catch {}
-      }
-
-      for (const item of candidateItems) {
-        const contentHash = computeContentHash(item.canonicalUrl, item.title, item.content);
-        const wordCount = item.content.split(/\s+/).filter(Boolean).length;
-        let idKey = item.canonicalUrl;
-        try {
-          idKey = linkIdentity(item.canonicalUrl);
-        } catch {}
-        const existing = existingByIdentity.get(idKey) || existingByIdentity.get(item.canonicalUrl);
-
-        if (!existing) {
-          const created = await this.prisma.article.create({
-            data: {
-              websiteId: website.id,
-              canonicalUrl: item.canonicalUrl,
-              title: item.title,
-              excerpt: item.excerpt,
-              content: item.content,
-              featuredImage: item.featuredImage || null,
-              author: item.author || null,
-              publishDate: item.publishDate || null,
-              wordCount,
-              contentHash,
-              healthStatus: 'HEALTHY',
-              versions: {
-                create: {
-                  contentHash,
-                  title: item.title,
-                  content: item.content,
-                },
-              },
-            },
-          });
-          existingByIdentity.set(idKey, {
-            id: created.id,
-            canonicalUrl: created.canonicalUrl,
-            contentHash,
-            featuredImage: created.featuredImage,
-          });
-          articlesNew++;
-        } else if (existing.contentHash !== contentHash) {
-          await this.prisma.$transaction(async (tx) => {
-            await tx.article.update({
-              where: { id: existing.id },
-              data: {
-                title: item.title,
-                excerpt: item.excerpt,
-                content: item.content,
-                featuredImage: item.featuredImage ?? existing.featuredImage,
-                wordCount,
-                contentHash,
-                healthStatus: 'HEALTHY',
-              },
-            });
-            await tx.articleVersion.create({
-              data: {
-                articleId: existing.id,
-                contentHash,
-                title: item.title,
-                content: item.content,
-              },
-            });
-            // Flag unscheduled draft/approved creatives for re-review when source content changed
-            await tx.pinCreative.updateMany({
-              where: {
-                articleId: existing.id,
-                status: { in: [PinStatus.DRAFT, PinStatus.REVIEWED, PinStatus.SELECTED, PinStatus.APPROVED] },
-                externalDelivery: null,
-              },
-              data: { status: PinStatus.NEEDS_REVIEW },
-            });
-          });
-          existing.contentHash = contentHash;
-          articlesUpdated++;
-        }
-      }
-
+      const site = await this.prisma.website.findUniqueOrThrow({ where: { id: website.id, syncLeaseOwner: leaseOwner } });
+      const startPage = options?.startPage ?? site.wpResumePage;
+      const data = await discoverArticles(site, { startPage, maxPages: options?.maxPages ?? 50 });
+      partialCursor = data.partialCursor;
+      ({ articlesFound, articlesNew, articlesUpdated } = await persistDiscovery(this.prisma, site, leaseOwner, startPage, data, linkIdentity));
       const completedSync = await this.prisma.websiteSync.update({
         where: { id: syncLog.id },
         data: {
@@ -504,10 +348,16 @@ export class WebsitesService {
         },
       });
 
-      await this.prisma.website.update({
-        where: { id: website.id },
+      const doneAt = new Date();
+      const freqMs = Math.max(website.importFrequencyMin || 60, 5) * 60_000;
+      await this.prisma.website.updateMany({
+        where: { id: website.id, syncLeaseOwner: leaseOwner },
         data: {
-          lastSyncAt: new Date(),
+          lastSyncAt: doneAt,
+          nextSyncAt: new Date(doneAt.getTime() + freqMs),
+          syncRetryCount: 0,
+          syncLeaseOwner: null,
+          syncLeaseUntil: null,
           lastSyncError: partialCursor ? `Resumable at page ${partialCursor}` : null,
         },
       });
@@ -546,12 +396,23 @@ export class WebsitesService {
       }
 
       const errorMessage = err?.message || 'Unable to reach remote website feed.';
+      const failAt = new Date();
+      const freqMs = Math.max(website.importFrequencyMin || 60, 5) * 60_000;
       await this.prisma.websiteSync.update({
         where: { id: syncLog.id },
         data: {
           status: 'FAILED',
           errorMessage,
-          completedAt: new Date(),
+          completedAt: failAt,
+        },
+      });
+      await this.prisma.website.updateMany({
+        where: { id: website.id, syncLeaseOwner: leaseOwner },
+        data: {
+          nextSyncAt: new Date(failAt.getTime() + Math.min(freqMs, 120_000)),
+          syncLeaseOwner: null,
+          syncLeaseUntil: null,
+          lastSyncError: errorMessage,
         },
       });
 
@@ -580,6 +441,7 @@ export class WebsitesService {
       throw new BadRequestException(err?.message || 'Blocked unsafe URL.');
     }
 
+    if (!matchesWebsite(url, website.baseUrl)) throw new BadRequestException('Article URL must belong to this website.');
     const extracted = await extractArticleFromHtml(url);
     if (extracted.healthStatus === 'ERROR' && (!extracted.content || extracted.wordCount < 5)) {
       throw new BadRequestException(
@@ -587,36 +449,28 @@ export class WebsitesService {
       );
     }
 
-    const saved = await this.prisma.article.upsert({
-      where: {
-        websiteId_canonicalUrl: {
-          websiteId: website.id,
-          canonicalUrl: extracted.canonicalUrl,
-        },
-      },
-      create: {
-        websiteId: website.id,
-        canonicalUrl: extracted.canonicalUrl,
-        title: extracted.title,
-        excerpt: extracted.excerpt,
-        content: extracted.content,
-        featuredImage: extracted.featuredImage || null,
-        author: extracted.author || null,
-        publishDate: extracted.publishDate ? new Date(extracted.publishDate) : null,
-        wordCount: extracted.wordCount,
-        contentHash: extracted.contentHash,
-        healthStatus: extracted.healthStatus,
-      },
-      update: {
-        title: extracted.title,
-        excerpt: extracted.excerpt,
-        content: extracted.content,
-        featuredImage: extracted.featuredImage || null,
-        wordCount: extracted.wordCount,
-        contentHash: extracted.contentHash,
-        healthStatus: extracted.healthStatus,
-      },
+    if (!matchesWebsite(extracted.canonicalUrl, website.baseUrl)) {
+      throw new BadRequestException('Canonical article URL must belong to this website.');
+    }
+    const owner = 'import-' + randomUUID();
+    const claim = await this.prisma.website.updateMany({
+      where: { id, userId, OR: [{ syncLeaseUntil: null }, { syncLeaseUntil: { lte: new Date() } }] },
+      data: { syncLeaseOwner: owner, syncLeaseUntil: new Date(Date.now() + 300000) },
     });
+    if (!claim.count) throw new BadRequestException('Website sync is in progress. Please retry after it completes.');
+    const saved = await (async () => {
+      try {
+        const site = await this.prisma.website.findUniqueOrThrow({ where: { id, userId, syncLeaseOwner: owner } });
+        const result = await persistDiscovery(this.prisma, site, owner, site.wpResumePage, {
+          items: [{ ...extracted, source: 'html', publishDate: extracted.publishDate ? new Date(extracted.publishDate) : null }],
+          singleImport: true, partialCursor: null, wpComplete: false, sitemapOffset: site.sitemapOffset,
+        }, linkIdentity);
+        if (!result.importedId) throw new BadRequestException('Article could not be imported.');
+        return this.prisma.article.findUniqueOrThrow({ where: { id: result.importedId, websiteId: id } });
+      } finally {
+        await this.prisma.website.updateMany({ where: { id, syncLeaseOwner: owner }, data: { syncLeaseOwner: null, syncLeaseUntil: null } });
+      }
+    })();
 
     await this.auditService.logAction({
       userId,
@@ -722,34 +576,7 @@ export class WebsitesService {
     }
   }
 
-  private async collectSitemapPageUrls(sitemapUrl: string, depth = 1): Promise<string[]> {
-    await validateSafeUrl(sitemapUrl);
-    const res = await safeFetchText(sitemapUrl, 5 * 1024 * 1024, 15000);
-    if (!res.ok) return [];
-    const xml = res.text;
-    const locs = [...xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?(https?:\/\/[^<\s\]]+)(?:\]\]>)?\s*<\/loc>/gi)].map((m) =>
-      m[1].trim(),
-    );
 
-    if (depth > 0 && /<sitemapindex/i.test(xml)) {
-      const postSitemaps = locs
-        .filter((u) => /post|article|blog|news/i.test(u) || !/user|author|tag|category/i.test(u))
-        .sort((a, b) => (/posts-post|post-sitemap/i.test(a) ? 0 : 1) - (/posts-post|post-sitemap/i.test(b) ? 0 : 1))
-        .slice(0, 15);
-      const nested: string[] = [];
-      for (const child of postSitemaps) {
-        try {
-          nested.push(...(await this.collectSitemapPageUrls(child, depth - 1)));
-          if (nested.length >= 250) break;
-        } catch {}
-      }
-      return nested;
-    }
-
-    return locs.filter(
-      (u) => !/\.(xml|jpg|jpeg|png|webp|gif|pdf)(\?|$)/i.test(u) && !isUtilityPageUrl(u),
-    );
-  }
 
   /**
    * Auto-discovers site name, canonical baseUrl, RSS feed URL, XML sitemap URL, and WordPress REST URL.
@@ -787,7 +614,7 @@ export class WebsitesService {
           html.match(/<meta[^>]+property=["']og:site_name["'][^>]+content=["']([^"']+)["']/i) ||
           html.match(/<title[^>]*>([^<]+)<\/title>/i);
         if (ogName?.[1]) {
-          siteName = cleanHtmlText(ogName[1]).split(/\s+[\|\-\–\—]\s+/)[0].trim().slice(0, 80) || domain;
+          siteName = cleanHtmlText(ogName[1]).split(/\s+[\|\-\-\-]\s+/)[0].trim().slice(0, 80) || domain;
         }
         const rssMatch = html.match(
           /<link[^>]+type=["']application\/(?:rss|atom)\+xml["'][^>]+href=["']([^"']+)["']/i,

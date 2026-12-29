@@ -165,3 +165,75 @@ export class CreativeQueryDto {
   @Min(0)
   offset?: number;
 }
+
+export class PreviewRenderDto {
+  @ApiProperty()
+  @IsUUID(undefined, { message: 'websiteId must be a valid UUID' })
+  websiteId!: string;
+
+  @ApiPropertyOptional({ default: 'editorial-cover' })
+  @IsOptional()
+  @IsString()
+  templateId?: string = 'editorial-cover';
+
+  @ApiProperty({ example: 'Growing Aromatic Sage on Terracotta Balconies' })
+  @IsString()
+  @IsNotEmpty()
+  headline!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  subtitle?: string;
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  steps?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  primaryColor?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  secondaryColor?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  surfaceColor?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  accentColor?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  brandFontSans?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  brandFontSerif?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  brandLogoUrl?: string;
+
+  @ApiPropertyOptional({ enum: ['attention', 'entropy', 'center', 'top'] })
+  @IsOptional()
+  @IsEnum(['attention', 'entropy', 'center', 'top'])
+  cropPosition?: 'attention' | 'entropy' | 'center' | 'top';
+}

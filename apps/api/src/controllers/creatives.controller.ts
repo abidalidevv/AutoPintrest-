@@ -9,6 +9,7 @@ import {
   RejectCreativeDto,
   BulkActionDto,
   CreativeQueryDto,
+  PreviewRenderDto,
 } from '../dto/creative.dto.js';
 
 @ApiTags('Creatives & Review')
@@ -45,6 +46,20 @@ export class CreativesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.creativesService.bulkAction(body.ids, body.action, user.id, body.reason);
+  }
+
+  @Get('asset-inventory')
+  assetInventory(@CurrentUser() user: AuthenticatedUser, @Query('after') after?: string) {
+    return this.creativesService.assetInventory(user.id, after);
+  }
+
+  @Post('preview-render')
+  @ApiOperation({ summary: 'Render isolated Studio preview using website brand kit preset' })
+  previewRender(
+    @Body() body: PreviewRenderDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.creativesService.previewRender(body, user.id);
   }
 
   @Get(':id')

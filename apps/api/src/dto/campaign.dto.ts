@@ -1,4 +1,4 @@
-import { IsTimeZone, IsString, IsNotEmpty, IsUUID, IsEnum, IsOptional, IsInt, Min, Max, IsArray, IsBoolean } from 'class-validator';
+import { ValidateIf, IsISO8601, ArrayMaxSize, IsIn, MaxLength, IsTimeZone, IsString, IsNotEmpty, IsUUID, IsEnum, IsOptional, IsInt, Min, Max, IsArray, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ApprovalMode } from '@pinpilot/database';
@@ -147,10 +147,10 @@ export class GenerateBatchDto {
   @IsString()
   destinationUrl?: string;
 
-  @ApiPropertyOptional({ example: 'auto', enum: ['auto', 'groq', 'cerebras', 'openrouter', 'openai', 'gemini'] })
+  @ApiPropertyOptional({ example: 'auto', enum: ['auto', 'offline', 'groq', 'cerebras', 'openrouter', 'openai', 'gemini'] })
   @IsOptional()
   @IsString()
-  provider?: 'auto' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini';
+  provider?: 'auto' | 'offline' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini';
 
   @ApiPropertyOptional({ example: false, description: 'Allow automatic failover to other configured providers when an explicit provider fails' })
   @IsOptional()
@@ -172,7 +172,27 @@ export class GenerateBatchDto {
   qualityThreshold?: number;
 }
 
-export class UpdateCampaignDto {
+export class IngestPolicyDto {
+  @ValidateIf((_, v) => v !== undefined) @IsBoolean()
+  autoGenerateOnIngest?: boolean;
+
+  @IsOptional() @IsISO8601({ strict: true })
+  ingestStartDate?: string | null;
+
+  @ValidateIf((_, v) => v !== undefined) @IsArray() @ArrayMaxSize(50) @IsString({ each: true }) @MaxLength(100, { each: true })
+  eligibleCategories?: string[];
+
+  @ValidateIf((_, v) => v !== undefined) @IsIn(['NEW_ONLY', 'HISTORICAL'])
+  backfillMode?: 'NEW_ONLY' | 'HISTORICAL';
+
+  @ValidateIf((_, v) => v !== undefined) @IsInt() @Min(1) @Max(100)
+  ingestTargetCount?: number;
+
+  @ValidateIf((_, v) => v !== undefined) @IsInt() @Min(1) @Max(200)
+  ingestChunkSize?: number;
+}
+
+export class UpdateCampaignDto extends IngestPolicyDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

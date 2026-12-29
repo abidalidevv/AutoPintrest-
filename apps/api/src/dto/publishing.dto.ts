@@ -2,6 +2,14 @@ import { IsIn, ArrayMinSize, ArrayMaxSize, ArrayUnique, MaxLength, IsString, IsN
 import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
+export class SandboxRouteDto {
+  @IsUUID() campaignId!: string;
+  @IsUUID() websiteId!: string;
+  @IsBoolean() enabled!: boolean;
+  @IsOptional() @IsUUID() accountId?: string;
+  @IsOptional() @IsUUID() boardId?: string;
+}
+
 export class SchedulePinsDto {
   @ApiProperty({ description: 'Array of selected or approved creative UUIDs to schedule' })
   @IsArray()
@@ -88,6 +96,9 @@ export class PublishingQueryDto {
 export class FeedSiteDto {
   @IsUUID() websiteId!: string;
 }
+export class DisableFeedDto extends FeedSiteDto {
+  @IsOptional() @IsBoolean() cancelFutureReleases?: boolean;
+}
 export class EnableFeedDto extends FeedSiteDto {
   @IsString() @IsNotEmpty() @MaxLength(100) boardName!: string;
   @IsBoolean() claimed!: boolean;
@@ -100,6 +111,20 @@ export class ExportPackDto extends FeedSiteDto {
   @IsISO8601({strict:true,strictSeparator:true}) scheduledFor!: string;
   @IsInt() @Min(30) @Max(10080) intervalMinutes!: number;
   @IsOptional() @IsString() @MaxLength(64) previewId?: string;
+}
+export class CalendarQueryDto {
+  @IsOptional() @IsISO8601({ strict: true }) startDate?: string;
+  @IsOptional() @IsISO8601({ strict: true }) endDate?: string;
+  @IsOptional() @IsISO8601({ strict: true }) cursorScheduledFor?: string;
+  @IsOptional() @IsUUID() cursorId?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
+  @IsOptional() @IsIn(['true', 'false']) includeExternal?: string;
+}
+export class ReceiptHistoryQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+  @IsOptional() @IsIn(['CSV', 'RSS']) channel?: 'CSV' | 'RSS';
+  @IsOptional() @IsUUID() websiteId?: string;
 }
 
 export class PinterestCredentialsDto {

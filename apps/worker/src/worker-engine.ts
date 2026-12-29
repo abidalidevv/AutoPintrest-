@@ -1,3 +1,4 @@
+import { checkHostedImages } from './asset-sync.js';
 import {
   PinDispatcher,
   globalCircuitBreaker,
@@ -86,6 +87,7 @@ export class WorkerEngine {
   }
 
   async runReconciliation(): Promise<number> {
+    void checkHostedImages();
     const dbRecovered = await reconcileOrphanedJobs();
     const now = new Date();
     const sampleJobs: RecoverableJob[] = [];

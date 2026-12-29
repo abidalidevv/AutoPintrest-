@@ -427,7 +427,7 @@
         <h3>📦 Option A: Zero-Install Standalone (USB / Naye PC Ke Liye Best)</h3>
         <p>Kisi aise Windows 10/11 (64-bit) PC par jahan Node.js, Docker, PostgreSQL ya Redis kuch bhi install nahi:</p>
         <ol>
-          <li><code>PinPilot_Standalone.zip</code> ko kisi bhi folder (ya USB/Desktop) mein Extract karein.</li>
+          <li><code>PinPilot_FINAL_Windows.zip</code> ko kisi bhi folder (ya USB/Desktop) mein Extract karein.</li>
           <li>Folder ke andar <code>START_STANDALONE.bat</code> par double-click karein.</li>
           <li>Pehli baar startup 10–15 second mein khud Portable PostgreSQL (port <code>5433</code>), Portable Redis (port <code>6380</code>), API (<code>4000</code>), Worker aur Web UI (<code>3000</code>) start kar dega aur default account seed kar dega.</li>
           <li>Browser mein <code>http://localhost:3000/login</code> khul jayega (ya same Wi-Fi par doosre phone/PC se LAN IP link se bhi khol sakte hain).</li>
@@ -730,7 +730,7 @@
           <h4>Har Button Aur Option Ka Matlab:</h4>
           <ul>
             <li><span class="btn-tag">+ New Campaign Button</span><span class="btn-desc">Website, Niche, Topic Brief aur Approval Mode (Mode A: Manual / Mode B: Hybrid / Mode C: Autopilot) set karein.</span></li>
-<li><span class="btn-tag">Bulk Generate Button (Har Card Par)</span><span class="btn-desc">Ek saath 50 se 1,000+ pins ka AI + Sharp PNG batch chalane ka modal kholta hai (OpenAI ya Gemini option ke sath).</span></li>
+        <li><strong>Bulk Generate Button &amp; Auto Drafts (Har Card Par):</strong> Ek saath offline ya AI-powered PNG batch chalayein, aur optional <strong>Auto drafts</strong> policy se naye article updates ko review queue mein auto-draft karwayein (default band rehta hai).</li>
 <li><span class="btn-tag">Live Batch Monitor Button</span><span class="btn-desc">Chal rahi bulk batch ki live progress aur completion percentage dekhein.</span></li>
 <li><span class="btn-tag">Active / Pause Toggle & Delete</span><span class="btn-desc">Campaign ko ek click mein rokne ya wapas chalu karne ke liye.</span></li>
           </ul>
@@ -1189,7 +1189,7 @@
         <strong>PinPilot AI</strong> ek mukammal <strong>self-hosted Pinterest Content &amp; Revenue Operations Platform</strong> hai — yani WordPress/RSS blog owners, niche sites aur AdSense/affiliate publishers ke liye ek full-stack automation factory jo aap ke apne PC ya server par chalti hai (kisi mehnge SaaS monthly bill ke bagair).
       </p>
       <p style="margin-top:8px;">
-        Yeh <b>Next.js 15</b> (Web UI), <b>NestJS 11</b> (API Gateway), <b>PostgreSQL 16 + Prisma</b> (30+ database models), <b>Redis + BullMQ</b> (background job queues), aur <b>Satori + Sharp</b> (1000×1500 pixel typographic PNG renderer) ko ek saath jorta hai.
+        Yeh <b>Next.js 15</b> (Web UI), <b>NestJS 11</b> (API Gateway), <b>PostgreSQL 16 + Prisma</b> (39 database models, 13 migrations), <b>Redis 8 + BullMQ</b> (background job queues), aur <b>Sharp Editorial Compositor</b> (1000×1500 full, 300×450 card thumb aur 160×240 mobile preview with bundled Noto Sans/Serif fonts + 8 layout families + Brand Kits) ko ek saath jorta hai.
       </p>
     </div>
 
@@ -1219,8 +1219,8 @@
         <div class="stat-lbl">API concurrency storm (p95 = 204ms, 0% errors) aur 500 duplicate dispatch idempotency guard 1.6–2.7ms mein.</div>
       </div>
       <div class="stat-box">
-        <div class="stat-val">36 / 36 Test Suites</div>
-        <div class="stat-lbl">307 automated integration, Phase 0–9 security &amp; stress tests + AES-256-GCM encryption verified on PostgreSQL 16 &amp; Redis 8.</div>
+        <div class="stat-val">48 / 48 Test Suites</div>
+        <div class="stat-lbl">358 automated integration, Phases 0–20 security, editorial, analytics, Pin Storage, multi-drive backup, Sharp stability &amp; 1M-scale chaos tests verified on PostgreSQL 16 &amp; Redis 8.</div>
       </div>
       <div class="stat-box">
         <div class="stat-val">~408 MB RAM</div>
@@ -1238,14 +1238,16 @@
         <li><strong>Website Auto-Detect &amp; Bulk 100-Site Importer (<code>/websites</code>):</strong> Sirf domain URL dal kar <b>Auto-Detect</b> dabayein — site name, RSS feed aur XML sitemap khud fill honge (manual edit bhi khula hai), aur <b>Bulk Import (Up to 100)</b> se 100 websites ek sath add kar sakte hain.</li>
         <li><strong>Create Niche AI Auto-Fill (<code>/niches</code>):</strong> Apni website ya topic hint select kar ke <b>AI Auto-Fill</b> dabayein — target audience, keywords aur board name khud tayyar honge.</li>
         <li><strong>Multi-Key AI &amp; Stock Pools + <code>Test Key</code> (<code>/settings</code>):</strong> Ek hi provider (<code>Groq</code>, <code>Cerebras</code>, <code>OpenRouter</code>, <code>Gemini</code>, <code>OpenAI</code>, <code>Pexels</code>, <code>Unsplash</code>, <code>Pixabay</code>) mein comma se alag multiple keys daal kar traffic divide aur 429 failover chala sakte hain, sath zero-key <b>Openverse</b> aur <b>NASA</b> stock adapters + Cloudflare <b>R2 Public HTTPS URL</b> setting bhi mojood hai.</li>
-        <li><strong>Pinterest Direct Token &amp; Public RSS Auto-Publish Feed (<code>/pinterest</code> &amp; <code>/campaigns</code>):</strong> UI mein seedha <code>App ID / Secret</code> ya <code>pina_...</code> Access Token connect karein, ya <code>/api/v1/feeds/pinterest/all.xml</code> RSS URL copy kar ke Pinterest Business <i>Auto-publish from RSS</i> par lagayein.</li>
-        <li><strong>Zero-Manual Mode C (<code>FULL_WORKFLOW</code>) 24/7 Round-Robin Autopilot (<code>/queue</code>):</strong> Quality-passing pins auto-approve ho kar randomized multi-domain round-robin (<code>Domain 1 → Domain 2 → ... → Domain N</code>) schedule par 24h URL cooldown aur safe daily account cap ke sath Redis-synced Circuit Breaker ke niche dispatch hote hain.</li>
+        <li><strong>Pinterest Direct Token &amp; Verified Site RSS Feed (<code>/pinterest</code> &amp; <code>/websites</code>):</strong> UI mein <code>App ID / Secret</code> ya <code>pina_...</code> Access Token connect karein, ya har verified website ke liye <code>/api/v1/feeds/pinterest/site/&lt;feedId&gt;.xml</code> RSS URL enable karein (note: Pinterest feed fetch tabhi chalega jab <code>PUBLIC_FEED_BASE_URL</code> / <code>API_URL</code> public HTTPS par host ho aur site verified ho).</li>
+        <li><strong>Mode C Sandbox, Brand Kits &amp; 8 Editorial Families (<code>/studio</code> &amp; <code>/campaigns</code>):</strong> Har website ka alag <b>Brand Kit</b> (colors, logo, layout preference), 8 editorial templates (WCAG contrast guard ke sath), topic-grounded Quality Gate, aur sample-gated Analytics recommendations maujood hain. Live unattended posting band rehti hai (<b>Mode C Sandbox</b> sirf <code>SIMULATED</code> dry-run schedule chalata hai jab tak aap khud live keys aur consent enable na karein).</li>
+        <li><strong>Pin Storage Drive Selector (<code>/settings → Pin Storage</code>):</strong> Agar C drive par free space kam ho to aap seedha <code>D</code>, <code>E</code>, ya <code>F</code> drive choose kar ke <b>Save storage location</b> daba sakte hain — nayi Pins <code>D:\PinPilot-Pins\</code> mein save hongi aur purani Pins apni jagah safe &amp; readable rahengi (<code>data/pin-storage.json</code> ko backup mein shamil rakhein).</li>
+        <li><strong>Backup &amp; Safe Secret Rotation (Owner Checklist):</strong> Live posting (<code>DRY_RUN_DEFAULT=false</code>) on karne se pehle <code>node scripts/recovery.mjs create ...</code> se database + default uploads + har external Pin Storage folder ka backup lein aur agar purani default <code>TOKEN_ENCRYPTION_KEY</code> change karni ho to saved Pinterest/Google tokens ko dobara encrypt/reconnect karein.</li>
       </ol>
     </div>
 
     <div class="alert info">
       <strong>📌 Imandaar Limits (Real-World Usage Ki Sachayi):</strong><br>
-      • Local core software <b>95–98% ready</b> hai, magar real traffic/publishing ke liye aap ko apni <b>Pinterest/Google/AI API keys</b> aur images host karne ke liye ek <b>public HTTPS URL (<code>R2_PUBLIC_URL</code> / <code>PUBLIC_ASSET_BASE_URL</code>)</b> chahiye hoga.<br>
+      • Local core software <b>Phases 0–19 verified</b> hai (<code>DRY_RUN_DEFAULT=true</code> sandbox safety on hai). Real live traffic aur publishing ke liye aap ko apni <b>Pinterest/Google/AI API keys</b> aur images host karne ke liye ek <b>public HTTPS URL (<code>R2_PUBLIC_URL</code> / <code>PUBLIC_ASSET_BASE_URL</code>)</b> chahiye hoga (1M full PNG sets ke liye ~106 GB disk/R2 storage darkar hota hai).<br>
       • <b>Facebook Pages</b> module abhi Phase 2 hai (sidebar mein sirf future placeholder hai), aur live production mein sab se ahem factor Pinterest ki spam/policy limits aur aap ke articles ki content quality hoti hai.
     </div>
   </section>

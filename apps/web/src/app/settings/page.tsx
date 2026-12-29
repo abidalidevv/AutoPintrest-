@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { useSettings, useUpdateSettings, useTestStockProvider, useEngineTelemetry } from '@/hooks';
 import { settingsApi } from '@/lib/api/settings.api';
+import { PinStoragePanel } from './PinStoragePanel';
 
 export default function SettingsPage() {
   const { data: serverSettings, isLoading: isLoadingSettings, refetch: refetchSettings } = useSettings();
@@ -276,6 +277,8 @@ export default function SettingsPage() {
           Save All Settings
         </button>
       </div>
+
+      <PinStoragePanel />
 
       {/* TELEMETRY & ENGINE PERFORMANCE DASHBOARD */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">

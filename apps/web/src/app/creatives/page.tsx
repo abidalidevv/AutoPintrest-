@@ -412,11 +412,10 @@ export default function CreativesPage() {
                 setStatusFilter(st);
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition shrink-0 cursor-pointer ${
-                statusFilter === st
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-              }`}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition shrink-0 cursor-pointer ${statusFilter === st
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                }`}
             >
               {st.replace(/_/g, ' ')}
             </button>
@@ -502,22 +501,20 @@ export default function CreativesPage() {
           <div className="flex items-center gap-1 border border-slate-200 dark:border-slate-800 rounded-lg p-0.5 bg-slate-50 dark:bg-slate-800">
             <button
               onClick={() => setViewMode('grid')}
-              className={`p-1 rounded ${
-                viewMode === 'grid'
-                  ? 'bg-white dark:bg-slate-900 shadow-xs text-blue-600'
-                  : 'text-slate-400 hover:text-slate-600'
-              }`}
+              className={`p-1 rounded ${viewMode === 'grid'
+                ? 'bg-white dark:bg-slate-900 shadow-xs text-blue-600'
+                : 'text-slate-400 hover:text-slate-600'
+                }`}
               title="Grid View"
             >
               <LayoutGrid className="h-4 w-4" />
             </button>
             <button
               onClick={() => setViewMode('list')}
-              className={`p-1 rounded ${
-                viewMode === 'list'
-                  ? 'bg-white dark:bg-slate-900 shadow-xs text-blue-600'
-                  : 'text-slate-400 hover:text-slate-600'
-              }`}
+              className={`p-1 rounded ${viewMode === 'list'
+                ? 'bg-white dark:bg-slate-900 shadow-xs text-blue-600'
+                : 'text-slate-400 hover:text-slate-600'
+                }`}
               title="List View"
             >
               <List className="h-4 w-4" />
@@ -645,11 +642,10 @@ export default function CreativesPage() {
             return (
               <div
                 key={c.id}
-                className={`rounded-xl border bg-white overflow-hidden shadow-xs dark:bg-slate-900 flex flex-col justify-between group transition ${
-                  isSelected
-                    ? 'border-blue-500 ring-2 ring-blue-500/20'
-                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                }`}
+                className={`rounded-xl border bg-white overflow-hidden shadow-xs dark:bg-slate-900 flex flex-col justify-between group transition ${isSelected
+                  ? 'border-blue-500 ring-2 ring-blue-500/20'
+                  : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                  }`}
               >
                 <div>
                   {/* 2:3 Pin Preview */}
@@ -729,19 +725,18 @@ export default function CreativesPage() {
                 {/* Footer Status & Actions */}
                 <div className="p-4 pt-0 flex items-center justify-between border-t border-slate-100 dark:border-slate-800 mt-2">
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                      c.status === 'APPROVED' || c.status === 'SCHEDULED' || c.status === 'PUBLISHED'
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
-                        : c.status === 'SELECTED'
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded ${c.status === 'APPROVED' || c.status === 'SCHEDULED' || c.status === 'PUBLISHED'
+                      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
+                      : c.status === 'SELECTED'
                         ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-400'
                         : c.status === 'REVIEWED'
-                        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-400'
-                        : c.status === 'REJECTED' || c.status === 'FAILED'
-                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
-                        : c.status === 'ARCHIVED'
-                        ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                        : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
-                    }`}
+                          ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-400'
+                          : c.status === 'REJECTED' || c.status === 'FAILED'
+                            ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-400'
+                            : c.status === 'ARCHIVED'
+                              ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'
+                      }`}
                   >
                     {c.status.replace(/_/g, ' ')}
                   </span>
@@ -783,9 +778,8 @@ export default function CreativesPage() {
             return (
               <div
                 key={c.id}
-                className={`p-3 sm:p-4 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition ${
-                  isSelected ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''
-                }`}
+                className={`p-3 sm:p-4 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition ${isSelected ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''
+                  }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <button
@@ -835,15 +829,14 @@ export default function CreativesPage() {
 
                 <div className="flex items-center gap-3 shrink-0">
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                      c.status === 'APPROVED' || c.status === 'SCHEDULED' || c.status === 'PUBLISHED'
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : c.status === 'SELECTED'
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded ${c.status === 'APPROVED' || c.status === 'SCHEDULED' || c.status === 'PUBLISHED'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : c.status === 'SELECTED'
                         ? 'bg-blue-50 text-blue-700'
                         : c.status === 'REVIEWED'
-                        ? 'bg-indigo-50 text-indigo-700'
-                        : 'bg-amber-50 text-amber-700'
-                    }`}
+                          ? 'bg-indigo-50 text-indigo-700'
+                          : 'bg-amber-50 text-amber-700'
+                      }`}
                   >
                     {c.status.replace(/_/g, ' ')}
                   </span>
@@ -1076,26 +1069,70 @@ export default function CreativesPage() {
                   </div>
                 )}
 
-                {/* Quality Gate Metrics */}
-                {inspectCreative.qualityCheck && (
+                {/* Quality Gate Metrics & Hold Remediation */}
+                {(inspectCreative.qualityCheck || inspectCreative.rejectionReason || (inspectCreative.mediaAssets?.length ?? 0) > 0) && (
                   <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                        Quality Gate Breakdown
-                      </span>
-                      <span className="text-xs font-bold text-blue-600">
-                        {inspectCreative.qualityCheck.totalScore} / 100
-                      </span>
-                    </div>
+                    {inspectCreative.qualityCheck && (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                            Quality Gate Breakdown
+                          </span>
+                          <span className="text-xs font-bold text-blue-600">
+                            {inspectCreative.qualityCheck.totalScore} / 100
+                          </span>
+                        </div>
 
-                    <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-400">
-                      <div>Relevance: {inspectCreative.qualityCheck.relevanceScore}/15</div>
-                      <div>Accuracy: {inspectCreative.qualityCheck.accuracyScore}/15</div>
-                      <div>Visual: {inspectCreative.qualityCheck.visualScore}/15</div>
-                      <div>Copy: {inspectCreative.qualityCheck.copyScore}/15</div>
-                      <div>Keyword: {inspectCreative.qualityCheck.keywordScore}/15</div>
-                      <div>Technical: {inspectCreative.qualityCheck.technicalScore}/15</div>
-                    </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                          <div>Relevance: {inspectCreative.qualityCheck.relevanceScore}/15</div>
+                          <div>Accuracy: {inspectCreative.qualityCheck.accuracyScore}/15</div>
+                          <div>Visual: {inspectCreative.qualityCheck.visualScore}/15</div>
+                          <div>Copy: {inspectCreative.qualityCheck.copyScore}/15</div>
+                          <div>Keyword: {inspectCreative.qualityCheck.keywordScore}/15</div>
+                          <div>Technical: {inspectCreative.qualityCheck.technicalScore}/15</div>
+                        </div>
+                      </>
+                    )}
+
+                    {(inspectCreative.rejectionReason || (inspectCreative.qualityCheck?.hardFails?.length ?? 0) > 0) && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200 space-y-1">
+                        {inspectCreative.rejectionReason && (
+                          <p>
+                            <strong>Hold / Remediation:</strong> {inspectCreative.rejectionReason}
+                          </p>
+                        )}
+                        {(inspectCreative.qualityCheck?.hardFails?.length ?? 0) > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {inspectCreative.qualityCheck!.hardFails.map((flag) => (
+                              <span key={flag} className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-mono text-[10px] dark:bg-rose-950 dark:text-rose-300">
+                                {flag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(inspectCreative.qualityCheck?.reasons?.length ?? 0) > 0 && (
+                      <ul className="space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400 list-disc pl-4">
+                        {inspectCreative.qualityCheck!.reasons.slice(0, 4).map((reason, idx) => (
+                          <li key={idx}>{reason}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {(() => {
+                      const asset = inspectCreative.mediaAssets?.find((a) => a.publicUrl === inspectCreative.imageUrl) || inspectCreative.mediaAssets?.[0];
+                      if (!asset) return null;
+                      return (
+                        <div className="text-[11px] pt-1 border-t border-slate-200 dark:border-slate-700 flex flex-col gap-0.5 text-slate-600 dark:text-slate-400">
+                          <span>
+                            <strong>Public Hosting State:</strong> {asset.hostingState.replace('_', ' ')} ({asset.width}×{asset.height})
+                          </span>
+                          {asset.hostingError && <span className="text-rose-600 dark:text-rose-400">{asset.hostingError}</span>}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -1232,7 +1269,7 @@ export default function CreativesPage() {
                     }}
                     className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
                   >
-                      <option value="">Choose an account</option>
+                    <option value="">Choose an account</option>
                     {pinterestAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id} disabled={acc.boardsStale || !['AUTHORIZED', 'SIMULATED'].includes(acc.connectionState ?? '')}>
                         @{acc.username} ({acc.boardsStale ? 'Sync boards first' : acc.connectionState})
@@ -1251,7 +1288,7 @@ export default function CreativesPage() {
                     onChange={(e) => { setScheduleBoardId(e.target.value); setConfirmRoute(false); }}
                     className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
                   >
-                      <option value="">Choose a board</option>
+                    <option value="">Choose a board</option>
                     {(pinterestAccounts.find((a) => a.id === scheduleAccountId)?.boards || []).map((board) => (
                       <option key={board.id} value={board.id}>
                         {board.name} ({board.privacy})
@@ -1260,35 +1297,35 @@ export default function CreativesPage() {
                   </select>
                 </div>
 
-                  <div className="rounded-lg border border-slate-200 p-3 space-y-2 dark:border-slate-700">
-                    {Array.from(new Set(creatives.filter(c => scheduleCreativeIds.includes(c.id)).map(c =>
-                      [c.campaign?.website?.domain, c.campaign?.niche?.name, c.campaign?.name].filter(Boolean).join(' / ')
-                    ))).map(name => <p key={name} className="font-semibold">{name}</p>)}
+                <div className="rounded-lg border border-slate-200 p-3 space-y-2 dark:border-slate-700">
+                  {Array.from(new Set(creatives.filter(c => scheduleCreativeIds.includes(c.id)).map(c =>
+                    [c.campaign?.website?.domain, c.campaign?.niche?.name, c.campaign?.name].filter(Boolean).join(' / ')
+                  ))).map(name => <p key={name} className="font-semibold">{name}</p>)}
                   <label className="flex gap-2 items-start">
-                      <input type="checkbox" checked={confirmRoute}
-                        disabled={!scheduleBoardId || !scheduleCreativeIds.every(id => creatives.some(c => c.id === id))}
-                        onChange={e => setConfirmRoute(e.target.checked)} />
-                      <span>Save this account and board for this campaign. Only the owner can add a route. Leave unchecked for a previously confirmed route.</span>
-                    </label>
-                  </div>
+                    <input type="checkbox" checked={confirmRoute}
+                      disabled={!scheduleBoardId || !scheduleCreativeIds.every(id => creatives.some(c => c.id === id))}
+                      onChange={e => setConfirmRoute(e.target.checked)} />
+                    <span>Save this account and board for this campaign. Only the owner can add a route. Leave unchecked for a previously confirmed route.</span>
+                  </label>
+                </div>
 
-              {scheduleCreativeIds.length === 1 && (
-                <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                {scheduleCreativeIds.length === 1 && (
+                  <label className="flex items-center gap-2 font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={schedulePublishNow}
-                    onChange={(e) => setSchedulePublishNow(e.target.checked)}
-                    className="rounded border-slate-300"
-                  />
-                Publish this Pin immediately
-              </label>)}
-              <p className="text-sm">The first send uses your local time. Leave at least 30 minutes between Pins on one account and 24 hours between links to the same article across accounts. Campaign limits also apply.</p>
+                      onChange={(e) => setSchedulePublishNow(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    Publish this Pin immediately
+                  </label>)}
+                <p className="text-sm">The first send uses your local time. Leave at least 30 minutes between Pins on one account and 24 hours between links to the same article across accounts. Campaign limits also apply.</p>
 
                 {!schedulePublishNow && (
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      First send (local time)
+                        First send (local time)
                       </label>
                       <input
                         type="datetime-local"
@@ -1304,8 +1341,8 @@ export default function CreativesPage() {
                       </label>
                       <input
                         type="number"
-                      min={30}
-                      max={10080}
+                        min={30}
+                        max={10080}
                         value={scheduleIntervalMin}
                         onChange={(e) => setScheduleIntervalMin(Number(e.target.value))}
                         className="w-full rounded-lg border border-slate-200 p-2 dark:border-slate-800 dark:bg-slate-950"
@@ -1463,8 +1500,8 @@ export default function CreativesPage() {
                   {exportBusy
                     ? 'Verifying PNGs...'
                     : exportPreview
-                    ? `Confirm & ${exportChannel === 'CSV' ? 'Download CSV' : 'Release to RSS'}`
-                    : 'Preview Exact Rows'}
+                      ? `Confirm & ${exportChannel === 'CSV' ? 'Download CSV' : 'Release to RSS'}`
+                      : 'Preview Exact Rows'}
                 </button>
               </div>
             </form>

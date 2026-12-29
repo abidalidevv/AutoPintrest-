@@ -1,10 +1,11 @@
 import { safeFetch } from '../ssrf-guard.js';
-import { cleanHtmlText } from '../extractor.js';
+import { articleBody, cleanHtmlText } from '../extractor.js';
 
 export interface FeedItem {
   title: string;
   link: string;
   description: string;
+  orderedContent?: string;
   pubDate?: string;
   author?: string;
 }
@@ -35,13 +36,16 @@ export class RssParser {
 
       const title = cleanHtmlText(stripCdata(titleMatch?.[1]));
       const link = stripCdata(linkMatch?.[1]);
-      const description = cleanHtmlText(stripCdata(descMatch?.[1]));
+      const raw = stripCdata(descMatch?.[1]);
+      const description = cleanHtmlText(raw);
+      const body = articleBody(raw, description);
 
       if (title && link) {
         items.push({
           title,
           link,
           description,
+          ...(body.legacyContent !== undefined ? { orderedContent: body.content } : {}),
           pubDate: pubDateMatch?.[1] ? new Date(pubDateMatch[1]).toISOString() : undefined,
         });
       }

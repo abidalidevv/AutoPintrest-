@@ -6,6 +6,7 @@ export interface ExtractedArticle {
   title: string;
   excerpt: string;
   content: string;
+  legacyContent?: string;
   headings: string[];
   featuredImage?: string | null;
   author?: string | null;
@@ -52,17 +53,45 @@ export function decodeHtmlEntities(text: string): string {
     .replace(/&([a-z]+);/gi, (full, name) => NAMED_HTML_ENTITIES[name.toLowerCase()] ?? full);
 }
 
-export function cleanHtmlText(html: string): string {
-  const stripped = html
+function withoutBoilerplate(html: string): string {
+  return html
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
     .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
     .replace(/<nav\b[^<]*(?:(?!<\/nav>)<[^<]*)*<\/nav>/gi, '')
     .replace(/<footer\b[^<]*(?:(?!<\/footer>)<[^<]*)*<\/footer>/gi, '')
-    .replace(/<header\b[^<]*(?:(?!<\/header>)<[^<]*)*<\/header>/gi, '')
-    .replace(/<[^>]+>/g, ' ');
+    .replace(/<header\b[^<]*(?:(?!<\/header>)<[^<]*)*<\/header>/gi, '');
+}
+
+export function cleanHtmlText(html: string): string {
+  const stripped = withoutBoilerplate(html).replace(/<[^>]+>/g, ' ');
 
   // Decode twice cleanly in case WordPress REST/RSS double-encoded entities like &amp;#8217;
   return decodeHtmlEntities(decodeHtmlEntities(stripped)).replace(/\s+/g, ' ').trim();
+}
+
+// Carry the old flattened text during migration so formatting alone does not trigger Auto Drafts.
+export function articleBody(raw: string, flat = cleanHtmlText(raw)): { content: string; legacyContent?: string } {
+  const html = /&lt;ol\b/i.test(raw) ? decodeHtmlEntities(raw) : raw;
+  if (!/<ol\b|(?:^|[\r\n>])\s*(?:step\s+)?1[).:-]\s/i.test(html)) return { content: flat };
+  const lists: (number | null)[] = [];
+  const text = withoutBoilerplate(html).replace(/<(\/?)(ol|ul|li|p|br|h[1-6])\b[^>]*>/gi, (_, closing, tag) => {
+    const kind = tag.toLowerCase();
+    if (kind === 'ol' || kind === 'ul') {
+      if (closing) lists.pop();
+      else lists.push(kind === 'ol' ? 0 : null);
+    } else if (kind === 'li' && !closing) {
+      const count = lists.at(-1);
+      if (count != null) {
+        lists[lists.length - 1] = count + 1;
+        return '\n' + (count + 1) + '. ';
+      }
+    } else if (kind === 'p' && lists.length) return ' ';
+    return '\n';
+  });
+  const content = text.replace(/(\n\d+\. )\s*(?=\S)/g, '$1')
+    .split(/\r?\n/).map(line => cleanHtmlText(line)).filter(Boolean).join('\n');
+  return /(?:^|\n)(?:step\s+)?1[).:-]\s/i.test(content) && content !== flat
+    ? { content, legacyContent: flat } : { content: flat };
 }
 
 export function extractHeadings(html: string): string[] {
@@ -127,7 +156,7 @@ export async function extractArticleFromHtml(url: string, rawHtml?: string): Pro
   const featuredImage = ogImageMatch ? ogImageMatch[1] : null;
 
   // Clean body and headings
-  const content = cleanHtmlText(html);
+  const { content, legacyContent } = articleBody(html);
   const headings = extractHeadings(html);
   const excerpt = content.slice(0, 280) + '...';
   const wordCount = content.split(/\s+/).filter(Boolean).length;
@@ -138,6 +167,7 @@ export async function extractArticleFromHtml(url: string, rawHtml?: string): Pro
     title,
     excerpt,
     content,
+    legacyContent,
     headings,
     featuredImage,
     wordCount,

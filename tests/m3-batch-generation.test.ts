@@ -324,11 +324,11 @@ describe('Milestone M3: Asynchronous Bulk AI Content Generation & Creative Studi
 
       for (const creative of creatives) {
         // Initial state must strictly be DRAFT
+        expect(creative.qualityCheck).toBeDefined();
+        expect(creative.qualityCheck?.hardFails).toEqual([]);
         expect(creative.status).toBe(PinStatus.DRAFT);
         expect(creative.destinationUrl).toBe('https://greenhomegardens.com/bedroom-plants');
         expect(creative.qualityScore).toBeGreaterThanOrEqual(70);
-        expect(creative.qualityCheck).toBeDefined();
-        expect(creative.qualityCheck?.hardFails).toEqual([]);
 
         // Verify media asset record
         expect(creative.mediaAssets.length).toBeGreaterThan(0);

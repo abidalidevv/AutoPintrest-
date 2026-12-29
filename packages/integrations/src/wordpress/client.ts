@@ -9,6 +9,7 @@ export interface WordPressPost {
   excerpt: { rendered: string };
   jetpack_featured_media_url?: string;
   _embedded?: {
+    'wp:term'?: Array<Array<{taxonomy:string; name:string; slug?:string}>>;
     'wp:featuredmedia'?: Array<{
       source_url?: string;
     }>;

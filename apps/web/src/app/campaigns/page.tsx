@@ -1,5 +1,6 @@
 'use client';
 
+import { IngestPolicy } from './IngestPolicy';
 import React, { useState } from 'react';
 import { Megaphone, Plus, PauseCircle, PlayCircle, Trash2, CheckCircle2, Loader2, Sparkles, Layers, Copy } from 'lucide-react';
 import {
@@ -252,7 +253,8 @@ export default function CampaignsPage() {
                 )}
               </div>
 
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <IngestPolicy key={camp.policyRevision} campaign={camp} refresh={refetch} />
                 <button
                   onClick={() => {
                     setMonitorCampaignId(camp.id);
@@ -545,7 +547,7 @@ export default function CampaignsPage() {
                   >
                     <option value="MANUAL_REVIEW">Mode A: Manual Review (Safest)</option>
                     <option value="QUALITY_GATED">Mode B: Quality-Gated Drafts</option>
-                    <option value="FULL_WORKFLOW">Mode C - Prepare drafts and suggest times</option>
+                    <option value="FULL_WORKFLOW">Mode C - Drafts with optional sandbox scheduling</option>
                   </select>
                 </div>
 

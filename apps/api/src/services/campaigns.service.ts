@@ -3,8 +3,8 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException 
 import { PrismaService } from '../common/prisma.service.js';
 import { awaitHandoff, getSharedQueue } from '../common/redis.service.js';
 import { AuditService } from './audit.service.js';
-import { CreateCampaignDto, UpdateCampaignDto, GenerateBatchDto } from '../dto/campaign.dto.js';
-import { ApprovalMode, BatchStatus } from '@pinpilot/database';
+import { IngestPolicyDto, CreateCampaignDto, UpdateCampaignDto, GenerateBatchDto } from '../dto/campaign.dto.js';
+import { ApprovalMode, BatchStatus, lockOwner, eligibleForCampaign, ingestChunks, type Campaign } from '@pinpilot/database';
 
 const GENERATION_QUEUE_NAME = 'pin-generation';
 
@@ -13,6 +13,19 @@ function campaignCap(data: Partial<CreateCampaignDto> | UpdateCampaignDto) {
     throw new BadRequestException('Conflicting dailyPinBudget and dailyPinCap values.');
   }
   return data.dailyPinCap ?? data.dailyPinBudget;
+}
+
+function policy(c: Campaign, d: IngestPolicyDto = {}) {
+  const categories = d.eligibleCategories?.map(v => v.trim().toLowerCase());
+  if (categories?.some(v => !v)) throw new BadRequestException('Category names cannot be empty.');
+  return {
+    autoGenerateOnIngest: d.autoGenerateOnIngest ?? c.autoGenerateOnIngest,
+    ingestTargetCount: d.ingestTargetCount ?? c.ingestTargetCount,
+    ingestChunkSize: d.ingestChunkSize ?? c.ingestChunkSize,
+    backfillMode: d.backfillMode ?? c.backfillMode,
+    eligibleCategories: categories ? [...new Set(categories)].sort() : c.eligibleCategories,
+    ingestStartDate: d.ingestStartDate === undefined ? c.ingestStartDate : d.ingestStartDate ? new Date(d.ingestStartDate) : null,
+  };
 }
 
 @Injectable()
@@ -256,18 +269,11 @@ export class CampaignsService {
     const monthStart = new Date();
     monthStart.setUTCDate(1);
     monthStart.setUTCHours(0, 0, 0, 0);
-    const spendAgg = await this.prisma.generationBatch.aggregate({
-      where: { userId, createdAt: { gte: monthStart } },
-      _sum: { tokenCostUsd: true, imageCostUsd: true },
-    });
-    const spentThisMonth = Number(spendAgg._sum.tokenCostUsd || 0) + Number(spendAgg._sum.imageCostUsd || 0);
-    if (monthlyBudget <= 0 || spentThisMonth >= monthlyBudget) {
-      throw new BadRequestException(
-        `Monthly AI budget ($${monthlyBudget.toFixed(2)}) reached ($${spentThisMonth.toFixed(4)} used). Increase budget in Settings to generate new batches.`,
-      );
-    }
 
     const resolvedProvider = (dto.provider || process.env.DEFAULT_TEXT_PROVIDER || 'auto') as any;
+    const isOfflineMode = resolvedProvider === 'offline';
+    const projectedCostUsd = isOfflineMode ? 0 : Number((Math.max(dto.count * 0.0005, 0.001)).toFixed(6));
+
     let articleContext: {
       id: string;
       title: string;
@@ -286,15 +292,6 @@ export class CampaignsService {
       }
       if (article.websiteId !== campaign.websiteId) {
         throw new BadRequestException('Selected article does not belong to this campaign website.');
-      }
-      const maxPerArticle = Math.max(1, Number(process.env.MAX_CREATIVES_PER_ARTICLE || '100'));
-      const existingForArticle = await this.prisma.pinCreative.count({
-        where: { articleId: article.id, status: { not: 'ARCHIVED' } },
-      });
-      if (existingForArticle + dto.count > maxPerArticle) {
-        throw new BadRequestException(
-          `Article creative cap reached (${existingForArticle} existing + ${dto.count} requested > ${maxPerArticle} max per article).`,
-        );
       }
       articleContext = {
         id: article.id,
@@ -351,18 +348,65 @@ export class CampaignsService {
       concurrency: dto.concurrency || 3,
       qualityThreshold: dto.qualityThreshold || campaign.qualityThreshold || 80,
     };
-    const batch = await this.prisma.generationBatch.create({
-      data: {
-        id: batchId, queueJobId, queueCheckAt: new Date(), jobPayload: JSON.parse(JSON.stringify(payload)),
-        campaignId,
-        userId,
-        topicBrief,
-        targetKeywords,
-        destinationUrl,
-        requestedCount: dto.count,
-        status: BatchStatus.QUEUED,
-        provider: resolvedProvider,
-      },
+
+    const batch = await this.prisma.$transaction(async (tx) => {
+      await lockOwner(tx, userId);
+
+      const spendAgg = await tx.generationBatch.aggregate({
+        where: { userId, createdAt: { gte: monthStart } },
+        _sum: { tokenCostUsd: true, imageCostUsd: true, reservedCostUsd: true },
+      });
+      const spentThisMonth = Number(spendAgg._sum.tokenCostUsd || 0) + Number(spendAgg._sum.imageCostUsd || 0);
+      const reservedThisMonth = Number(spendAgg._sum.reservedCostUsd || 0);
+
+      if (!isOfflineMode && (monthlyBudget <= 0 || spentThisMonth + reservedThisMonth + projectedCostUsd > monthlyBudget)) {
+        throw new BadRequestException(
+          `Monthly AI budget ($${monthlyBudget.toFixed(2)}) reached ($${spentThisMonth.toFixed(4)} used, $${reservedThisMonth.toFixed(4)} reserved). Switch provider to 'offline' for zero-cost drafts or increase budget in Settings.`,
+        );
+      }
+
+      if (articleContext) {
+        const maxPerArticle = Math.max(1, Number(process.env.MAX_CREATIVES_PER_ARTICLE || '100'));
+        const existingForArticle = await tx.pinCreative.count({
+          where: { articleId: articleContext.id, status: { not: 'ARCHIVED' } },
+        });
+        const pendingBatchesForArticle = await tx.generationBatch.findMany({
+          where: {
+            userId,
+            articleId: articleContext.id,
+            status: { in: [BatchStatus.QUEUED, BatchStatus.PROCESSING] },
+          },
+          select: { requestedCount: true, generatedCount: true },
+        });
+        const pendingSlots = pendingBatchesForArticle.reduce(
+          (sum, b) => sum + Math.max(0, b.requestedCount - b.generatedCount),
+          0,
+        );
+        if (existingForArticle + pendingSlots + dto.count > maxPerArticle) {
+          throw new BadRequestException(
+            `Article creative cap reached (${existingForArticle} existing + ${pendingSlots} pending + ${dto.count} requested > ${maxPerArticle} max per article).`,
+          );
+        }
+      }
+
+      return tx.generationBatch.create({
+        data: {
+          id: batchId,
+          queueJobId,
+          queueCheckAt: new Date(),
+          jobPayload: JSON.parse(JSON.stringify(payload)),
+          campaignId,
+          userId,
+          articleId: articleContext?.id || null,
+          topicBrief,
+          targetKeywords,
+          destinationUrl,
+          requestedCount: dto.count,
+          reservedCostUsd: projectedCostUsd,
+          status: BatchStatus.QUEUED,
+          provider: resolvedProvider,
+        },
+      });
     });
     let queuePending = false;
     try {
@@ -430,29 +474,60 @@ export class CampaignsService {
     };
   }
 
+  async estimateBackfill(id: string, userId: string, data: IngestPolicyDto) {
+    const c = await this.findById(id, userId);
+    const settings = policy(c, data);
+    let estimatedArticles = 0;
+    let after = '';
+    while (settings.backfillMode === 'HISTORICAL') {
+      const rows = await this.prisma.article.findMany({
+        where: { websiteId: c.websiteId, isDeleted: false, removedAt: null, id: { gt: after } },
+        select: { id: true, publishDate: true, createdAt: true, categories: true },
+        orderBy: { id: 'asc' }, take: 500,
+      });
+      estimatedArticles += rows.filter(a => eligibleForCampaign(a, settings)).length;
+      if (rows.length < 500) break;
+      after = rows[rows.length - 1]!.id;
+    }
+    const estimatedCreatives = estimatedArticles * settings.ingestTargetCount;
+    return { estimatedArticles, estimatedCreatives, estimatedJobs: estimatedArticles * ingestChunks(settings).length,
+      estimatedDiskBytes: estimatedCreatives * 1048576, paidCostUsd: 0 };
+  }
+
   async update(id: string, data: UpdateCampaignDto, userId: string) {
     await this.findById(id, userId); // Ownership enforcement
 
     const dailyPinCap = campaignCap(data);
 
-    const updated = await this.prisma.campaign.update({
-      where: { id },
-      data: {
-        ...(data.name ? { name: data.name.trim() } : {}),
-        ...(data.approvalMode ? { approvalMode: data.approvalMode } : {}),
-        ...(data.qualityThreshold !== undefined ? { qualityThreshold: data.qualityThreshold } : {}),
-        ...(dailyPinCap !== undefined ? { dailyPinCap } : {}),
-        ...(data.timeZone ? { timeZone: data.timeZone } : {}),
-        ...(data.pinIntervalHours !== undefined ? { pinIntervalHours: data.pinIntervalHours } : {}),
-        ...(data.creativeCount !== undefined ? { creativeCount: data.creativeCount } : {}),
-        ...(data.utmTemplate !== undefined ? { utmTemplate: data.utmTemplate } : {}),
-        ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
-      },
-      include: {
-        website: { select: { id: true, name: true, domain: true } },
-        niche: { select: { id: true, name: true } },
-        _count: { select: { creatives: true } },
-      },
+    const updated = await this.prisma.$transaction(async tx => {
+      await lockOwner(tx, userId);
+      const current = await tx.campaign.findUniqueOrThrow({ where: { id, userId } });
+      const next = policy(current, data);
+      const changed = JSON.stringify(next) !== JSON.stringify(policy(current));
+      if (current.simulationId && (changed || (data.approvalMode && data.approvalMode !== current.approvalMode))) {
+        throw new BadRequestException('Stop the sandbox route before changing the generation or approval policy.');
+      }
+      return tx.campaign.update({
+        where: { id, userId },
+        data: {
+          ...(changed ? { ...next, policyRevision: { increment: 1 },
+            backfillCursor: next.autoGenerateOnIngest && next.backfillMode === 'HISTORICAL' ? '' : null } : {}),
+          ...(data.name ? { name: data.name.trim() } : {}),
+          ...(data.approvalMode ? { approvalMode: data.approvalMode } : {}),
+          ...(data.qualityThreshold !== undefined ? { qualityThreshold: data.qualityThreshold } : {}),
+          ...(dailyPinCap !== undefined ? { dailyPinCap } : {}),
+          ...(data.timeZone ? { timeZone: data.timeZone } : {}),
+          ...(data.pinIntervalHours !== undefined ? { pinIntervalHours: data.pinIntervalHours } : {}),
+          ...(data.creativeCount !== undefined ? { creativeCount: data.creativeCount } : {}),
+          ...(data.utmTemplate !== undefined ? { utmTemplate: data.utmTemplate } : {}),
+          ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+        },
+        include: {
+          website: { select: { id: true, name: true, domain: true } },
+          niche: { select: { id: true, name: true } },
+          _count: { select: { creatives: true } },
+        },
+      });
     });
 
     await this.auditService.logAction({

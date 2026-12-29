@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { UserRole, PinStatus, PlatformType, ApprovalMode } from '../packages/database/src/index.js';
 import { EncryptionService } from '../packages/shared/src/index.js';
@@ -143,6 +143,8 @@ describe('Phase 8: Truthful Measured Analytics, Normalization & Attribution Inte
       ).rejects.toThrow(/Analytics unavailable/i);
 
       const origFetch = globalThis.fetch;
+    // Exercise response parsing only with the local fetch stub below.
+    vi.stubEnv('PINTEREST_DRY_RUN', 'false');
       globalThis.fetch = (async () =>
         new Response(JSON.stringify({ unexpected: true }), {
           status: 200,
@@ -168,6 +170,7 @@ describe('Phase 8: Truthful Measured Analytics, Normalization & Attribution Inte
         await expect(ga4Service.listProperties(gAccAId, userId)).rejects.toThrow();
       } finally {
         globalThis.fetch = origFetch;
+      vi.unstubAllEnvs();
       }
     } finally {
       delete process.env.DISABLE_ANALYTICS_MOCKS;
@@ -177,6 +180,8 @@ describe('Phase 8: Truthful Measured Analytics, Normalization & Attribution Inte
   it('08.3, 08.4, 08.5: Normalizes prefixes, selects matching Google accounts across multi-account sites, filters AdSense domain, and stores multi-day buckets without overwrite', async () => {
     const requestedUrls: string[] = [];
     const origFetch = globalThis.fetch;
+    // Exercise response parsing only with the local fetch stub below.
+    vi.stubEnv('PINTEREST_DRY_RUN', 'false');
     globalThis.fetch = (async (url: string) => {
       requestedUrls.push(url);
       if (url.includes('analyticsdata.googleapis.com')) {
@@ -268,6 +273,7 @@ describe('Phase 8: Truthful Measured Analytics, Normalization & Attribution Inte
       expect(siteADaily[1]!.sessions).toBe(18);
     } finally {
       globalThis.fetch = origFetch;
+      vi.unstubAllEnvs();
     }
   });
 
@@ -441,6 +447,8 @@ describe('Phase 8: Truthful Measured Analytics, Normalization & Attribution Inte
     }
 
     const origFetch = globalThis.fetch;
+    // Exercise response parsing only with the local fetch stub below.
+    vi.stubEnv('PINTEREST_DRY_RUN', 'false');
     globalThis.fetch = (async () =>
       new Response(
         JSON.stringify({
@@ -457,6 +465,7 @@ describe('Phase 8: Truthful Measured Analytics, Normalization & Attribution Inte
       });
     } finally {
       globalThis.fetch = origFetch;
+      vi.unstubAllEnvs();
     }
     expect(syncRes.syncedPins).toBe(23);
 

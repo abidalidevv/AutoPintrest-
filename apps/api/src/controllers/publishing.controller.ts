@@ -13,7 +13,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swa
 import { AuthGuard, OwnerGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
 import { PublishingService } from '../services/publishing.service.js';
-import { SchedulePinsDto, PublishingQueryDto, ExportPackDto, FeedSiteDto, EnableFeedDto } from '../dto/publishing.dto.js';
+import { SandboxRouteDto, SchedulePinsDto, PublishingQueryDto, ExportPackDto, FeedSiteDto, EnableFeedDto, DisableFeedDto, CalendarQueryDto, ReceiptHistoryQueryDto } from '../dto/publishing.dto.js';
 import { PrismaService } from '../common/prisma.service.js';
 import { AuditService } from '../services/audit.service.js';
 import { PinterestService } from '../services/pinterest.service.js';
@@ -49,6 +49,12 @@ export class PublishingController {
     }
   }
 
+  @Post('sandbox-route')
+  @UseGuards(OwnerGuard)
+  sandboxRoute(@Body() dto: SandboxRouteDto,@CurrentUser() user: AuthenticatedUser) {
+    return this.service.setSandboxRoute(dto, user.id);
+  }
+
   @Post('schedule')
   @ApiOperation({
     summary: 'Schedule selected or approved creatives for publishing to Pinterest board',
@@ -75,8 +81,13 @@ export class PublishingController {
 
   @Get('calendar')
   @ApiOperation({ summary: 'Get calendar slot preview for scheduled dispatches' })
-  async getCalendar(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.getCalendar(user.id);
+  async getCalendar(
+    @Query() queryOrUser?: CalendarQueryDto | AuthenticatedUser,
+    @CurrentUser() maybeUser?: AuthenticatedUser,
+  ) {
+    const user = maybeUser || (queryOrUser && (queryOrUser as any).id ? (queryOrUser as AuthenticatedUser) : null);
+    const query = maybeUser ? (queryOrUser as CalendarQueryDto) : {};
+    return this.service.getCalendar(user!.id, query);
   }
 
   @Post(':id/cancel')
@@ -119,8 +130,11 @@ export class PublishingController {
 
   @Post('autopilot-run')
   @ApiOperation({ summary: 'Preview Mode C slots without scheduling or sending' })
-  async runAutopilot(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.runAutopilotDispatch(user?.id);
+  async runAutopilot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('afterId') afterId?: string,
+  ) {
+    return this.service.runAutopilotDispatch(user?.id, afterId);
   }
 
   @Post('export-pack')
@@ -130,8 +144,13 @@ export class PublishingController {
   }
 
   @Get('receipts')
-  receipts(@CurrentUser() user: AuthenticatedUser) {
-    return this.service.external.history(user.id);
+  receipts(
+    @Query() queryOrUser?: ReceiptHistoryQueryDto | AuthenticatedUser,
+    @CurrentUser() maybeUser?: AuthenticatedUser,
+  ) {
+    const user = maybeUser || (queryOrUser && (queryOrUser as any).id ? (queryOrUser as AuthenticatedUser) : null);
+    const query = maybeUser ? (queryOrUser as ReceiptHistoryQueryDto) : {};
+    return this.service.external.history(user!.id, query);
   }
 
   @Get('receipts/:id/csv')
@@ -153,7 +172,7 @@ export class PublishingController {
 
   @Post('feed/disable')
   @UseGuards(OwnerGuard)
-  disable(@Body() dto: FeedSiteDto, @CurrentUser() user: AuthenticatedUser) {
-    return this.service.external.disable(user.id,dto.websiteId);
+  disable(@Body() dto: DisableFeedDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.external.disable(user.id, dto.websiteId, dto.cancelFutureReleases === true);
   }
 }

@@ -60,11 +60,16 @@ export default function WebsitesPage() {
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [feedModalSite, setFeedModalSite] = useState<{ id: string; name: string } | null>(null);
   const [feedSetupData, setFeedSetupData] = useState<{
+    dueCount?: number;
+    capacityWarning?: string | null;
     origin: string;
     challenge: string;
     enabled: boolean;
     boardName?: string | null;
     feedUrl?: string | null;
+    localPreviewUrl?: string | null;
+    isPublicReachable?: boolean;
+    setupBlocker?: string | null;
     metaTag: string;
     wellKnownPath: string;
   } | null>(null);
@@ -734,7 +739,9 @@ export default function WebsitesPage() {
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              RSS auto-publish feeds are disabled by default until you verify domain proof and bind one claimed board.
+              Website sync imports articles. This outbound feed needs domain proof and a claimed board.
+              Check its URL from another network. A local proxy stops serving updates when this PC is off.
+              Pinterest decides when to fetch items. Its connection and publication status are separate.
             </p>
             {feedError && (
               <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs dark:bg-rose-950/40 dark:border-rose-900 dark:text-rose-400">
@@ -756,12 +763,33 @@ export default function WebsitesPage() {
                       {feedSetupData.metaTag}
                     </code>
                   </div>
+                  {feedSetupData.setupBlocker && (
+                    <div className="p-2 rounded bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-300">
+                      <strong>Setup Blocker:</strong> {feedSetupData.setupBlocker}
+                    </div>
+                  )}
+                  {feedSetupData.enabled && feedSetupData.capacityWarning && (
+                    <p role="status" className="rounded border border-amber-200 bg-amber-50 p-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">
+                      {feedSetupData.capacityWarning}
+                    </p>
+                  )}
                   {feedSetupData.enabled && feedSetupData.feedUrl && (
                     <div className="pt-1 text-emerald-700 dark:text-emerald-300">
-                      <strong>Active Feed URL:</strong>
+                      <strong>Outbound RSS URL</strong>
                       <code className="block mt-1 p-1.5 rounded bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 break-all">
                         {feedSetupData.feedUrl}
                       </code>
+                    </div>
+                  )}
+                  {!feedSetupData.feedUrl && feedSetupData.localPreviewUrl && (
+                    <div className="pt-1 text-slate-600 dark:text-slate-400 space-y-1">
+                      <strong>Local Preview URL (Unreachable externally):</strong>
+                      <code className="block mt-1 p-1.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 break-all">
+                        {feedSetupData.localPreviewUrl}
+                      </code>
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                        Running on a local PC or USB drive means Pinterest cannot fetch updates while this app is stopped, and Pause All only stops future feed reads (already-fetched Pins remain on Pinterest). Host API behind a public HTTPS endpoint/reverse proxy before connecting live RSS.
+                      </p>
                     </div>
                   )}
                 </div>

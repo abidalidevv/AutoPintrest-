@@ -18,7 +18,7 @@ import { GoogleAnalyticsService } from '../services/google-analytics.service.js'
 import { GoogleAuthService } from '../services/google-auth.service.js';
 import { AdSenseService } from '../services/adsense.service.js';
 import { PinterestService } from '../services/pinterest.service.js';
-import { AnalyticsQueryDto, SyncAnalyticsDto } from '../dto/analytics.dto.js';
+import { AnalyticsQueryDto, SyncAnalyticsDto, ApprovePresetRecommendationDto } from '../dto/analytics.dto.js';
 
 @ApiTags('Analytics & Revenue')
 @Controller('analytics')
@@ -110,5 +110,32 @@ export class AnalyticsController {
   ) {
     const userId = user?.id || 'system';
     return this.service.syncAllAnalytics(userId, body);
+  }
+
+  @Get('templates')
+  @ApiOperation({ summary: 'Performance breakdown by template family and destination route' })
+  async getTemplatePerformance(
+    @Query() query: AnalyticsQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.getTemplatePerformance(user.id, query);
+  }
+
+  @Get('recommendations')
+  @ApiOperation({ summary: 'Sample-gated layout recommendations requiring explicit owner approval' })
+  async getLearningRecommendations(
+    @Query() query: AnalyticsQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.getLearningRecommendations(user.id, query);
+  }
+
+  @Post('recommendations/approve')
+  @ApiOperation({ summary: 'Apply owner-approved layout recommendation to website preset' })
+  async approvePresetRecommendation(
+    @Body() body: ApprovePresetRecommendationDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.service.approvePresetRecommendation(body.websiteId, body.recommendedLayouts, user.id);
   }
 }

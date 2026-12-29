@@ -10,13 +10,16 @@ export async function lockOwner(tx: Tx, userId: string) {
   await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
 }
 
-export async function loadUses(tx: Tx, userId: string, from: Date, to: Date, exclude?: string) {
+export async function loadUses(tx: Tx, userId: string, from: Date, to: Date, exclude?: string, includeSimulations = false) {
   const range = { gte: new Date(+from - 7 * 86400000), lte: new Date(+to + 7 * 86400000) };
   const rows = await tx.pin.findMany({
     where: {
       ...(exclude ? { id: { not: exclude } } : {}),
       account: { userId },
-      status: { in: [...held, 'PUBLISHED'] },
+      AND: [{OR: [
+        {status: { in: [...held, 'PUBLISHED'] }},
+        ...(includeSimulations ? [{status:'DRY_RUN_READY' as const,scheduledJob:{simulationId:{not:null}}}] : []),
+      ]}],
       OR: [{ capacityAt: range }, { publishedAt: range }, { capacityAt: null, scheduledFor: range }],
     },
     select: {
@@ -119,7 +122,7 @@ export async function claimReservation(
         destinationUrl: c.destinationUrl,
         canonicalUrl: c.article?.canonicalUrl,
       },
-      await loadUses(tx, userId, now, now, pin.id),
+      await loadUses(tx, userId, now, now, pin.id, !!job.simulationId),
       { ...c.campaign, createdAt: pin.account.createdAt, cooldownUntil: pin.account.cooldownUntil },
     );
     if (problem) return { problem } as const;
@@ -145,6 +148,7 @@ export async function claimReservation(
 export async function markSending(db: PrismaClient, pinId: string, lockedBy: string) {
   await db.scheduledJob.update({
     where: {
+      simulationId: null,
       pinId,
       lockedBy,
       status: 'LOCKED',

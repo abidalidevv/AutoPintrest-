@@ -2,13 +2,13 @@
 
 **29 December 2026** · Abid Pinterest · First site [Garden Crafted](https://gardencrafted.online/) · Branch `master`
 
-> **Release decision — Phases 0–9 complete & verified (`36/36` Vitest suites, `10/10` monorepo build, isolated PostgreSQL 16 + Redis 8, standalone ZIP E2E, and Chrome 16-route UI check passing).** Live Pinterest publishing remains gated behind operator credentials (`DRY_RUN_DEFAULT=false`), public HTTPS image hosting (`R2_PUBLIC_URL`), and a 5–10 site pilot. See [ANTIGRAVITY_HANDOVER.md](ANTIGRAVITY_HANDOVER.md), [AUDIT_LOG.md](docs/audit/AUDIT_LOG.md), and [NEXT_WORK.md](docs/audit/NEXT_WORK.md).
+> **Release decision — Phases 0–20 + Pin Storage + Final Engineering Pass complete & verified (`48/48` Vitest suites, `358/358` tests, `8/8` lint, `10/10` monorepo build, `13` migrations / `39` models, Sharp `concurrency(1)` stability `40/40`, multi-drive `version: 2` backup/restore, `LOW_DISK_WARNING`, and Garden Crafted read-only pilot passing).** Live Pinterest publishing remains disabled (`DRY_RUN_DEFAULT=true`, `PINTEREST_DRY_RUN=true`) pending operator credentials, controlled secret rotation, public HTTPS image hosting (`R2_PUBLIC_URL`), and a 5–10 site pilot. See [FINAL_RELEASE_REPORT.md](FINAL_RELEASE_REPORT.md), [OWNER_SETUP_GUIDE.md](OWNER_SETUP_GUIDE.md), [ANTIGRAVITY_HANDOVER.md](ANTIGRAVITY_HANDOVER.md), [AUDIT_LOG.md](docs/audit/AUDIT_LOG.md), and [NEXT_WORK.md](docs/audit/NEXT_WORK.md).
 
 [Evidence and scope](#evidence-and-scope) · [Connection options](#connection-options) · [Issue register](#issue-register) · [Delivery plan](#delivery-plan) · [Test recipes](#test-recipes) · [Official references](#official-references)
 
 ## 29 December 2026 — Final Completion Summary
 
-All 87 entries across Phases 0–9 (`00.1–09.6`) are implemented and regression-tested (`36/36` suites, `307/307` tests). The historical 27–28 December audit evidence register below is retained verbatim for traceability.
+All 87 entries across Phases 0–9 (`00.1–09.6`) plus Master Plan Phases 10–20, `Settings -> Pin Storage`, multi-drive `version: 2` backup/restore, Sharp Windows stability (`concurrency(1)`), `LOW_DISK_WARNING`, and `extractStepsFromArticleText` `<ol>`/`<ul>` fix are implemented and regression-tested (`48/48` suites, `358/358` tests). The historical 27–28 December audit evidence register below is retained verbatim for traceability.
 
 ## Second review
 

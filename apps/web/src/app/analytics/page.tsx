@@ -36,6 +36,9 @@ import {
   useAttributionLedger,
   useTopPins,
   useTopCampaigns,
+  useTemplatePerformance,
+  useLearningRecommendations,
+  useApprovePresetRecommendation,
   useSyncAnalytics,
   useGoogleAccounts,
   useConnectGoogle,
@@ -78,6 +81,9 @@ export default function AnalyticsPage() {
   const { data: ledgerData, isLoading: isLedgerLoading, refetch: refetchLedger } = useAttributionLedger(queryParams);
   const { data: topPins, isLoading: isTopPinsLoading } = useTopPins(10);
   const { data: topCampaigns, isLoading: isTopCampaignsLoading } = useTopCampaigns();
+  const { data: templatePerf, refetch: refetchTemplates } = useTemplatePerformance(queryParams);
+  const { data: learningRecs, refetch: refetchRecommendations } = useLearningRecommendations(queryParams);
+  const approvePresetMutation = useApprovePresetRecommendation();
   const { data: websitesResponse } = useWebsites();
   const websites = websitesResponse?.data ?? [];
   const { data: googleAccounts, refetch: refetchGoogleAccounts } = useGoogleAccounts();
@@ -135,6 +141,8 @@ export default function AnalyticsPage() {
       refetchOverview();
       refetchTimeseries();
       refetchLedger();
+      refetchTemplates();
+      refetchRecommendations();
       setTimeout(() => setFeedbackMessage(null), 6000);
     } catch (err: any) {
       alert(`Sync failed: ${err?.message || 'Unknown error'}`);
@@ -586,6 +594,37 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
+      {/* Channel Provenance & Data Completeness Notice */}
+      {(m.channels || m.dataCompleteness) && (
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs dark:border-slate-800 dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
+          {m.channels && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-bold text-slate-700 dark:text-slate-300">Channel Provenance:</span>
+              <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold dark:bg-emerald-950/40 dark:text-emerald-300">
+                Live API: {m.channels.livePublishedCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold dark:bg-slate-800 dark:text-slate-300">
+                Dry-Run Simulated (Excluded): {m.channels.dryRunSimulatedCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold dark:bg-blue-950/40 dark:text-blue-300">
+                CSV Exports: {m.channels.externalCsvCount}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 font-semibold dark:bg-purple-950/40 dark:text-purple-300">
+                RSS Releases: {m.channels.externalRssCount}
+              </span>
+            </div>
+          )}
+          {m.dataCompleteness?.hasMissingReports && (
+            <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300 font-medium">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Missing external reports in window ({m.dataCompleteness.pinterestReportRows} Pinterest, {m.dataCompleteness.ga4ReportRows} GA4, {m.dataCompleteness.adsenseReportRows} AdSense rows)
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Time Series Chart */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between mb-4">
@@ -776,6 +815,95 @@ export default function AnalyticsPage() {
               </tfoot>
             )}
           </table>
+        </div>
+      </div>
+
+      {/* Template Family Breakdown & Sample-Gated Preset Learning */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5 uppercase">
+              <Layers className="h-4 w-4 text-indigo-600" />
+              Template Performance ({templatePerf?.totalSamplePlacements ?? 0} placements)
+            </h3>
+            <span className="text-[10px] text-slate-400 font-mono">
+              {templatePerf?.comparableDateWindow?.startDate || 'All'} → {templatePerf?.comparableDateWindow?.endDate || 'Now'}
+            </span>
+          </div>
+          {!templatePerf || templatePerf.templates.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-400">
+              No live template impressions recorded in this window yet.
+            </div>
+          ) : (
+            <div className="space-y-2 text-xs">
+              {templatePerf.templates.slice(0, 6).map((tpl) => (
+                <div key={tpl.templateId} className="flex items-center justify-between p-2 rounded-lg border border-slate-100 dark:border-slate-800">
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-white">{tpl.templateId}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {tpl.samplePlacements} placements &bull; {tpl.sampleCreatives} creatives
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-bold text-indigo-600">{(tpl.outboundCtr * 100).toFixed(2)}% CTR</div>
+                    <div className="text-[11px] text-slate-500">
+                      {tpl.impressions.toLocaleString()} imp &bull; {tpl.outboundClicks.toLocaleString()} clicks
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5 uppercase">
+              <Sparkles className="h-4 w-4 text-amber-500" />
+              Sample-Gated Brand Kit Recommendations
+            </h3>
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              {learningRecs?.status === 'RECOMMENDATIONS_READY' ? 'Owner approval pending' : 'Insufficient sample'}
+            </span>
+          </div>
+          {!learningRecs || learningRecs.recommendations.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-400 space-y-1">
+              <p>Withholding automated preset recommendations until sample thresholds are met.</p>
+              <p className="font-mono text-[11px]">
+                Min {learningRecs?.sampleSummary?.minImpressionsRequired ?? 1000} impressions &amp; {learningRecs?.sampleSummary?.minPlacementsRequired ?? 3} placements required (currently {learningRecs?.sampleSummary?.totalSamplePlacements ?? 0} placements).
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3 text-xs">
+              {learningRecs.recommendations.map((rec) => (
+                <div key={rec.websiteId} className="p-3 rounded-lg border border-amber-200 bg-amber-50/50 dark:border-amber-900 dark:bg-amber-950/30 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900 dark:text-white">{rec.websiteDomain}</span>
+                    <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      {(rec.topOutboundCtr * 100).toFixed(2)}% CTR ({rec.sampleImpressions.toLocaleString()} imp)
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Recommended presets: <span className="font-mono">{rec.recommendedLayouts.join(', ')}</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={approvePresetMutation.isPending}
+                    onClick={async () => {
+                      await approvePresetMutation.mutateAsync({
+                        websiteId: rec.websiteId,
+                        recommendedLayouts: rec.recommendedLayouts,
+                      });
+                      setFeedbackMessage(`Applied owner-approved layout presets to ${rec.websiteDomain}.`);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    {approvePresetMutation.isPending ? 'Applying...' : 'Approve & Apply Preset'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

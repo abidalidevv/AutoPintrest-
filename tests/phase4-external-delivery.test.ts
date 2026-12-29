@@ -40,6 +40,7 @@ describe('Phase 4: No-API External Delivery (8-Col Bulk CSV & Verified Site RSS)
     await writeFile(path.join(createdUploadDir, 'pin2.png'), validPngBuffer);
 
     process.env.R2_PUBLIC_URL = 'https://cdn.gardencrafted.example';
+    process.env.API_URL = 'https://feeds.gardencrafted.example';
 
     const suffix = randomUUID().slice(0, 8);
     const u1 = await prisma.user.create({
@@ -178,6 +179,7 @@ describe('Phase 4: No-API External Delivery (8-Col Bulk CSV & Verified Site RSS)
       async () => false,
       async () => validPngBuffer,
       async () => proofPasses,
+      async () => true, // Simulated public feed route
     );
 
     const setupRes = await svc.setup(userId, websiteId);
@@ -208,6 +210,7 @@ describe('Phase 4: No-API External Delivery (8-Col Bulk CSV & Verified Site RSS)
       async () => false,
       async () => validPngBuffer,
       async () => true,
+      async () => true, // Simulated public feed route
     );
     const futureIso = new Date(Date.now() + 2 * 3600_000).toISOString();
 
@@ -252,6 +255,7 @@ describe('Phase 4: No-API External Delivery (8-Col Bulk CSV & Verified Site RSS)
       async () => false,
       async () => validPngBuffer,
       async () => true,
+      async () => true, // Simulated public feed route
     );
     const futureIso = new Date(Date.now() + 3 * 3600_000).toISOString();
 
@@ -307,6 +311,7 @@ describe('Phase 4: No-API External Delivery (8-Col Bulk CSV & Verified Site RSS)
       async () => false,
       async () => validPngBuffer,
       async () => true,
+      async () => true, // Simulated public feed route
     );
 
     const futureIso = new Date(Date.now() + 2 * 3600_000).toISOString();

@@ -732,14 +732,14 @@ describe('Milestone M7: Final Hardening, End-to-End Testing & Production Readine
       // Tampered ciphertext fails
       const tamperedCipher = {
         ...encrypted,
-        ciphertext: encrypted.ciphertext.slice(0, -2) + 'aa',
+        ciphertext: encrypted.ciphertext.slice(0, -2) + (encrypted.ciphertext.endsWith('aa') ? 'bb' : 'aa'),
       };
       expect(() => EncryptionService.decrypt(tamperedCipher, masterKey)).toThrow();
 
       // Tampered tag fails
       const tamperedTag = {
         ...encrypted,
-        tag: encrypted.tag.slice(0, -2) + '00',
+        tag: encrypted.tag.slice(0, -2) + (encrypted.tag.endsWith('00') ? 'ff' : '00'),
       };
       expect(() => EncryptionService.decrypt(tamperedTag, masterKey)).toThrow();
     });

@@ -5,13 +5,13 @@
 [![NestJS](https://img.shields.io/badge/NestJS-11-red.svg)](https://nestjs.com/)
 [![Turborepo](https://img.shields.io/badge/Turborepo-2.x-red.svg)](https://turbo.build/)
 [![Prisma](https://img.shields.io/badge/Prisma-6.x-emerald.svg)](https://www.prisma.io/)
-[![Vitest](https://img.shields.io/badge/Tests-307%20Passing-brightgreen.svg)](vitest.dev)
+[![Vitest](https://img.shields.io/badge/Tests-351+%20Passing-brightgreen.svg)](vitest.dev)
 [![Security](https://img.shields.io/badge/Security-AES--256--GCM%20%7C%20Argon2id-blueviolet.svg)](#security-architecture)
 [![Documentation](https://img.shields.io/badge/Documentation-Visual%20Roman%20Urdu%20Guide-blue.svg)](docs/PinPilot_User_Guide.html)
 
 **PinPilot AI** is a complete, self-hosted, organic content operations platform designed to generate high-converting Pinterest Pins via the **official Pinterest API v5**, with automated quality gates and real AdSense/GA4 traffic/revenue attribution.
 
-> **System Status:** Milestones M1–M8 & Phases 0–9 Audit Repairs are verified (`36/36` test files, `307/307` tests passing on PostgreSQL 16 + Redis 8, `10/10` Turborepo packages building, and Zero-PATH `PinPilot_Standalone.zip` end-to-end verified). See [docs/PinPilot_User_Guide.html](docs/PinPilot_User_Guide.html), [ANTIGRAVITY_HANDOVER.md](ANTIGRAVITY_HANDOVER.md), and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
+> **System Status:** Milestones M1–M8 & Roadmap Phases 0–20 + **Pin Storage drive selector** ([`PIN_STORAGE.md`](PIN_STORAGE.md)) are verified (`47/47` test files, `351+` tests passing on PostgreSQL 16 + Redis 8, `8/8` lint, `10/10` Turborepo packages building, 5->13 & 7->13 migration upgrades + backup/restore rollback verified, and Zero-PATH `PinPilot_Standalone.zip` clean first/second launch verified). Live Pinterest publishing remains disabled (`DRY_RUN_DEFAULT=true`, `PINTEREST_DRY_RUN=true`) pending operator credentials and a 5–10 site pilot. See [docs/PinPilot_User_Guide.html](docs/PinPilot_User_Guide.html), [ANTIGRAVITY_HANDOVER.md](ANTIGRAVITY_HANDOVER.md), and [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md).
 
 ---
 
@@ -66,16 +66,16 @@ pinpilot-ai/
 │   ├── api/                    # NestJS API Gateway & Swagger OpenAPI docs (/api/docs)
 │   └── worker/                 # Standalone Persistent Background Worker Daemon
 ├── packages/
-│   ├── database/               # Prisma Schema (38 Models, 7 Enums), Migrations & Client Export
+│   ├── database/               # Prisma Schema (39 Models, 7 Enums, 13 Migrations) & Client Export
 │   ├── shared/                 # TypeScript Interfaces, DTOs, Enums, Zod Schemas & DEMO data
 │   ├── config/                 # Environment Validation via Zod with runtime fallbacks
 │   ├── ai/                     # Text & Vision Adapters (OpenAI, Gemini), Cost Calculator, Winner Loop
-│   ├── pin-render/             # Graphic Engine (8 Templates, 2:3 ratio 1000x1500, SVG/PNG)
+│   ├── pin-render/             # Graphic Engine (8 Editorial Families, Brand Kits, 1000x1500/300x450/160x240 PNG)
 │   ├── integrations/           # SSRF Guard, Pinterest API v5, WordPress REST, RSS Parser, Slot Planner
 │   └── analytics/              # UTM Builder, GA4 Data API, AdSense API, Attribution Ledger
 ├── docs/                       # Complete Architectural & Engineering Documentation Suite
-├── scripts/                    # Automated Database Backup & Restore scripts (SHA-256 verified)
-├── tests/                      # Automated Vitest Test Suite (306 Tests Passing across 36 Suites)
+├── scripts/                    # Standalone launcher/builder, isolated test harness & SHA-256 recovery CLI
+├── tests/                      # Automated Vitest Test Suite (358 Tests across 48 Suites)
 ├── start.bat                   # Local development Windows starter
 ├── docker-compose.yml          # PostgreSQL 16 & Redis 7 services
 └── DEVELOPMENT_STATUS.md       # Live Milestone Tracking Document
@@ -99,7 +99,7 @@ pinpilot-ai/
 - **`/automation`** — Declarative Automation Rules Engine (Create/Toggle/Run/Delete quality promotion & quarantine rules).
 - **`/analytics`** — GA4 Sessions, Pinterest Outbound Clicks, AdSense Revenue & Unit Margin.
 - **`/integrations`** — API Connections, Rate Limit Quotas, and Circuit Breaker statuses.
-- **`/settings`** — System Settings & Standard Access Application Helper with video checklist.
+- **`/settings`** — System Settings, **Pin Storage Drive Selector** (`C`/`D`/`E`/`F` -> `<Drive>:\PinPilot-Pins\` with free-space check), & Standard Access Application Helper with video checklist.
 - **`/login`** — Single-owner authentication with Argon2id and 256-bit secure sessions.
 
 ---
@@ -123,8 +123,8 @@ pnpm install
 # Build all monorepo packages (Turborepo 10/10 tasks)
 pnpm build
 
-# Run all 306 unit, integration, and stress tests across 36 suites
-pnpm test
+# Run all 358 unit, integration, capacity, and chaos tests across 48 suites (isolated PG 16 + Redis 8)
+pwsh -File scripts/run-full-suite.ps1
 ```
 
 ### Running Locally
@@ -135,11 +135,10 @@ pnpm dev
 
 ### Database Backup & Restore
 ```bash
-# Portable SHA-256 verified database backup:
-pnpm tsx scripts/backup-restore.ts
-
-# Production Linux bash backup routine:
-./scripts/backup-db.sh
+# PostgreSQL + uploads SHA-256 verified backup & isolated restore CLI:
+node scripts/recovery.mjs verify <BACKUP_DIR>
+# Rehearse 5->13 & 7->13 migration upgrades + isolated rollback:
+pwsh -File scripts/rehearse-upgrade-rollback.ps1
 ```
 
 ---

@@ -41,8 +41,11 @@ describe('Phase 5 & Phase 6: Archive Ingestion, Article Grounding, Distinct Rend
   let article1Id = '';
   let article2Id = '';
   const cleanupBatchDirs: string[] = [];
+  let origBudget: string | undefined;
 
   beforeAll(async () => {
+    origBudget = process.env.MONTHLY_AI_BUDGET_USD;
+    process.env.MONTHLY_AI_BUDGET_USD = '50';
     await prisma.$connect();
     const suffix = randomUUID().slice(0, 8);
     const user = await prisma.user.create({
@@ -126,6 +129,8 @@ describe('Phase 5 & Phase 6: Archive Ingestion, Article Grounding, Distinct Rend
   });
 
   afterAll(async () => {
+    if (origBudget === undefined) delete process.env.MONTHLY_AI_BUDGET_USD;
+    else process.env.MONTHLY_AI_BUDGET_USD = origBudget;
     for (const dir of cleanupBatchDirs) {
       await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
@@ -425,7 +430,7 @@ describe('Phase 5 & Phase 6: Archive Ingestion, Article Grounding, Distinct Rend
           JSON.stringify([
             {
               id: 1,
-              link: `https://gardencrafted.example/sitemap/`,
+              link: `${new URL(url).origin}/sitemap/`,
               title: { rendered: 'Sitemap — Garden crafted' },
               content: { rendered: '<p>Site map links</p>' },
               excerpt: { rendered: '' },
@@ -433,7 +438,7 @@ describe('Phase 5 & Phase 6: Archive Ingestion, Article Grounding, Distinct Rend
             },
             {
               id: 2,
-              link: `https://gardencrafted.example/privacy-policy/`,
+              link: `${new URL(url).origin}/privacy-policy/`,
               title: { rendered: 'Privacy Policy' },
               content: { rendered: '<p>Privacy terms</p>' },
               excerpt: { rendered: '' },
@@ -441,7 +446,7 @@ describe('Phase 5 & Phase 6: Archive Ingestion, Article Grounding, Distinct Rend
             },
             {
               id: 3,
-              link: `https://gardencrafted.example/herb-container-care/`,
+              link: `${new URL(url).origin}/herb-container-care/`,
               title: { rendered: 'Herb Container Care Guide' },
               content: { rendered: '<p>Terracotta herb watering and sunlight schedule for balconies.</p>' },
               excerpt: { rendered: 'Herb container watering guide' },

@@ -1,5 +1,5 @@
-import { publicImageUrl, verifyPublicImage } from '@pinpilot/pin-render';
-import { resolveUploadsDir } from '@pinpilot/config';
+import { assertRenderDigest, publicImageUrl, verifyPublicImage } from '@pinpilot/pin-render';
+import { resolvePinReadRoot } from '@pinpilot/config';
 import { claimReservation, markSending, finishDelivery } from '@pinpilot/database';
 import { slotProblem } from '@pinpilot/integrations';
 import { allowsLiveDelivery } from '@pinpilot/config';
@@ -61,7 +61,7 @@ export class PinPublisherService {
   }
 
   async checkedImage(source: string) {
-    try { return await verifyPublicImage(source, resolveUploadsDir()); }
+    try { return await verifyPublicImage(source, resolvePinReadRoot(source)); }
     catch { throw new BadRequestException('Could not verify the public 1000 x 1500 PNG. Check image hosting.'); }
   }
 
@@ -89,6 +89,7 @@ export class PinPublisherService {
         board: true,
         creative: {
           include: {
+            mediaAssets: { select: { publicUrl: true, sha256Hash: true, fileSize: true } },
             campaign: { include: { website: { select: { baseUrl: true } } } },
           },
         },
@@ -124,7 +125,7 @@ export class PinPublisherService {
 
     const initialPolicy = await this.policy();
     if (initialPolicy.paused) throw new BadRequestException('Publishing paused or controls unavailable.');
-    const dry = pin.account.simulated !== false || initialPolicy.dry || options.dryRun || !await allowsLiveDelivery();
+    const dry = !!pin.scheduledJob?.simulationId || pin.account.simulated !== false || initialPolicy.dry || options.dryRun || !await allowsLiveDelivery();
 
     // 3. Circuit breaker check for account
     const circuitCheck = globalCircuitBreaker.canExecute(pin.accountId);
@@ -160,7 +161,9 @@ export class PinPublisherService {
 
     const isDryRun = dry || accessToken.startsWith('mock_');
 
-    const imageUrl = isDryRun ? '' : (await this.checkedImage(pin.creative.imageUrl)).imageUrl;
+    const checked = isDryRun ? null : await this.checkedImage(pin.creative.imageUrl);
+    if (checked) assertRenderDigest(pin.creative.imageUrl, pin.creative.mediaAssets, checked);
+    const imageUrl = checked?.imageUrl ?? '';
     const claim = await claimReservation(this.prisma, userId, pin.scheduledJob, slotProblem, true);
     if (!claim.lockedBy) throw new BadRequestException('Delivery blocked by ' + claim.problem);
     const { lockedBy } = claim;

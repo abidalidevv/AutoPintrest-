@@ -6,6 +6,7 @@ export interface ScheduledPinSlot {
   title: string;
   boardName: string;
   status: string;
+  channel?: 'PINTEREST_API' | 'CSV' | 'RSS';
   externalPinId?: string | null;
   externalPinUrl?: string | null;
 }
@@ -168,11 +169,14 @@ export const publishingApi = {
     batchId?: string;
     message?: string;
     totalItems: number;
-    csvContent?: string;
-    csvPreview?: string;
+    csvContent?: string | null;
+    csvPreview?: string | null;
     headers: string[];
     rows: string[][];
     feedUrl?: string | null;
+    localPreviewUrl?: string | null;
+    isPublicReachable?: boolean;
+    setupBlocker?: string | null;
   }> => {
     return http.post('/publishing/export-pack', payload);
   },
@@ -201,9 +205,14 @@ export const publishingApi = {
     origin: string;
     challenge: string;
     enabled: boolean;
+    dueCount?: number;
+    capacityWarning?: string | null;
+    isPublicReachable?: boolean;
+    setupBlocker?: string | null;
     boardName?: string | null;
     verifiedAt?: string | null;
     feedUrl?: string | null;
+    localPreviewUrl?: string | null;
     metaTag: string;
     wellKnownPath: string;
   }> => {

@@ -1,5 +1,5 @@
-import { verifyPublicImage } from '@pinpilot/pin-render';
-import { resolveUploadsDir } from '@pinpilot/config';
+import { assertRenderDigest, verifyPublicImage } from '@pinpilot/pin-render';
+import { resolvePinReadRoot } from '@pinpilot/config';
 import { claimReservation, markSending, finishDelivery } from '@pinpilot/database';
 import { slotProblem } from '@pinpilot/integrations';
 import { allowsLiveDelivery } from '@pinpilot/config';
@@ -98,7 +98,7 @@ export class PublishingProcessor {
           include: { token: true },
         },
         board: true,
-        creative: { include: { campaign: { include: { website: { select: { baseUrl: true } } } } } },
+        creative: { include: { mediaAssets: { select: { publicUrl: true, sha256Hash: true, fileSize: true } }, campaign: { include: { website: { select: { baseUrl: true } } } } } },
         scheduledJob: true,
       },
     });
@@ -108,7 +108,7 @@ export class PublishingProcessor {
       return;
     }
 
-    const dry = policyDry || pin.account.simulated !== false;
+    const dry = !!pin.scheduledJob?.simulationId || policyDry || pin.account.simulated !== false;
     if (pin.status === PinStatus.PUBLISHED) {
       console.log(`[PublishingWorker] Pin ${pinId} already published. Skipping.`);
       return;
@@ -151,7 +151,11 @@ export class PublishingProcessor {
 
     let imageUrl = '';
     if (!dry) {
-      try { imageUrl = (await verifyPublicImage(pin.creative.imageUrl, resolveUploadsDir())).imageUrl; }
+      try {
+        const verified = await verifyPublicImage(pin.creative.imageUrl, resolvePinReadRoot(pin.creative.imageUrl));
+        assertRenderDigest(pin.creative.imageUrl, pin.creative.mediaAssets, verified);
+        imageUrl = verified.imageUrl;
+      }
       catch {
         console.warn('[PublishingWorker] Public image verification failed. Recheck hosting before release.');
         return this.defer(job, token);

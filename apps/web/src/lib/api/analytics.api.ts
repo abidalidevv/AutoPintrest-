@@ -12,6 +12,19 @@ export interface AnalyticsOverview {
   totalAICosts: number;
   netProfit: number;
   roiPercentage: number;
+  dateWindow?: { startDate: string | null; endDate: string | null };
+  dataCompleteness?: {
+    hasMissingReports: boolean;
+    pinterestReportRows: number;
+    ga4ReportRows: number;
+    adsenseReportRows: number;
+  };
+  channels?: {
+    livePublishedCount: number;
+    dryRunSimulatedCount: number;
+    externalCsvCount: number;
+    externalRssCount: number;
+  };
 }
 
 export interface AnalyticsTimeSeriesPoint {
@@ -102,6 +115,49 @@ export interface AnalyticsQueryParams {
   endDate?: string;
 }
 
+export interface TemplatePerformanceItem {
+  templateId: string;
+  impressions: number;
+  outboundClicks: number;
+  saves: number;
+  pinClicks: number;
+  samplePlacements: number;
+  sampleCreatives: number;
+  outboundCtr: number;
+  saveRate: number;
+  routes: Array<{ boardId: string; boardName: string; impressions: number; outboundClicks: number }>;
+}
+
+export interface TemplatePerformanceResponse {
+  comparableDateWindow: { startDate: string | null; endDate: string | null };
+  totalSamplePlacements: number;
+  templates: TemplatePerformanceItem[];
+}
+
+export interface LearningRecommendationItem {
+  websiteId: string;
+  websiteDomain: string;
+  websiteName: string;
+  currentLayouts: string[];
+  recommendedLayouts: string[];
+  sampleImpressions: number;
+  samplePlacements: number;
+  topOutboundCtr: number;
+  comparableDateWindow: { startDate: string | null; endDate: string | null };
+  status: 'PENDING_OWNER_APPROVAL';
+}
+
+export interface LearningRecommendationsResponse {
+  status: 'RECOMMENDATIONS_READY' | 'INSUFFICIENT_DATA';
+  recommendations: LearningRecommendationItem[];
+  sampleSummary: {
+    minImpressionsRequired: number;
+    minPlacementsRequired: number;
+    totalSamplePlacements: number;
+    comparableDateWindow: { startDate: string | null; endDate: string | null };
+  };
+}
+
 export const analyticsApi = {
   getOverview: async (params?: AnalyticsQueryParams): Promise<AnalyticsOverview> => {
     return http.get<AnalyticsOverview>('/analytics/overview', { params });
@@ -121,6 +177,18 @@ export const analyticsApi = {
 
   getTopCampaigns: async (): Promise<TopCampaignItem[]> => {
     return http.get<TopCampaignItem[]>('/analytics/top-campaigns');
+  },
+
+  getTemplatePerformance: async (params?: AnalyticsQueryParams): Promise<TemplatePerformanceResponse> => {
+    return http.get<TemplatePerformanceResponse>('/analytics/templates', { params });
+  },
+
+  getLearningRecommendations: async (params?: AnalyticsQueryParams): Promise<LearningRecommendationsResponse> => {
+    return http.get<LearningRecommendationsResponse>('/analytics/recommendations', { params });
+  },
+
+  approvePresetRecommendation: async (websiteId: string, recommendedLayouts: string[]) => {
+    return http.post('/analytics/recommendations/approve', { websiteId, recommendedLayouts });
   },
 
   sync: async (data?: { startDate?: string; endDate?: string }): Promise<{ success: boolean; syncedAt: string; message: string }> => {

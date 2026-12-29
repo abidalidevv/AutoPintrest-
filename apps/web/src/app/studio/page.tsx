@@ -21,12 +21,15 @@ import {
   useCreateCampaign,
   useNiches,
   useCreatives,
+  useWebsites,
   useAnalyzeArticle,
   useArticle,
   useGenerateBatch,
   useCampaignBatches,
   useApproveCreative,
 } from '@/hooks';
+import { websitesApi } from '@/lib/api/websites.api';
+import { creativesApi } from '@/lib/api/creatives.api';
 import { resolveAssetUrl } from '@/lib/api-client';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 import { decodeDisplayText } from '@/lib/text-utils';
@@ -39,6 +42,7 @@ function StudioContent() {
   const { data: articlesRes, isLoading: isArticlesLoading, error: articlesError, refetch: refetchArticles } = useArticles({ limit: 100 });
   const { data: campaignsRes } = useCampaigns();
   const { data: nichesRes } = useNiches();
+  const { data: websitesRes, refetch: refetchWebsites } = useWebsites();
   const { data: creativesRes, refetch: refetchCreatives } = useCreatives();
 
   const analyzeMutation = useAnalyzeArticle();
@@ -58,12 +62,90 @@ function StudioContent() {
   const [selectedArticleId, setSelectedArticleId] = useState<string>('');
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
   const articleInitializedRef = React.useRef(false);
-  const [selectedProvider, setSelectedProvider] = useState<'auto' | 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai'>('auto');
+  const [selectedProvider, setSelectedProvider] = useState<'auto' | 'offline' | 'groq' | 'cerebras' | 'openrouter' | 'gemini' | 'openai'>('auto');
   const [conceptCount, setConceptCount] = useState(5);
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
   const [selectedCreativeId, setSelectedCreativeId] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+
+  const websites = websitesRes?.data ?? [];
+  const activeSite = websites.find((w) => w.id === activeArticle?.websiteId) || websites[0];
+  const [kitPrimary, setKitPrimary] = useState('#345553');
+  const [kitSecondary, setKitSecondary] = useState('#134E4A');
+  const [kitSurface, setKitSurface] = useState('#FBF5E8');
+  const [kitAccent, setKitAccent] = useState('#AF5035');
+  const [kitFontSerif, setKitFontSerif] = useState('Noto Serif');
+  const [kitLogoUrl, setKitLogoUrl] = useState('');
+  const [kitCrop, setKitCrop] = useState<'attention' | 'entropy' | 'center' | 'top'>('attention');
+  const [kitLayout, setKitLayout] = useState('editorial-cover');
+  const [previewHeadline, setPreviewHeadline] = useState('Fresh organic herbs for sunny balconies');
+  const [livePreview, setLivePreview] = useState<{ previewDataUrl: string; mobilePreviewDataUrl: string; layout: string; requiresReview: boolean; reason?: string } | null>(null);
+  const [isSavingKit, setIsSavingKit] = useState(false);
+  const [isPreviewing, setIsPreviewing] = useState(false);
+
+  useEffect(() => {
+    if (!activeSite) return;
+    setKitPrimary(activeSite.brandPrimaryColor || '#345553');
+    setKitSecondary(activeSite.brandSecondaryColor || '#134E4A');
+    setKitSurface(activeSite.brandSurfaceColor || '#FBF5E8');
+    setKitAccent(activeSite.brandAccentColor || '#AF5035');
+    setKitFontSerif(activeSite.brandFontSerif || 'Noto Serif');
+    setKitLogoUrl(activeSite.brandLogoUrl || '');
+    setKitCrop(((activeSite.cropPosition as any) || 'attention'));
+    setKitLayout(activeSite.preferredLayouts?.[0] || 'editorial-cover');
+  }, [activeSite?.id]);
+
+  const handleSaveBrandKit = async () => {
+    if (!activeSite) return;
+    setIsSavingKit(true);
+    try {
+      await websitesApi.updateBrandKit(activeSite.id, {
+        primaryColor: kitPrimary,
+        secondaryColor: kitSecondary,
+        surfaceColor: kitSurface,
+        accentColor: kitAccent,
+        fontSans: 'Noto Sans',
+        fontSerif: kitFontSerif,
+        logoUrl: kitLogoUrl.trim() || undefined,
+        cropPosition: kitCrop,
+        preferredLayouts: [kitLayout],
+      });
+      await refetchWebsites();
+      setFeedbackMessage(`Saved isolated brand kit for ${activeSite.domain}. Existing approved pins remain unchanged.`);
+      setTimeout(() => setFeedbackMessage(null), 5000);
+    } catch (err: any) {
+      alert(`Brand kit error: ${err?.message || 'Unable to save brand kit'}`);
+    } finally {
+      setIsSavingKit(false);
+    }
+  };
+
+  const handleRenderPreview = async () => {
+    if (!activeSite) return;
+    setIsPreviewing(true);
+    try {
+      const res = await creativesApi.previewRender({
+        websiteId: activeSite.id,
+        templateId: kitLayout,
+        headline: previewHeadline || activeArticle?.title || 'Seasonal garden guide',
+        subtitle: activeSite.name,
+        primaryColor: kitPrimary,
+        secondaryColor: kitSecondary,
+        surfaceColor: kitSurface,
+        accentColor: kitAccent,
+        brandFontSans: 'Noto Sans',
+        brandFontSerif: kitFontSerif,
+        brandLogoUrl: kitLogoUrl.trim() || undefined,
+        cropPosition: kitCrop,
+      });
+      setLivePreview(res);
+    } catch (err: any) {
+      alert(`Preview failed: ${err?.message || 'Check brand kit contrast'}`);
+    } finally {
+      setIsPreviewing(false);
+    }
+  };
 
   useEffect(() => {
     if (articleInitializedRef.current) return;
@@ -325,6 +407,7 @@ function StudioContent() {
                     className="w-full bg-transparent text-xs font-bold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
                   >
                     <option value="auto">Auto Multi-Provider Failover</option>
+                    <option value="offline">Offline Deterministic ($0 Paid API)</option>
                     <option value="groq">Groq Ultra-Fast Pool</option>
                     <option value="cerebras">Cerebras Fast Pool</option>
                     <option value="openrouter">OpenRouter Free Pool</option>
@@ -488,6 +571,124 @@ function StudioContent() {
                   <p className="text-[11px] text-slate-500 mt-1 mb-3">
                     Click &quot;Generate Distinct Pins&quot; above to synthesize 2:3 graphic designs.
                   </p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Per-Site Brand Kit & 8-Family Studio Preset Drawer */}
+      {activeSite && (
+        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div>
+              <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                Website Brand Kit &amp; Studio Preset ({activeSite.domain})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Isolated per website. Updating colors or layouts only affects future drafts—approved Pins keep their rendered output.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRenderPreview}
+                disabled={isPreviewing}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
+              >
+                {isPreviewing ? 'Rendering Preview...' : 'Render Live Preview'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveBrandKit}
+                disabled={isSavingKit}
+                className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+              >
+                {isSavingKit ? 'Saving...' : 'Save Site Brand Kit'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600 block">Primary</span>
+                <input type="text" value={kitPrimary} onChange={(e) => setKitPrimary(e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600 block">Secondary Ink</span>
+                <input type="text" value={kitSecondary} onChange={(e) => setKitSecondary(e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600 block">Surface</span>
+                <input type="text" value={kitSurface} onChange={(e) => setKitSurface(e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600 block">Accent</span>
+                <input type="text" value={kitAccent} onChange={(e) => setKitAccent(e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1.5 font-mono" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600 block">Crop Strategy</span>
+                <select value={kitCrop} onChange={(e) => setKitCrop(e.target.value as any)} className="w-full rounded border border-slate-200 px-2 py-1.5">
+                  <option value="attention">Photo Attention</option>
+                  <option value="entropy">High Detail</option>
+                  <option value="center">Center</option>
+                  <option value="top">Top Focal</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600 block">Template Family</span>
+                <select value={kitLayout} onChange={(e) => setKitLayout(e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1.5">
+                  <option value="editorial-cover">Editorial Cover</option>
+                  <option value="arch-frame">Arch Frame</option>
+                  <option value="gallery-print">Gallery Print</option>
+                  <option value="frosted-panel">Frosted Panel</option>
+                  <option value="three-photo-mosaic">Three-Photo Mosaic</option>
+                  <option value="editorial-cheat-sheet">Editorial Cheat Sheet</option>
+                  <option value="two-photo-comparison">Two-Photo Comparison</option>
+                  <option value="photo-strip">Photo Strip</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600 block">Serif Headline Font</span>
+                <select value={kitFontSerif} onChange={(e) => setKitFontSerif(e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1.5">
+                  <option value="Noto Serif">Noto Serif (Bundled)</option>
+                  <option value="Noto Sans">Noto Sans (Bundled Sans)</option>
+                </select>
+              </label>
+              <label className="col-span-2 sm:col-span-2 space-y-1">
+                <span className="font-semibold text-slate-600 block">Brand Logo URL (Optional)</span>
+                <input type="url" placeholder="https://gardencrafted.online/logo.png" value={kitLogoUrl} onChange={(e) => setKitLogoUrl(e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1.5" />
+              </label>
+              <label className="col-span-2 sm:col-span-3 space-y-1">
+                <span className="font-semibold text-slate-600 block">Preview Headline</span>
+                <input type="text" value={previewHeadline} onChange={(e) => setPreviewHeadline(e.target.value)} className="w-full rounded border border-slate-200 px-2 py-1.5" />
+              </label>
+            </div>
+
+            <div className="lg:col-span-5 flex flex-col gap-2">
+              {livePreview ? (
+                <>
+                  <div className="flex items-end gap-4">
+                    <div>
+                      <span className="text-[11px] font-semibold text-slate-500 block mb-1">Full 2:3 ({livePreview.layout})</span>
+                      <img src={livePreview.previewDataUrl} alt="Studio preset preview" className="w-36 aspect-[2/3] rounded-lg border border-slate-200 shadow-sm object-cover" />
+                    </div>
+                    <div>
+                      <span className="text-[11px] font-semibold text-slate-500 block mb-1">Mobile Strip (160px)</span>
+                      <img src={livePreview.mobilePreviewDataUrl} alt="Mobile preview" className="w-20 aspect-[2/3] rounded border border-slate-200 object-cover" />
+                    </div>
+                  </div>
+                  {livePreview.requiresReview && livePreview.reason && (
+                    <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                      Review notice: {livePreview.reason}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <div className="text-xs text-slate-400 italic py-6">
+                  Click &quot;Render Live Preview&quot; to inspect your website preset across full and narrow mobile cards.
                 </div>
               )}
             </div>

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { resolveUploadsDir, assertRuntimeSecrets } from '@pinpilot/config';
+import { resolveUploadsDir, resolvePinReadRoot, assertRuntimeSecrets } from '@pinpilot/config';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -34,6 +34,12 @@ async function bootstrap() {
       index: false,
       maxAge: '1d',
     }),
+    (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+      const root = resolvePinReadRoot('/uploads' + req.path, uploadsDir);
+      if (root === uploadsDir) return next();
+      res.sendFile(req.path.slice(1), { root, dotfiles: 'deny', maxAge: '1d' });
+    },
   );
 
   app.setGlobalPrefix('api/v1');

@@ -149,7 +149,7 @@ describe('Milestone M2: Backend API Integration & Real Authentication (PostgreSQ
       const rawToken = tempLogin.token;
 
       // Revoke session
-      authService.revokeSession(rawToken, tenantA.id);
+      const revocation = authService.revokeSession(rawToken, tenantA.id);
 
       // Verify synchronous in-memory rejection
       await expect(authService.validateSession(rawToken)).rejects.toThrow(UnauthorizedException);
@@ -157,6 +157,8 @@ describe('Milestone M2: Backend API Integration & Real Authentication (PostgreSQ
       // Verify async database rejection
       await expect(authService.validateSessionAsync(rawToken)).rejects.toThrow(UnauthorizedException);
 
+      // The guard rejects immediately, but persistence is asynchronous.
+      await revocation;
       // Verify removed from PostgreSQL sessions table
       const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
       const dbRecord = await prisma.session.findUnique({ where: { tokenHash } });

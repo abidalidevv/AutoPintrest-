@@ -118,7 +118,14 @@ export interface TestStockResult {
   error?: string;
 }
 
+export interface PinStorageStatus {
+  active: string;
+  options: { drive: string; folder: string; free: number | null }[];
+}
+
 export const settingsApi = {
+  pinStorage: () => http.get<PinStorageStatus>('/settings/pin-storage'),
+  savePinStorage: (drive: string) => http.patch<PinStorageStatus>('/settings/pin-storage', { drive }),
   getSettings: () => http.get<SystemSettings>('/settings'),
   getTelemetry: () => http.get<EngineTelemetry>('/settings/telemetry'),
   updateSettings: (data: UpdateSettingsInput) => http.patch<SystemSettings>('/settings', data),

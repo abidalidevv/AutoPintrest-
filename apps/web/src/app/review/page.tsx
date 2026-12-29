@@ -268,15 +268,51 @@ export default function ReviewQueuePage() {
               <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-emerald-600" /> Automated Quality Gate Audit
               </span>
-              <span className="font-bold text-blue-600">{active.qualityScore ?? 85} / 100 pts</span>
+              <span className="font-bold text-blue-600">{active.qualityScore ?? active.qualityCheck?.totalScore ?? 85} / 100 pts</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 dark:text-slate-400">
-              <div>• Destination Relevance: <strong>Verified</strong></div>
-              <div>• Content Accuracy: <strong>Passed</strong></div>
-              <div>• Visual Legibility: <strong>Passed</strong></div>
-              <div>• Technical 200 OK: <strong>Passed</strong></div>
-            </div>
+            {active.qualityCheck ? (
+              <div className="grid grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                <div>Relevance: <strong>{active.qualityCheck.relevanceScore}/15</strong></div>
+                <div>Accuracy: <strong>{active.qualityCheck.accuracyScore}/15</strong></div>
+                <div>Visual: <strong>{active.qualityCheck.visualScore}/15</strong></div>
+                <div>Copy: <strong>{active.qualityCheck.copyScore}/15</strong></div>
+                <div>Keyword: <strong>{active.qualityCheck.keywordScore}/15</strong></div>
+                <div>Technical: <strong>{active.qualityCheck.technicalScore}/15</strong></div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                <div>• Destination Relevance: <strong>Pending audit</strong></div>
+                <div>• Technical 200 OK: <strong>Checked on publish</strong></div>
+              </div>
+            )}
+
+            {(active.rejectionReason || (active.qualityCheck?.hardFails?.length ?? 0) > 0) && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200 space-y-1">
+                {active.rejectionReason && (
+                  <p>
+                    <strong>Hold &amp; Remediation:</strong> {active.rejectionReason}
+                  </p>
+                )}
+                {(active.qualityCheck?.hardFails?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {active.qualityCheck!.hardFails.map((flag) => (
+                      <span key={flag} className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-mono text-[10px] dark:bg-rose-950 dark:text-rose-300">
+                        {flag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(active.qualityCheck?.reasons?.length ?? 0) > 0 && (
+              <ul className="space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400 list-disc pl-4">
+                {active.qualityCheck!.reasons.slice(0, 4).map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
+            )}
           </div>
 
           {/* Action Decision Buttons */}

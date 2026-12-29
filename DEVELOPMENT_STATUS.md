@@ -1,10 +1,10 @@
 # Development Status — PinPilot AI
 
 **Project:** PinPilot AI (Pinterest Content Operations Platform)  
-**Current Milestone:** M1–M8 + Audit Roadmap Phases 0–9 Complete  
-**Milestone Status:** COMPLETED & VERIFIED (`10/10` packages build, `36/36` test suites / `307/307` tests passing on PostgreSQL 16 + Redis 8, Zero-PATH `PinPilot_Standalone.zip` E2E verified)  
+**Current Milestone:** M1–M8 + Master Plan Phases 0–20 + Pin Storage + Final Engineering Pass Complete  
+**Milestone Status:** COMPLETED & VERIFIED (`8/8` lint, `10/10` packages build, `48/48` test suites / `358/358` tests passing on PostgreSQL 16 + Redis 8, `13` migrations, `39` models, Sharp `concurrency(1)` stability `40/40`, multi-drive `version: 2` backup/restore in `scripts/recovery.mjs`, `LOW_DISK_WARNING`, Garden Crafted read-only pilot verified)  
 **Date:** December 29, 2026  
-**Automation Policy:** Manual Review by Default (`MANUAL_REVIEW`) | Official APIs Only | Zero Browser Automation
+**Automation Policy:** Manual Review / Sandbox Preview by Default (`DRY_RUN_DEFAULT=true`, `PINTEREST_DRY_RUN=true`) | Official APIs + CSV/Verified-Site RSS Only | Zero Browser Automation
 
 ---
 
@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | **M0** | **Planning & Architecture** | Architecture, ERD, API, Security, Risks, Roadmap | **COMPLETED** | `docs/ARCHITECTURE.md`, `docs/ERD.md`, `docs/API_ENDPOINTS.md`, `docs/SECURITY.md`, `docs/RISK_REGISTER.md`, `docs/IMPLEMENTATION_PLAN.md` |
 | **M1** | **Foundation & UI Shell** | Turborepo, Next.js 15, NestJS, Worker, Design System | **COMPLETED** | Monorepo structure (10 packages/apps), Docker Compose (Postgres 16 + Redis 7), Next.js 15 UI with 16 routes, Turborepo 10/10 build passing |
-| **M2** | **Database & Core API** | Prisma ORM, Schema, Auth (Argon2id), Sessions | **COMPLETED** | 38 PostgreSQL models (7 enums), DB-backed `sessions` validation in `AuthGuard`, machine-generated first-run credentials (`INITIAL_ADMIN_PASSWORD` >= 16 chars), Swagger OpenAPI docs |
+| **M2** | **Database & Core API** | Prisma ORM, Schema, Auth (Argon2id), Sessions | **COMPLETED** | 39 PostgreSQL models (7 enums, 13 migrations), DB-backed `sessions` validation in `AuthGuard`, machine-generated first-run credentials (`INITIAL_ADMIN_PASSWORD` >= 16 chars), Swagger OpenAPI docs |
 | **M3** | **Website & Article Ingestion** | WordPress REST, RSS/Atom, HTML Extractor, SSRF Guard | **COMPLETED** | Real `syncWebsite` & `importUrl` persistence, DNS pre-resolution IP deny-listing, content hashing & deduplication |
 | **M4** | **Pinterest Integration** | Official API v5, OAuth, Boards, Dry-Run & Export Pack | **COMPLETED** | OAuth 2.0 state tokens + browser GET callback forwarding, AES-256-GCM encrypted tokens, board sync, Trial/Standard tier helper, downloadable CSV/JSON Export Pack |
 | **M5** | **AI Studio & Pin Designer** | OpenAI/Gemini, 7 Stock Photo Providers, Sharp Renderer, Quality Gate | **COMPLETED** | Concept generator, persistent `ArticleAnalysis` / `PinConcept`, 1000×1500 PNG compositor, `0–100` quality gate, keyboard review queue |

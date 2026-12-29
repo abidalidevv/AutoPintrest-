@@ -2,8 +2,9 @@ import { Injectable, NotFoundException, ForbiddenException, BadRequestException 
 import { PrismaService } from '../common/prisma.service.js';
 import { awaitHandoff, getSharedQueue } from '../common/redis.service.js';
 import { AuditService } from './audit.service.js';
-import { CreateCreativeDto, UpdateCreativeDto, CreativeQueryDto } from '../dto/creative.dto.js';
+import { CreateCreativeDto, UpdateCreativeDto, CreativeQueryDto, PreviewRenderDto } from '../dto/creative.dto.js';
 import { PinStatus } from '@pinpilot/database';
+import { renderPinToPng, selectCompatibleEditorialLayout, sharp } from '@pinpilot/pin-render';
 
 export const VALID_PIN_TRANSITIONS: Record<PinStatus, PinStatus[]> = {
   [PinStatus.DRAFT]: [PinStatus.REVIEWED, PinStatus.SELECTED, PinStatus.APPROVED, PinStatus.REJECTED, PinStatus.ARCHIVED, PinStatus.REGENERATE_REQUIRED],
@@ -46,6 +47,25 @@ export class CreativesService {
         `Invalid creative status transition: Cannot transition from '${currentStatus}' to '${targetStatus}'.`
       );
     }
+  }
+
+  // Read-only retention inventory. No deletion or upload requests are issued.
+  async assetInventory(userId: string, after?: string) {
+    const rows = await this.prisma.mediaAsset.findMany({
+      where: { creative: { campaign: { userId } }, ...(after ? { id: { gt: after } } : {}) },
+      orderBy: { id: 'asc' }, take: 101,
+      select: {
+        id: true, storageKey: true, fileSize: true, sha256Hash: true, hostingState: true, verifiedAt: true,
+        creative: { select: { id: true, status: true, externalDelivery: { select: { id: true } },
+          pins: { take: 1, select: { id: true } } } },
+      },
+    });
+    const items = rows.slice(0, 100).map(({ creative, ...asset }) => ({
+      ...asset, creativeId: creative.id,
+      disposition: creative.externalDelivery || creative.pins.length || creative.status !== PinStatus.ARCHIVED
+        ? 'KEEP' : 'REVIEW_ARCHIVED',
+    }));
+    return { dryRun: true, items, next: rows.length > 100 ? items[99]!.id : null };
   }
 
   async findByUser(userId: string, query?: CreativeQueryDto) {
@@ -118,7 +138,7 @@ export class CreativesService {
           },
           batch: { select: { id: true, status: true, topicBrief: true, provider: true } },
           qualityCheck: true,
-          mediaAssets: { select: { id: true, publicUrl: true, width: true, height: true, mimeType: true } },
+          mediaAssets: { select: { id: true, publicUrl: true, hostingState: true, hostingError: true, verifiedAt: true, nextCheckAt: true, width: true, height: true, mimeType: true } },
         },
         orderBy,
         take: limit,
@@ -501,6 +521,80 @@ export class CreativesService {
       updatedCount: cleanIds.length,
       selectedCount: cleanIds.length,
       status: targetStatus,
+    };
+  }
+
+  /**
+   * Renders an isolated Studio PNG + narrow mobile preview using the website's saved Brand Kit
+   * without mutating any existing drafts or approved creatives.
+   */
+  async previewRender(dto: PreviewRenderDto, userId: string) {
+    const site = await this.prisma.website.findFirst({
+      where: { id: dto.websiteId, userId },
+    });
+    if (!site) {
+      throw new NotFoundException(`Website with ID '${dto.websiteId}' not found.`);
+    }
+
+    const sampleArtwork = await sharp(
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1200">
+          <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="${site.brandPrimaryColor || '#345553'}"/><stop offset="1" stop-color="${site.brandSurfaceColor || '#D8E2CF'}"/></linearGradient></defs>
+          <rect width="1000" height="1200" fill="url(#bg)"/>
+          <circle cx="500" cy="540" r="280" fill="${site.brandAccentColor || '#AF5035'}" opacity="0.45"/>
+        </svg>`,
+      ),
+    )
+      .png()
+      .toBuffer();
+
+    const secondaryB = await sharp(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1200"><rect width="1000" height="1200" fill="#134E4A"/><circle cx="400" cy="500" r="260" fill="#FBF5E8"/></svg>`),
+    ).png().toBuffer();
+    const secondaryC = await sharp(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1200"><rect width="1000" height="1200" fill="#5A4634"/><rect x="180" y="220" width="640" height="640" fill="#D8E2CF"/></svg>`),
+    ).png().toBuffer();
+
+    const requested = dto.templateId || site.preferredLayouts[0] || 'editorial-cover';
+    const compatibility = selectCompatibleEditorialLayout(requested, {
+      photoCount: dto.imageUrl ? 1 : 3,
+      stepCount: dto.steps?.length ?? (requested === 'editorial-cheat-sheet' || requested === 'photo-strip' ? 3 : 0),
+      beforeAfterEvidence: requested === 'two-photo-comparison' && !dto.imageUrl,
+      preferredLayouts: site.preferredLayouts,
+    });
+
+    const brandInk = dto.secondaryColor || dto.primaryColor || site.brandSecondaryColor || site.brandPrimaryColor;
+    const brandSurface = dto.surfaceColor || site.brandSurfaceColor;
+    const brandColors = brandInk && brandSurface ? [brandInk, brandSurface] : undefined;
+
+    const fullPng = await renderPinToPng({
+      templateId: compatibility.layout,
+      headline: dto.headline,
+      subtitle: dto.subtitle,
+      domain: site.baseUrl || site.domain,
+      brandName: site.name,
+      brandColors,
+      brandAccentColor: dto.accentColor || site.brandAccentColor || undefined,
+      brandFontSans: dto.brandFontSans || site.brandFontSans || undefined,
+      brandFontSerif: dto.brandFontSerif || site.brandFontSerif || undefined,
+      brandLogoUrl: dto.brandLogoUrl !== undefined ? (dto.brandLogoUrl.trim() || undefined) : (site.brandLogoUrl || undefined),
+      cropPosition: ((dto.cropPosition || site.cropPosition) as any) || 'attention',
+      imageUrl: dto.imageUrl || undefined,
+      imageBuffer: dto.imageUrl ? undefined : sampleArtwork,
+      secondaryImageBuffers: dto.imageUrl ? undefined : [secondaryB, secondaryC],
+      beforeAfterEvidence: compatibility.layout === 'two-photo-comparison',
+      steps: dto.steps?.length ? dto.steps : ['Prepare container', 'Use loose mix', 'Water at dawn'],
+    });
+    const mobilePng = await sharp(fullPng).resize(160, 240, { fit: 'cover' }).png().toBuffer();
+
+    return {
+      width: 1000,
+      height: 1500,
+      layout: compatibility.layout,
+      requiresReview: compatibility.requiresReview,
+      reason: compatibility.reason,
+      previewDataUrl: `data:image/png;base64,${fullPng.toString('base64')}`,
+      mobilePreviewDataUrl: `data:image/png;base64,${mobilePng.toString('base64')}`,
     };
   }
 }

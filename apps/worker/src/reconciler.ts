@@ -1,3 +1,4 @@
+import { drainArticleEvents } from '@pinpilot/database';
 import { randomUUID } from 'node:crypto';
 import { Queue } from 'bullmq';
 import { prisma, PrismaClient, lockOwner } from '@pinpilot/database';
@@ -163,6 +164,7 @@ export async function reconcileOrphanedJobs(): Promise<number> {
   const now = new Date();
   try {
     count = await recoverExpired(prisma, now);
+    count += await drainArticleEvents(prisma);
     if (!sharedReconcileQueues) {
       const connection = {
         ...getRedisConnectionOptions(),

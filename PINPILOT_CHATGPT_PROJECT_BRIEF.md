@@ -2,7 +2,8 @@
 
 > **Purpose of this Document:** Attach this file inside the **"Abid ppinterest"** ChatGPT Project so ChatGPT has an accurate, verified engineering reference for the entire codebase, architecture, API routes, database schema, security rules, standalone Windows packaging, current features, and planned upgrades.
 > **Owner / Main Admin:** Abid Ali (`owner@pinpilot.local` / `admin@pinpilot.ai`)  
-> **Target First Website:** `https://gardencrafted.online/` (*Garden crafted — Home Garden & Plant Care*)
+> **Target First Website:** `https://gardencrafted.online/` (*Garden crafted — Home Garden & Plant Care*)  
+> **Release Baseline (29 Dec 2026):** Phases 0–20 + ChatGPT Final Check + `Settings → Pin Storage` + Multi-Drive `version: 2` Backup + Windows Sharp `concurrency(1)` Stability (`48/48` Vitest suites, `358/358` tests, `8/8` lint, `10/10` build, `39` Prisma models, `13` migrations). See `FINAL_RELEASE_REPORT.md` & `OWNER_SETUP_GUIDE.md`.
 
 ---
 
@@ -28,13 +29,13 @@
 - **Frontend (`apps/web`):** Next.js 15 (App Router), React, Tailwind CSS, TanStack React Query, Recharts, Lucide Icons. Includes same-origin Next.js rewrites (`/api/:path*` and `/uploads/:path*`) to proxy seamlessly to the API server across `localhost` and LAN IPs.
 - **Backend API (`apps/api`):** NestJS 11 (`@nestjs/platform-express`), Swagger/OpenAPI (`/api/docs`), RFC 7807 `ProblemDetailsFilter`, global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`), prefix `/api/v1`.
 - **Background Worker (`apps/worker`):** Persistent BullMQ daemon running 3 queue consumers (`pin-generation`, `pin-publishing`, `analytics-sync`) + periodic orphan reconciler (`WorkerEngine`).
-- **Database (`packages/database`):** PostgreSQL 16 + Prisma ORM 6.x (38 models, 7 enums across 7 migrations).
+- **Database (`packages/database`):** PostgreSQL 16 + Prisma ORM 6.x (39 models, 7 enums across 13 migrations).
 - **Queue / Coordination (`Redis`):** Redis 7/8 + BullMQ (also stores persistent emergency `PAUSE ALL` flag & live runtime settings).
 - **Shared Workspace Packages:**
   - `packages/config` — Zod-validated environment configuration + canonical monorepo root, `.env`, `uploads`, and Redis option resolvers.
   - `packages/shared` — TypeScript DTOs, enums, Zod schemas, `EncryptionService` (AES-256-GCM), `Abid Ali` owner seed defaults.
-  - `packages/ai` — Multi-key `ApiKeyPool` (round-robin + 429 cooldown), `Groq`, `Cerebras`, `OpenRouter`, `Gemini`, and `OpenAI` text adapters + `Auto` failover cascade, `OpenAI` image adapter, `BulkTopicIdeator`, 7-axis `QualityGate`, `AutomationRules` evaluator, `WinnerLoop`, `CostTracker`, and 9-provider `StockPhotoService` (`Pexels`, `Unsplash`, `Pixabay`, `Wikimedia Commons`, `Openverse`, `NASA Image Library`, `Flickr`, `Freepik`, `Curated Offline Pool`).
-  - `packages/pin-render` — Sharp/SVG composite renderer (`1000x1500` PNGs, 8 templates: `headline-hero`, `editorial-magazine`, `minimalist-typography`, `checklist`, `numbered-list`, `step-by-step`, etc.).
+  - `packages/ai` — Multi-key `ApiKeyPool` (round-robin + 429 cooldown), `Groq`, `Cerebras`, `OpenRouter`, `Gemini`, and `OpenAI` text adapters + `Auto` failover cascade + `$0` `offline` deterministic mode, `OpenAI` image adapter, `BulkTopicIdeator`, grounded 7-axis `QualityGate` with topic-relevance & exact batch reconciliation, `AutomationRules` evaluator, `WinnerLoop`, `CostTracker`, and 9-provider `StockPhotoService` (`Pexels`, `Unsplash`, `Pixabay`, `Wikimedia Commons`, `Openverse`, `NASA Image Library`, `Flickr`, `Freepik`, `Curated Offline Pool`).
+  - `packages/pin-render` — Editorial Sharp/SVG composite renderer (`1000x1500` full, `300x450` card thumb, `160x240` narrow mobile preview) with bundled `NotoSans-Bold` / `NotoSerif-Bold`, WCAG contrast enforcement, per-site isolated Brand Kits, and **8 template families** (`editorial-cover`, `arch-frame`, `gallery-print`, `frosted-panel`, `three-photo-mosaic`, `editorial-cheat-sheet`, `two-photo-comparison`, `photo-strip`).
   - `packages/integrations` — OWASP SSRF guard (`ssrf-guard.ts`), HTML `extractor.ts`, `WordPressClient`, `RssParser`, `PinterestClient` (v5), `SlotPlanner`, `planAutopilotRoundRobin` (randomized domain interleaving + 24h URL cooldown + daily safe caps), `RateLimiter`, Redis-synced `CircuitBreaker`, `Reconciler`.
   - `packages/analytics` — `UtmBuilder`, `GoogleAnalytics` (GA4) & `AdSense` clients, `PinterestAnalyticsClient`, `AttributionLedger`, `UnitEconomics`.
 
@@ -131,8 +132,8 @@ PinPilot AI can be packaged as a zero-dependency Windows bundle (`PinPilot_Stand
 - **Completed Platform Automation Upgrade (December 2026):**
   1. Website Auto-Detect (`POST /websites/auto-detect`), full XML Sitemap fallback inside `syncWebsite`, and Bulk 100-Website Auto-Detect Importer (`POST /websites/bulk-import`), keeping all inputs manually editable.
   2. Create Niche AI Auto-Fill (`POST /niches/auto-fill`) from connected website/articles or topic hint (manual override preserved).
-  3. In-UI Pinterest `App ID / Secret` (`POST /integrations/pinterest/credentials`), Direct Access Token / OAuth Code connection (`POST /integrations/pinterest/connect-token`), and **Approved Pins Public RSS Auto-Publish Feed** (`GET /feeds/pinterest/all.xml` & `GET /feeds/pinterest/:campaignId.xml`).
-  4. True Zero-Manual Mode C (`ApprovalMode.FULL_WORKFLOW`) auto-approve + randomized multi-domain / multi-account 24h delayed scheduler (`planAutopilotRoundRobin`, `POST /publishing/autopilot-run`, `WorkerEngine.runAutopilotSweep`), plus Redis-synchronized `CircuitBreaker` across API and Worker.
+  3. In-UI Pinterest `App ID / Secret` (`POST /integrations/pinterest/credentials`), Direct Access Token / OAuth Code connection (`POST /integrations/pinterest/connect-token`), verified-domain **Public RSS Auto-Publish Feed** (`GET /feeds/pinterest/site/:feedId.xml`, bounded up to 5,000 items, fail-closed on emergency Pause), and 2-step preview/confirm **CSV Export Pack**.
+  4. **Explicitly Gated Mode C (`FULL_WORKFLOW`) Sandbox & Auto-Drafts:** Prepares review-gated drafts from new article versions (`Phase 11`), renders per-site Brand Kit 8-family editorial Pins (`Phase 15`), and runs explicit owner-consented **Mode C Sandbox** dry-run scheduling only (`DRY_RUN_DEFAULT=true`, never auto-publishes live without owner selection/consent). Also includes sample-gated analytics recommendations (`Phase 17`) and 100-site × 100-article × 1,000-account × 1M candidate capacity + chaos hardening (`Phase 18`).
   5. Multi-key `ApiKeyPool` (round-robin + 429 cooldown across comma-separated keys), extra free AI/image providers (`Groq`, `Cerebras`, `OpenRouter`, `Openverse`, `NASA Image Library`), live per-provider **`Test Key`** buttons in `/settings`, and `R2_PUBLIC_URL` HTTPS rewrite support.
 
 ---

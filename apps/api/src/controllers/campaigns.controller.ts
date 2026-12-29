@@ -3,7 +3,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swa
 import { CampaignsService } from '../services/campaigns.service.js';
 import { AuthGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
-import { CreateCampaignDto, UpdateCampaignDto, GenerateBatchDto } from '../dto/campaign.dto.js';
+import { IngestPolicyDto, CreateCampaignDto, UpdateCampaignDto, GenerateBatchDto } from '../dto/campaign.dto.js';
 
 @ApiTags('Campaigns')
 @Controller('campaigns')
@@ -36,6 +36,11 @@ export class CampaignsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.campaignsService.findById(id, user.id);
+  }
+
+  @Post(':id/estimate-backfill')
+  estimate(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Body() body: IngestPolicyDto) {
+    return this.campaignsService.estimateBackfill(id, user.id, body);
   }
 
   @Patch(':id')

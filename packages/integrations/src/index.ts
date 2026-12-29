@@ -13,3 +13,5 @@ export * from './autopilot-planner.js';
 export * from './pinterest/token.js';
 
 export * from './slots.js';
+
+export * from './discover.js';

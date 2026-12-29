@@ -6,6 +6,16 @@ export type ApprovalMode =
   | 'FULL_WORKFLOW';
 
 export interface Campaign {
+  autoGenerateOnIngest: boolean;
+  ingestStartDate: string | null;
+  ingestTargetCount: number;
+  ingestChunkSize: number;
+  backfillMode: 'NEW_ONLY' | 'HISTORICAL';
+  eligibleCategories: string[];
+  policyRevision: number;
+  simulationId?: string | null;
+  simulationBoardId?: string | null;
+  simulationResult?: string | null;
   id: string;
   name: string;
   description: string | null;
@@ -79,7 +89,7 @@ export interface GenerateBatchInput {
   topicBrief?: string;
   targetKeywords?: string[];
   destinationUrl?: string;
-  provider?: 'auto' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini';
+  provider?: 'auto' | 'offline' | 'groq' | 'cerebras' | 'openrouter' | 'openai' | 'gemini';
   concurrency?: number;
   qualityThreshold?: number;
 }

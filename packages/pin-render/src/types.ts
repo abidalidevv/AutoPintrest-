@@ -19,8 +19,18 @@ export interface RenderPinInput {
   domain: string;
   imageUrl?: string;
   imageBuffer?: Buffer;
+  secondaryImageUrls?: string[];
+  secondaryImageBuffers?: Buffer[];
+  beforeAfterEvidence?: boolean;
+  comparisonLabels?: [string, string];
+  steps?: string[];
+  stripCaptions?: string[];
+  cropPosition?: 'attention' | 'entropy' | 'center' | 'top';
   brandName?: string;
   brandColors?: string[];
+  brandAccentColor?: string;
+  brandFontSans?: string;
+  brandFontSerif?: string;
   brandLogoUrl?: string;
   format?: 'png' | 'jpeg' | 'svg';
   quality?: number;

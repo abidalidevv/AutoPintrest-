@@ -38,29 +38,32 @@ export async function stillAuthorized(db: PrismaClient, pin: {
   board: { externalBoardId: string };
   account: { pinterestUserId: string };
   scheduledFor: Date;
-  scheduledJob: { approvalHash: string | null } | null;
+  scheduledJob: { approvalHash: string | null; simulationId?: string | null } | null;
 }, userId: string, lockedBy: string) {
   if (!pin.scheduledJob?.approvalHash ||
       !matchesWebsite(pin.creative.destinationUrl, pin.creative.campaign.website.baseUrl)) return false;
+  const simulationId = pin.scheduledJob.simulationId;
   return !!await db.pin.findFirst({
     where: {
       id: pin.id, status: 'PROCESSING', externalPinId: null,
       accountId: pin.accountId, boardId: pin.boardId, creativeId: pin.creativeId,
       scheduledFor: pin.scheduledFor,
-      account: { isActive: true, userId, pinterestUserId: pin.account.pinterestUserId, token: { isNot: null },
-        lastBoardSyncAt: { not: null }, boardSyncFailedAt: null, accessTier: { not: 'RECONNECT_REQUIRED' },
+      account: { ...(simulationId ? { simulated: true } : {}), isActive: true, userId, pinterestUserId: pin.account.pinterestUserId,
+        token: simulationId ? { is:{OR:[{expiresAt:null},{expiresAt:{gt:new Date()}}]} } : { isNot: null },
+        lastBoardSyncAt: { not: null }, boardSyncFailedAt: null, accessTier: simulationId ? 'TRIAL_SANDBOX' : { not: 'RECONNECT_REQUIRED' },
         OR: [{ simulated: true }, { simulated: false, grantedScopes: { has: 'pins:write' } }] },
-      board: { accountId: pin.accountId, externalBoardId: pin.board.externalBoardId, isSyncActive: true },
+      board: { ...(simulationId ? {privacy:'PUBLIC'} : {}), accountId: pin.accountId, externalBoardId: pin.board.externalBoardId, isSyncActive: true },
       creative: {
         updatedAt: pin.creative.updatedAt, status: { in: ['SCHEDULED', 'APPROVED', 'SELECTED'] },
-        article: pin.creative.articleId ? { websiteId: pin.creative.campaign.websiteId } : null,
-        campaign: { isActive: true, userId, website: { userId, baseUrl: pin.creative.campaign.website.baseUrl }, niche: { userId },
+        article: pin.creative.articleId ? { websiteId: pin.creative.campaign.websiteId, isDeleted:false, removedAt:null, ...(simulationId?{healthStatus:'HEALTHY'}:{}) } : null,
+        campaign: { ...(simulationId ? {simulationId, simulationBoardId:pin.boardId, approvalMode:'FULL_WORKFLOW' as const, autoGenerateOnIngest:true} : {}),
+          isActive: true, userId, website: { userId, isActive:true, baseUrl: pin.creative.campaign.website.baseUrl }, niche: { userId },
           websiteId: pin.creative.campaign.websiteId, nicheId: pin.creative.campaign.nicheId,
           boardMappings: { some: { boardId: pin.boardId,
             websiteId: pin.creative.campaign.websiteId, nicheId: pin.creative.campaign.nicheId } },
         },
       },
-      scheduledJob: { status: 'LOCKED', lockedBy, leaseUntil: { gt: new Date() }, approvalHash: pin.scheduledJob.approvalHash },
+      scheduledJob: { simulationId:simulationId ?? null, status: 'LOCKED', lockedBy, leaseUntil: { gt: new Date() }, approvalHash: pin.scheduledJob.approvalHash },
     },
     select: { id: true },
   });
@@ -78,6 +81,9 @@ export async function completeSimulation(db: PrismaClient, pinId: string, durati
       where: { pinId, status: 'LOCKED', lockedBy, leaseUntil: { gt: new Date() } },
       data: { status: 'COMPLETED', lockedBy: null, lockedAt: null, leaseUntil: null },
     });
+    if (job.simulationId) {
+      await tx.pinCreative.updateMany({ where: { id: pin.creativeId, status: 'SELECTED' }, data: { status: 'NEEDS_REVIEW' } });
+    }
     await tx.jobAttempt.create({ data: {
       jobId: job.id, attemptNo: job.attempts, status: 'SIMULATED', completedAt: new Date(),
     } });

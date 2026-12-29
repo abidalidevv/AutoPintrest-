@@ -1,5 +1,6 @@
-import { IsString, IsOptional, IsUUID, IsEnum } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsString, IsOptional, IsUUID, IsEnum, IsInt, Min, Max, IsArray, ArrayMinSize } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class AnalyticsQueryDto {
   @ApiPropertyOptional({ description: 'Filter by Website UUID' })
@@ -26,6 +27,31 @@ export class AnalyticsQueryDto {
   @IsOptional()
   @IsEnum(['daily', 'weekly', 'monthly'])
   period?: 'daily' | 'weekly' | 'monthly';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
+export class ApprovePresetRecommendationDto {
+  @ApiProperty()
+  @IsUUID(undefined, { message: 'websiteId must be a valid UUID' })
+  websiteId!: string;
+
+  @ApiProperty({ type: [String] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsString({ each: true })
+  recommendedLayouts!: string[];
 }
 
 export class SyncAnalyticsDto {

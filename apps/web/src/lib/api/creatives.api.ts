@@ -70,6 +70,10 @@ export interface PinCreative {
   mediaAssets?: Array<{
     id: string;
     publicUrl: string;
+    hostingState: string;
+    hostingError?: string | null;
+    verifiedAt?: string | null;
+    nextCheckAt?: string | null;
     width: number;
     height: number;
     mimeType: string;
@@ -158,5 +162,32 @@ export const creativesApi = {
       action,
       reason,
     });
+  },
+
+  previewRender: async (payload: {
+    websiteId: string;
+    templateId?: string;
+    headline: string;
+    subtitle?: string;
+    steps?: string[];
+    imageUrl?: string;
+    primaryColor?: string;
+    secondaryColor?: string;
+    surfaceColor?: string;
+    accentColor?: string;
+    brandFontSans?: string;
+    brandFontSerif?: string;
+    brandLogoUrl?: string;
+    cropPosition?: 'attention' | 'entropy' | 'center' | 'top';
+  }): Promise<{
+    width: number;
+    height: number;
+    layout: string;
+    requiresReview: boolean;
+    reason?: string;
+    previewDataUrl: string;
+    mobilePreviewDataUrl: string;
+  }> => {
+    return http.post('/creatives/preview-render', payload);
   },
 };

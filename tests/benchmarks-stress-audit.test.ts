@@ -13,12 +13,17 @@ describe('PinPilot AI: Deep Stress & Bottleneck Audit Benchmark', { timeout: 120
     it('benchmarks memory consumption, throughput, and latency rendering 50 complex photo-composited PNGs', async () => {
       // Create a high-res 800x1200 input photo buffer
       const samplePhotoBuffer = await sharp({
-        create: {
-          width: 800,
-          height: 1200,
-          channels: 3,
-          background: { r: 45, g: 75, b: 120 },
-        },
+        create: { width: 800, height: 1200, channels: 3, background: { r: 45, g: 75, b: 120 } },
+      })
+        .jpeg({ quality: 85 })
+        .toBuffer();
+      const samplePhotoB = await sharp({
+        create: { width: 800, height: 1200, channels: 3, background: { r: 80, g: 120, b: 75 } },
+      })
+        .jpeg({ quality: 85 })
+        .toBuffer();
+      const samplePhotoC = await sharp({
+        create: { width: 800, height: 1200, channels: 3, background: { r: 135, g: 85, b: 60 } },
       })
         .jpeg({ quality: 85 })
         .toBuffer();
@@ -44,6 +49,11 @@ describe('PinPilot AI: Deep Stress & Bottleneck Audit Benchmark', { timeout: 120
             domain: 'artisanbakingguide.com',
             brandName: 'Artisan Baking',
             imageBuffer: samplePhotoBuffer,
+            secondaryImageBuffers:
+              template.id === 'photo-collage' || template.id === 'before-after'
+                ? [samplePhotoB, samplePhotoC]
+                : undefined,
+            beforeAfterEvidence: template.id === 'before-after',
           });
 
           return {

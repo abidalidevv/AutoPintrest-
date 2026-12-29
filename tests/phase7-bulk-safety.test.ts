@@ -33,6 +33,7 @@ describe('Phase 7: Cost Control, Key Pool Exhaustion, Ceilings, Thumbnails & Pre
     origEnv.MAX_BATCH_SIZE = process.env.MAX_BATCH_SIZE;
     origEnv.MAX_CREATIVES_PER_ARTICLE = process.env.MAX_CREATIVES_PER_ARTICLE;
     origEnv.MIN_FREE_DISK_MB = process.env.MIN_FREE_DISK_MB;
+    origEnv.DEFAULT_TEXT_PROVIDER = process.env.DEFAULT_TEXT_PROVIDER;
 
     const suffix = randomUUID().slice(0, 8);
     const user = await prisma.user.create({
@@ -155,7 +156,7 @@ describe('Phase 7: Cost Control, Key Pool Exhaustion, Ceilings, Thumbnails & Pre
     await expect(
       campaigns.generateBatch(
         campaignId,
-        { count: 2, articleId, topicBrief: 'Zero budget' },
+        { count: 2, articleId, topicBrief: 'Zero budget', provider: 'auto' },
         userId,
       ),
     ).rejects.toThrow(/Monthly AI budget/i);

@@ -11,6 +11,15 @@ export interface Website {
   trackingPrefix: string | null;
   ga4PropertyId?: string | null;
   adsenseAccountId?: string | null;
+  brandPrimaryColor?: string | null;
+  brandSecondaryColor?: string | null;
+  brandSurfaceColor?: string | null;
+  brandAccentColor?: string | null;
+  brandFontSans?: string;
+  brandFontSerif?: string;
+  brandLogoUrl?: string | null;
+  preferredLayouts?: string[];
+  cropPosition?: string;
   isActive: boolean;
   userId: string;
   createdAt: string;
@@ -114,5 +123,22 @@ export const websitesApi = {
     results: Array<{ url: string; domain?: string; status: string; reason?: string }>;
   }> => {
     return http.post('/websites/bulk-import', { urls, scrapeFrequencyMinutes });
+  },
+
+  updateBrandKit: async (
+    id: string,
+    data: {
+      primaryColor?: string;
+      secondaryColor?: string;
+      surfaceColor?: string;
+      accentColor?: string;
+      fontSans?: string;
+      fontSerif?: string;
+      logoUrl?: string;
+      preferredLayouts?: string[];
+      cropPosition?: 'attention' | 'entropy' | 'center' | 'top';
+    },
+  ): Promise<Website> => {
+    return http.patch<Website>(`/websites/${id}/brand-kit`, data);
   },
 };

@@ -198,3 +198,51 @@ export class BulkImportWebsitesDto {
   @Max(1440)
   scrapeFrequencyMinutes?: number = 60;
 }
+
+export class UpdateBrandKitDto {
+  @ApiPropertyOptional({ example: '#345553' })
+  @IsOptional()
+  @IsString()
+  primaryColor?: string;
+
+  @ApiPropertyOptional({ example: '#134E4A' })
+  @IsOptional()
+  @IsString()
+  secondaryColor?: string;
+
+  @ApiPropertyOptional({ example: '#FBF5E8' })
+  @IsOptional()
+  @IsString()
+  surfaceColor?: string;
+
+  @ApiPropertyOptional({ example: '#AF5035' })
+  @IsOptional()
+  @IsString()
+  accentColor?: string;
+
+  @ApiPropertyOptional({ example: 'Noto Sans' })
+  @IsOptional()
+  @IsString()
+  fontSans?: string;
+
+  @ApiPropertyOptional({ example: 'Noto Serif' })
+  @IsOptional()
+  @IsString()
+  fontSerif?: string;
+
+  @ApiPropertyOptional({ example: 'https://gardencrafted.online/logo.png' })
+  @IsOptional()
+  @IsString()
+  logoUrl?: string;
+
+  @ApiPropertyOptional({ example: ['editorial-cover', 'arch-frame', 'frosted-panel'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  preferredLayouts?: string[];
+
+  @ApiPropertyOptional({ enum: ['attention', 'entropy', 'center', 'top'] })
+  @IsOptional()
+  @IsEnum(['attention', 'entropy', 'center', 'top'])
+  cropPosition?: 'attention' | 'entropy' | 'center' | 'top';
+}

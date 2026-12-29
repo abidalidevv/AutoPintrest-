@@ -84,7 +84,7 @@ export class WikimediaStockAdapter extends BaseStockAdapter {
 
       const width = info.width || 1000;
       const height = info.height || 1500;
-      if (width < 450 || height < 450) continue;
+      if (width < 600 || height < 600) continue;
 
       // Filter for portrait / near-square vertical preference (height >= width * 0.85)
       if (width > height * 1.15) continue;

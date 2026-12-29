@@ -1,9 +1,10 @@
 import { TextAIProvider } from './interfaces.js';
+import { sanitizeEditorialCopy, normalizeCopySignature } from './quality-gate.js';
 import { OpenAIProvider } from './providers/openai.js';
 import { GeminiProvider } from './providers/gemini.js';
 import { GroqProvider, OpenRouterProvider, CerebrasProvider } from './providers/openai-compat.js';
 
-export type TextProviderChoice = 'auto' | 'openai' | 'gemini' | 'groq' | 'openrouter' | 'cerebras';
+export type TextProviderChoice = 'auto' | 'offline' | 'openai' | 'gemini' | 'groq' | 'openrouter' | 'cerebras';
 
 export type EditorialAngle =
   | 'HOW_TO'
@@ -21,6 +22,7 @@ export interface ConceptGenerationInput {
   brandVoice?: string;
   targetCountry?: string;
   count: number;
+  offlineOffset?: number;
   provider?: TextProviderChoice;
   allowFailover?: boolean;
   apiKey?: string;
@@ -66,10 +68,13 @@ export class BulkTopicIdeator {
   constructor(providerType: TextProviderChoice = 'auto', apiKey?: string) {
     this.preferredChoice = providerType;
     this.explicitApiKey = apiKey;
-    this.textProvider = this.instantiateProvider(providerType === 'auto' ? 'groq' : providerType, apiKey);
+    this.textProvider = this.instantiateProvider(
+      providerType === 'auto' || providerType === 'offline' ? 'groq' : providerType,
+      apiKey,
+    );
   }
 
-  private instantiateProvider(choice: Exclude<TextProviderChoice, 'auto'>, apiKey?: string): TextAIProvider {
+  private instantiateProvider(choice: Exclude<TextProviderChoice, 'auto' | 'offline'>, apiKey?: string): TextAIProvider {
     switch (choice) {
       case 'groq':
         return new GroqProvider(apiKey);
@@ -90,6 +95,9 @@ export class BulkTopicIdeator {
     apiKey?: string,
     allowFailover?: boolean,
   ): Array<{ name: string; provider: TextAIProvider }> {
+    if (requested === 'offline' || (!requested && this.preferredChoice === 'offline')) {
+      return [];
+    }
     const resolvedExplicit = apiKey || this.explicitApiKey;
     if (
       process.env.NODE_ENV === 'test' &&
@@ -100,12 +108,12 @@ export class BulkTopicIdeator {
     }
 
     const primary = requested || this.preferredChoice || (process.env.DEFAULT_TEXT_PROVIDER as TextProviderChoice) || 'auto';
-    const order: Array<Exclude<TextProviderChoice, 'auto'>> = [];
-    const pushIfNew = (p: Exclude<TextProviderChoice, 'auto'>) => {
+    const order: Array<Exclude<TextProviderChoice, 'auto' | 'offline'>> = [];
+    const pushIfNew = (p: Exclude<TextProviderChoice, 'auto' | 'offline'>) => {
       if (!order.includes(p)) order.push(p);
     };
 
-    if (primary !== 'auto') {
+    if (primary !== 'auto' && primary !== 'offline') {
       pushIfNew(primary);
       if (allowFailover === true) {
         for (const candidate of ['groq', 'cerebras', 'openrouter', 'gemini', 'openai'] as const) {
@@ -118,7 +126,7 @@ export class BulkTopicIdeator {
       }
     }
 
-    const envKeys: Record<Exclude<TextProviderChoice, 'auto'>, string> = {
+    const envKeys: Record<Exclude<TextProviderChoice, 'auto' | 'offline'>, string> = {
       groq: process.env.GROQ_API_KEY || '',
       cerebras: process.env.CEREBRAS_API_KEY || '',
       openrouter: process.env.OPENROUTER_API_KEY || '',
@@ -151,7 +159,7 @@ export class BulkTopicIdeator {
 
     // Fast path when no live LLM key is configured: synthesize diverse non-repetitive concepts
     if (providerChain.length === 0) {
-      const fastConcepts = this.generateDeterministicFallback(input, requestedCount, 0);
+      const fastConcepts = this.generateDeterministicFallback(input, requestedCount, input.offlineOffset ?? 0);
       return {
         concepts: fastConcepts,
         totalTokenCostUsd: Number((fastConcepts.length * 0.0001).toFixed(6)),
@@ -225,8 +233,27 @@ export class BulkTopicIdeator {
 
     await Promise.all(activeWorkers);
 
+    // Deduplicate & strip filler across chunks without padding weak duplicates
+    const dedupedConcepts: GeneratedConcept[] = [];
+    const seenSigs = new Set<string>();
+    for (const c of allConcepts) {
+      const cleanedTitle = sanitizeEditorialCopy(c.title);
+      const cleanedOverlay = sanitizeEditorialCopy(c.overlayHeadline || cleanedTitle);
+      const cleanedDesc = sanitizeEditorialCopy(c.description);
+      const sig = normalizeCopySignature(cleanedTitle);
+      if (!sig || seenSigs.has(sig)) continue;
+      seenSigs.add(sig);
+      dedupedConcepts.push({
+        ...c,
+        title: cleanedTitle,
+        overlayHeadline: cleanedOverlay,
+        description: cleanedDesc,
+      });
+      if (dedupedConcepts.length >= requestedCount) break;
+    }
+
     return {
-      concepts: allConcepts.slice(0, requestedCount),
+      concepts: dedupedConcepts,
       totalTokenCostUsd: Number(totalCostUsd.toFixed(6)),
       provider: providerName,
       model: modelName,
@@ -382,9 +409,9 @@ Generate exactly ${params.count} concepts as a JSON array of objects with keys:
     const audienceLabel = (params.targetAudience || 'home growers').trim().split(',')[0].trim();
     const hookTemplates = [
       () => `How to ${rawCore}`,
-      () => `5 ${nounTopic} Mistakes to Avoid`,
+      () => `Key ${nounTopic} Mistakes to Avoid`,
       () => `Quick Checklist: ${nounTopic}`,
-      () => `7 Proven Tips for ${nounTopic}`,
+      () => `Proven Tips for ${nounTopic}`,
       () => `Step-by-Step Guide to ${nounTopic}`,
       () => `Easy ${nounTopic} Ideas for Beginners`,
       () => `Before You Start ${nounTopic}`,
@@ -393,7 +420,7 @@ Generate exactly ${params.count} concepts as a JSON array of objects with keys:
       () => `Essential ${nounTopic} Reference`,
       () => `Simple ${nounTopic} Fixes That Work`,
       () => `Practical ${nounTopic} Routine`,
-      () => `Avoid These 3 ${nounTopic} Pitfalls`,
+      () => `Avoid Common ${nounTopic} Pitfalls`,
       () => `Fast ${nounTopic} Results at Home`,
       () => `Why Most People Struggle With ${nounTopic}`,
       () => `${nounTopic} Setup Made Easy`,

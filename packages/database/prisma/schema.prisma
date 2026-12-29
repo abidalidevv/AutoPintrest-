@@ -167,18 +167,36 @@ model Website {
   ga4PropertyId      String?      @map("ga4_property_id")
   adsenseAccountId   String?      @map("adsense_account_id")
   createdAt          DateTime     @default(now()) @map("created_at")
+  nextSyncAt         DateTime?    @map("next_sync_at")
+  syncLeaseUntil     DateTime?    @map("sync_lease_until")
+  syncLeaseOwner     String?      @map("sync_lease_owner")
+  syncRetryCount     Int          @default(0) @map("sync_retry_count")
+  wpScanId           String? @map("wp_scan_id")
+  sitemapOffset      Int @default(0) @map("sitemap_offset")
+  wpResumePage       Int          @default(1) @map("wp_resume_page")
+  brandPrimaryColor  String?      @map("brand_primary_color")
+  brandSecondaryColor String?     @map("brand_secondary_color")
+  brandSurfaceColor  String?      @map("brand_surface_color")
+  brandAccentColor   String?      @map("brand_accent_color")
+  brandFontSans      String       @default("Noto Sans") @map("brand_font_sans")
+  brandFontSerif     String       @default("Noto Serif") @map("brand_font_serif")
+  brandLogoUrl       String?      @map("brand_logo_url")
+  preferredLayouts   String[]     @default([]) @map("preferred_layouts")
+  cropPosition       String       @default("attention") @map("crop_position")
   updatedAt          DateTime     @updatedAt @map("updated_at")
 
-  user               User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  credentials        WebsiteCredential[]
-  syncLogs           WebsiteSync[]
-  articles           Article[]
-  campaigns          Campaign[]
-  websiteAnalytics   WebsiteAnalyticsDaily[]
-  pageAnalytics      PageAnalyticsDaily[]
-  adSenseReports     AdSenseReport[]
+  user                 User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentials          WebsiteCredential[]
+  syncLogs             WebsiteSync[]
+  articles             Article[]
+  campaigns            Campaign[]
+  websiteAnalytics     WebsiteAnalyticsDaily[]
+  pageAnalytics        PageAnalyticsDaily[]
+  adSenseReports       AdSenseReport[]
+  articleVersionEvents ArticleVersionEvent[]
 
   @@index([userId])
+  @@index([isActive, nextSyncAt, syncLeaseUntil])
   @@map("websites")
 }
 
@@ -231,14 +249,17 @@ model Article {
   healthStatus   String    @default("UNCHECKED") @map("health_status")
   healthDetails  Json?     @map("health_details")
   isDeleted      Boolean   @default(false) @map("is_deleted")
+  wpScanId       String?   @map("wp_scan_id")
+  removedAt      DateTime? @map("removed_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
-  website        Website           @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  website        Website               @relation(fields: [websiteId], references: [id], onDelete: Cascade)
   versions       ArticleVersion[]
   analyses       ArticleAnalysis[]
   creatives      PinCreative[]
   costRecords    CostRecord[]
+  events         ArticleVersionEvent[]
 
   @@unique([websiteId, canonicalUrl])
   @@index([websiteId, contentHash])
@@ -253,7 +274,8 @@ model ArticleVersion {
   content     String   @db.Text
   detectedAt  DateTime @default(now()) @map("detected_at")
 
-  article Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  article Article               @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  events  ArticleVersionEvent[]
 
   @@index([articleId])
   @@map("article_versions")
@@ -307,17 +329,33 @@ model Campaign {
   audienceInstructions String?  @db.Text @map("audience_instructions")
   targetCountry    String       @default("US") @map("target_country")
   utmTemplate      String?      @map("utm_template")
-  isActive         Boolean      @default(true) @map("is_active")
-  createdAt        DateTime     @default(now()) @map("created_at")
-  updatedAt        DateTime     @updatedAt @map("updated_at")
+  isActive             Boolean      @default(true) @map("is_active")
+  simulationId String? @map("simulation_id")
+  simulationBoardId String? @map("simulation_board_id")
+  simulationScope String? @map("simulation_scope")
+  simulationSince DateTime? @map("simulation_since")
+  simulationCheckedAt DateTime? @map("simulation_checked_at")
+  simulationResult String? @map("simulation_result")
+  @@index([simulationCheckedAt, id])
+  backfillCursor       String? @map("backfill_cursor")
+  autoGenerateOnIngest Boolean      @default(false) @map("auto_generate_on_ingest")
+  ingestStartDate      DateTime?    @map("ingest_start_date")
+  eligibleCategories   String[]     @default([]) @map("eligible_categories")
+  backfillMode         String       @default("NEW_ONLY") @map("backfill_mode")
+  ingestTargetCount    Int          @default(3) @map("ingest_target_count")
+  ingestChunkSize      Int          @default(25) @map("ingest_chunk_size")
+  policyRevision       Int          @default(1) @map("policy_revision")
+  createdAt            DateTime     @default(now()) @map("created_at")
+  updatedAt            DateTime     @updatedAt @map("updated_at")
 
-  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  website         Website          @relation(fields: [websiteId], references: [id], onDelete: Cascade)
-  niche           Niche            @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  website         Website               @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  niche           Niche                 @relation(fields: [nicheId], references: [id], onDelete: Cascade)
   boardMappings   BoardMapping[]
   creatives       PinCreative[]
   batches         GenerationBatch[]
   automationRules AutomationRule[]
+  versionEvents   ArticleVersionEvent[]
 
   @@index([userId])
   @@index([websiteId])
@@ -529,8 +567,10 @@ model GenerationBatch {
   status         BatchStatus @default(QUEUED)
   provider       String      @default("openai")
   model          String      @default("gpt-4o-mini")
+  articleId      String?     @map("article_id")
   tokenCostUsd   Float       @default(0.0) @map("token_cost_usd")
   imageCostUsd   Float       @default(0.0) @map("image_cost_usd")
+  reservedCostUsd Float      @default(0.0) @map("reserved_cost_usd")
   errorDetails   String?     @map("error_details")
   createdAt      DateTime    @default(now()) @map("created_at")
   updatedAt      DateTime    @updatedAt @map("updated_at")
@@ -542,10 +582,12 @@ model GenerationBatch {
   @@index([campaignId])
   @@index([userId])
   @@index([status])
+  @@index([articleId, status])
   @@map("generation_batches")
 }
 
 model MediaAsset {
+  rightsForSimulation Boolean @default(false) @map("rights_for_simulation")
   id         String   @id @default(uuid())
   creativeId String   @map("creative_id")
   storageKey String   @map("storage_key")
@@ -556,6 +598,20 @@ model MediaAsset {
   height     Int      @default(1500)
   sha256Hash String   @map("sha256_hash")
   phash      String?
+  hostingState String @default("LOCAL_ONLY") @map("hosting_state")
+  hostedUrl String? @map("hosted_url")
+  verifiedAt DateTime? @map("verified_at")
+  nextCheckAt DateTime? @map("next_check_at")
+  hostingAttempts Int @default(0) @map("hosting_attempts")
+  hostingLease String? @map("hosting_lease")
+  hostingError String? @map("hosting_error")
+  sourceProvider      String?  @map("source_provider")
+  sourceUrl           String?  @map("source_url")
+  photographer        String?
+  licenseName         String?  @map("license_name")
+  attributionRequired Boolean  @default(false) @map("attribution_required")
+  creditText          String?  @map("credit_text")
+  rightsVerified      Boolean  @default(false) @map("rights_verified")
   createdAt  DateTime @default(now()) @map("created_at")
 
   creative PinCreative @relation(fields: [creativeId], references: [id], onDelete: Cascade)
@@ -563,6 +619,7 @@ model MediaAsset {
   @@index([creativeId])
   @@index([sha256Hash])
   @@index([phash])
+  @@index([nextCheckAt, id])
   @@map("media_assets")
 }
 
@@ -622,6 +679,8 @@ model Pin {
 }
 
 model ScheduledJob {
+  simulationId String? @map("simulation_id")
+  @@index([simulationId, status])
   leaseUntil    DateTime? @map("lease_until")
   sendStartedAt DateTime? @map("send_started_at")
   queueCheckAt  DateTime? @map("queue_check_at")
@@ -931,6 +990,7 @@ model ExternalDelivery {
   userId         String      @map("user_id")
   channel        String
   feedId         String?     @map("feed_id")
+  previewHash    String?     @map("preview_hash")
   boardName      String      @map("board_name")
   releaseAt      DateTime    @map("release_at")
   createdAt      DateTime    @default(now()) @map("created_at")
@@ -941,8 +1001,38 @@ model ExternalDelivery {
   imageUrl       String      @map("image_url")
   imageBytes     Int         @map("image_bytes")
   imageSha256    String      @map("image_sha256")
+  heldReason     String?     @map("held_reason")
   @@index([userId, releaseAt])
   @@index([feedId, releaseAt])
   @@index([userId, batchId])
+  @@index([userId, previewHash])
   @@map("external_deliveries")
+}
+
+model ArticleVersionEvent {
+  id                String    @id @default(uuid())
+  userId            String    @map("user_id")
+  websiteId         String    @map("website_id")
+  articleId         String    @map("article_id")
+  articleVersionId  String    @map("article_version_id")
+  campaignId        String    @map("campaign_id")
+  policyRevision    Int       @default(1) @map("policy_revision")
+  chunkIndex        Int       @default(0) @map("chunk_index")
+  eventType         String    @map("event_type")
+  targetCount       Int       @map("target_count")
+  status            String    @default("PENDING")
+  generationBatchId String?   @map("generation_batch_id")
+  queueCheckAt      DateTime? @map("queue_check_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  website        Website        @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  article        Article        @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  articleVersion ArticleVersion @relation(fields: [articleVersionId], references: [id], onDelete: Cascade)
+  campaign       Campaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, websiteId, articleVersionId, campaignId, policyRevision, chunkIndex], map: "article_version_events_user_id_website_id_article_version_id_ca")
+  @@index([status, queueCheckAt])
+  @@index([campaignId, status])
+  @@map("article_version_events")
 }

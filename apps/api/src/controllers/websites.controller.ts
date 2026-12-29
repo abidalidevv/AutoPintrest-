@@ -3,7 +3,7 @@ import { ApiTags, ApiOperation, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swa
 import { WebsitesService } from '../services/websites.service.js';
 import { AuthGuard } from '../guards/auth.guard.js';
 import { CurrentUser, type AuthenticatedUser } from '../common/current-user.decorator.js';
-import { CreateWebsiteDto, UpdateWebsiteDto, ImportArticleUrlDto, ProbeUrlDto, AutoDetectWebsiteDto, BulkImportWebsitesDto } from '../dto/website.dto.js';
+import { CreateWebsiteDto, UpdateWebsiteDto, UpdateBrandKitDto, ImportArticleUrlDto, ProbeUrlDto, AutoDetectWebsiteDto, BulkImportWebsitesDto } from '../dto/website.dto.js';
 
 @ApiTags('Websites')
 @Controller('websites')
@@ -67,6 +67,16 @@ export class WebsitesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.websitesService.update(id, body, user.id);
+  }
+
+  @Patch(':id/brand-kit')
+  @ApiOperation({ summary: 'Update isolated per-site brand kit & layout preset' })
+  async updateBrandKit(
+    @Param('id') id: string,
+    @Body() body: UpdateBrandKitDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.websitesService.updateBrandKit(id, body, user.id);
   }
 
   @Delete(':id')
