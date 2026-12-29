@@ -1,0 +1,14 @@
+# PinPilot AI | Antigravity ka aakhri handover
+
+Copy the instructions below into Antigravity. Never paste passwords, OTPs, pairing tokens or the contents of .env into chat.
+
+---
+
+Please close out my existing PinPilot AI project in C:\Users\Ali\Desktop\pintrest. I may delete the ChatGPT project afterwards. Preserve all files and work locally. No new phases or feature expansion.
+
+1. Record the current HEAD, branch and working tree. The latest baseline seen here is 248c89c, newer than 92c78ef. Check the actual files before relying on past reports. Keep unrelated changes untouched. Do not delete, reset, push, publish or change my settings.
+2. Show me a contact sheet of all 16 actual Pin designs with names, using local images and the real renderer. Mark the families available in Studio and which need multiple photographs or article steps. Keep PinPilot_Roman_Urdu.html and Antigravity_Goodbye_Prompt.md.
+3. Use isolated temporary test data only. Verify the actual FINAL Windows ZIP first launch, restart and clean stop without stopping any existing instance. Check one local article through draft, approval and WP Connector Preview (Dry-Run), with automatic LIVE delivery OFF. Confirm Creatives can find the site from the actual list response, including campaign.website.id, and reads PNGs from default and selected storage. Check an unpaired site and Pause All safely block delivery. If PHP or a disposable offline WordPress install is available, lint the plugin and test pairing, future vs due RSS items and duplicate handling locally with synthetic data. No production calls, real uploads, Pinterest connections, live posting or paid APIs.
+4. Record fresh test totals from one run where possible. Distinguish tests actually run from earlier reports, and list any skipped checks. If blocked, show the exact shortest next step. Do not silently change code or rebuild releases in this closeout.
+5. Save a short FINAL_OWNER_HANDOVER.md in the project root with actual filenames, SHA-256 hashes, version, known limits, what to open first and the first Garden Crafted pilot in Roman Urdu. Confirm backups cover source, Windows, WordPress plugin, offline guide and prompt. Keep a private runtime backup separate. Never include live .env, keys, passwords, personal data, logs or database files in a shareable ZIP. Do not overwrite or delete any existing copy.
+6. End with a short Roman Urdu verdict on local testing and what still needs my own login. Explain the difference between a draft, WordPress acceptance, a due RSS item and a visible Pinterest Pin. No additional roadmap. Thank you and goodbye!

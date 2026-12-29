@@ -78,7 +78,7 @@ pinpilot-ai/
 ├── tests/                      # Automated Vitest Test Suite (358 Tests across 48 Suites)
 ├── start.bat                   # Local development Windows starter
 ├── docker-compose.yml          # PostgreSQL 16 & Redis 7 services
-└── DEVELOPMENT_STATUS.md       # Live Milestone Tracking Document
+└── PROJECT_MEMORY.md           # Complete long-term project memory & AI continuation guide
 ```
 
 ---
