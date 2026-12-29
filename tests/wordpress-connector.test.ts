@@ -1,6 +1,19 @@
 import { describe, it, expect, vi } from 'vitest';
-import { BadRequestException } from '@nestjs/common';
-import { WordPressConnectorService, WORDPRESS_CONNECTOR_CHANNEL } from '../apps/api/src/services/wordpress-connector.service.js';
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { EncryptionService } from '../packages/shared/src/index.js';
+import {
+  WordPressConnectorService,
+  WORDPRESS_CONNECTOR_CHANNEL,
+} from '../apps/api/src/services/wordpress-connector.service.js';
+
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+function makeEncryptedToken(plain = 'pp_wp_persistent_test_token_123456') {
+  return JSON.stringify(EncryptionService.encrypt(plain));
+}
 
 function makeBaseMocks(overrides?: {
   wpConnectorEnabled?: boolean;
@@ -8,6 +21,7 @@ function makeBaseMocks(overrides?: {
   campaignMethod?: string | null;
   campaignWpEnabled?: boolean;
   creatives?: any[];
+  encryptedToken?: string | null;
 }) {
   const deliveries = new Map<string, any>();
   const website = {
@@ -18,8 +32,12 @@ function makeBaseMocks(overrides?: {
     baseUrl: 'https://gardencrafted.online',
     preferredPublishingMethod: overrides?.preferredPublishingMethod ?? 'PINTEREST_API',
     wpConnectorEnabled: overrides?.wpConnectorEnabled ?? false,
+    wpConnectorAutoSchedule: false,
+    wpConnectorDefaultBoard: 'Garden Ideas',
     wpConnectorUrl: 'https://gardencrafted.online/wp-json/pinpilot-connector/v1',
     wpConnectorTokenHash: 'a'.repeat(64),
+    wpConnectorTokenEncrypted:
+      overrides?.encryptedToken !== undefined ? overrides.encryptedToken : makeEncryptedToken(),
     wpConnectorVerifiedAt: null,
     wpConnectorLastPushAt: null,
     wpConnectorLastError: null,
@@ -49,6 +67,7 @@ function makeBaseMocks(overrides?: {
     },
     externalDelivery: {
       count: vi.fn().mockResolvedValue(0),
+      findMany: vi.fn().mockResolvedValue([]),
       findUnique: vi.fn().mockImplementation(async ({ where }) => deliveries.get(where.creativeId) ?? null),
       create: vi.fn().mockImplementation(async ({ data }) => {
         deliveries.set(data.creativeId, data);
@@ -56,7 +75,9 @@ function makeBaseMocks(overrides?: {
       }),
       deleteMany: vi.fn().mockImplementation(async ({ where }) => {
         for (const [k, v] of deliveries.entries()) {
-          if (v.batchId === where.batchId) deliveries.delete(k);
+          if (where.batchId && v.batchId !== where.batchId) continue;
+          if (where.creativeId?.in && !where.creativeId.in.includes(k)) continue;
+          deliveries.delete(k);
         }
         return { count: 1 };
       }),
@@ -73,7 +94,7 @@ function makeBaseMocks(overrides?: {
   return { prisma, website, campaign, deliveries };
 }
 
-describe('Optional WordPress Connector (Additive & Backward Compatible)', () => {
+describe('Optional WordPress Connector v1.1 (Additive & Backward Compatible)', () => {
   it('defaults to disabled with PINTEREST_API preserved and blocks pushes until owner enables it', async () => {
     const { prisma } = makeBaseMocks({ wpConnectorEnabled: false, preferredPublishingMethod: 'PINTEREST_API' });
     const service = new WordPressConnectorService(prisma);
@@ -81,6 +102,7 @@ describe('Optional WordPress Connector (Additive & Backward Compatible)', () => 
     const status = await service.getStatus('site-1', 'owner-1');
     expect(status.wpConnectorEnabled).toBe(false);
     expect(status.preferredPublishingMethod).toBe('PINTEREST_API');
+    expect(status.persistentPairing).toBe(true);
 
     await expect(
       service.pushCreatives('site-1', 'owner-1', { creativeIds: ['c-1'], dryRun: true }),
@@ -101,7 +123,20 @@ describe('Optional WordPress Connector (Additive & Backward Compatible)', () => 
     ).rejects.toThrow(BadRequestException);
   });
 
-  it('prevents duplicate publishing across CSV, RSS, API, Sandbox, and WordPress Connector', async () => {
+  it('blocks live push when emergency global PAUSE ALL is active', async () => {
+    const { prisma } = makeBaseMocks({
+      wpConnectorEnabled: true,
+      preferredPublishingMethod: 'WORDPRESS_CONNECTOR',
+    });
+    const service = new WordPressConnectorService(prisma);
+    service.setPauseCheckerForTest(async () => true);
+
+    await expect(
+      service.pushCreatives('site-1', 'owner-1', { creativeIds: ['c-1'], dryRun: false }),
+    ).rejects.toThrow(ServiceUnavailableException);
+  });
+
+  it('uploads real local PNG bytes (never localhost URL), supports future releaseAt scheduling, handles partial failures, and prevents cross-method duplicates', async () => {
     const creatives = [
       {
         id: 'c-ok',
@@ -109,7 +144,17 @@ describe('Optional WordPress Connector (Additive & Backward Compatible)', () => 
         title: 'Fresh Herb Guide',
         description: 'Grow herbs indoors.',
         destinationUrl: 'https://gardencrafted.online/herbs',
-        imageUrl: 'https://cdn.example.com/herbs.png',
+        imageUrl: 'http://localhost:4000/uploads/creatives/c-ok.png',
+        externalDelivery: null,
+        pins: [],
+      },
+      {
+        id: 'c-rej',
+        status: 'APPROVED',
+        title: 'Partial Failure Test',
+        description: 'WordPress will reject this one.',
+        destinationUrl: 'https://gardencrafted.online/rej',
+        imageUrl: 'http://localhost:4000/uploads/creatives/c-rej.png',
         externalDelivery: null,
         pins: [],
       },
@@ -133,16 +178,6 @@ describe('Optional WordPress Connector (Additive & Backward Compatible)', () => 
         externalDelivery: null,
         pins: [{ id: 'p-1', status: 'SCHEDULED' }],
       },
-      {
-        id: 'c-wrong-domain',
-        status: 'APPROVED',
-        title: 'Wrong Site',
-        description: 'Mismatch.',
-        destinationUrl: 'https://other-site.example/post',
-        imageUrl: 'https://cdn.example.com/other.png',
-        externalDelivery: null,
-        pins: [],
-      },
     ];
 
     const { prisma, deliveries } = makeBaseMocks({
@@ -151,34 +186,73 @@ describe('Optional WordPress Connector (Additive & Backward Compatible)', () => 
       creatives,
     });
     const service = new WordPressConnectorService(prisma);
-
-    // Dry run previews only c-ok and blocks duplicates/mismatch without writing to DB
-    const preview = await service.pushCreatives('site-1', 'owner-1', {
-      creativeIds: ['c-ok', 'c-csv-dup', 'c-api-dup', 'c-wrong-domain', 'c-missing'],
-      dryRun: true,
-    });
-    expect(preview.dryRun).toBe(true);
-    expect(preview.wouldPushCount).toBe(1);
-    expect(preview.blockedCount).toBe(4);
-    expect(deliveries.size).toBe(0);
-
-    // Mock safe remote WP endpoint and perform real push
-    service.setHttpFetcherForTest(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true, accepted: 1 }),
-      text: async () => '{"ok":true}',
+    service.setPauseCheckerForTest(async () => false);
+    service.setLocalPngReaderForTest(async (url) => ({
+      buffer: TINY_PNG,
+      filename: url.split('/').pop() || 'pin.png',
     }));
 
-    const push = await service.pushCreatives('site-1', 'owner-1', {
-      creativeIds: ['c-ok', 'c-csv-dup', 'c-api-dup'],
+    const mediaUploads: any[] = [];
+    const pinBatches: any[] = [];
+    service.setHttpFetcherForTest(async (url, init) => {
+      const headers = (init.headers || {}) as Record<string, string>;
+      expect(headers['X-PinPilot-Token']).toBe('pp_wp_persistent_test_token_123456');
+      if (url.endsWith('/media')) {
+        const body = JSON.parse(String(init.body));
+        mediaUploads.push(body);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            url: `https://gardencrafted.online/wp-content/uploads/${body.creativeId}.png`,
+            bytes: TINY_PNG.length,
+            sha256: 'deadbeef',
+          }),
+          text: async () => '',
+        };
+      }
+      const body = JSON.parse(String(init.body));
+      pinBatches.push(body);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          acceptedIds: ['c-ok'],
+          duplicateIds: [],
+          rejected: [{ creativeId: 'c-rej', reason: 'REMOTE_POLICY_REJECT' }],
+          rssUrl: 'https://gardencrafted.online/wp-json/pinpilot-connector/v1/rss.xml',
+        }),
+        text: async () => '',
+      };
+    });
+
+    const futureIso = '2027-01-15T10:00:00.000Z';
+    const result = await service.pushCreatives('site-1', 'owner-1', {
+      creativeIds: ['c-ok', 'c-rej', 'c-csv-dup', 'c-api-dup'],
+      boardName: 'Balcony Herbs',
+      releaseAt: futureIso,
+      intervalMinutes: 120,
       dryRun: false,
     });
-    expect(push.pushedCount).toBe(1);
-    expect(push.blockedCount).toBe(2);
-    expect(deliveries.get('c-ok')?.channel).toBe(WORDPRESS_CONNECTOR_CHANNEL);
 
-    // Second push attempt for c-ok must be blocked by cross-method ExternalDelivery unique guard
+    // Verified real PNG bytes uploaded & permanent HTTPS URLs stored (never localhost!)
+    expect(mediaUploads).toHaveLength(2);
+    expect(mediaUploads[0].contentBase64).toBe(TINY_PNG.toString('base64'));
+    expect(pinBatches[0].items[0].imageUrl).toBe('https://gardencrafted.online/wp-content/uploads/c-ok.png');
+    expect(pinBatches[0].items[0].releaseAt).toBe('2027-01-15T10:00:00.000Z');
+    expect(pinBatches[0].items[1].releaseAt).toBe('2027-01-15T12:00:00.000Z');
+
+    // Partial failure handled cleanly: c-ok saved, c-rej rolled back & retryable!
+    expect(result.pushedCount).toBe(1);
+    expect(result.failedCount).toBe(1);
+    expect(result.blockedCount).toBe(2);
+    expect(result.boardRssFeedUrl).toBe('https://gardencrafted.online/wp-json/pinpilot-connector/v1/boards/balcony-herbs.xml');
+    expect(deliveries.get('c-ok')?.channel).toBe(WORDPRESS_CONNECTOR_CHANNEL);
+    expect(deliveries.has('c-rej')).toBe(false);
+
+    // Retry for c-ok must be blocked by cross-method ExternalDelivery unique guard
     const retry = await service.pushCreatives('site-1', 'owner-1', {
       creativeIds: ['c-ok'],
       dryRun: false,

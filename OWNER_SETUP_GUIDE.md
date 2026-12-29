@@ -100,7 +100,31 @@ Keep `DRY_RUN_DEFAULT=true` and `PINTEREST_DRY_RUN=true` until **all** items bel
 
 ---
 
-## 7. Security & Policy Reminders
+## 7. Optional WordPress Connector & PC-Off RSS Auto-Publishing
+
+This feature is **optional and disabled by default**. All existing methods (Official Pinterest API, existing RSS, CSV Bulk Export, Sandbox, local/D-drive Pin Storage, Cloudflare R2) keep working without installing the plugin.
+
+1. **Install Plugin:** In WordPress Admin → **Plugins → Add New → Upload Plugin**, upload **`PinPilot_WP_Connector_Plugin.zip`** (v1.1.0) and click **Activate**.
+2. **Pair Once (Encrypted Persistence):**
+   - In PinPilot AI, open **Websites → WP Connector (Optional)** (or **Settings → WordPress Connector**).
+   - Toggle **Enable Connector**, choose your **Preferred Publishing Method** (`WordPress Connector (Optional)`), and click **Generate Token**.
+   - Copy the **one-time pairing token** (PinPilot stores it encrypted with AES-256-GCM so you do **not** have to re-enter it on every delivery).
+   - In WordPress Admin → **Settings → PinPilot Connector**, check **Enable Connector**, paste the pairing token, and click **Save Settings**.
+3. **Verify Real PNG Upload & Connection:**
+   - Click **Test Connection** in PinPilot AI (confirms plugin version & health).
+   - Click **Test Image Upload** (uploads a tiny test PNG to your WordPress Media Library and verifies the permanent public `https://` URL returned).
+4. **Push & Schedule Pins (Works While Your PC Is Off):**
+   - In **Creatives**, select approved Pins and click **WP Connector** to preview (dry-run shows duplicates blocked across CSV, RSS, API, and Sandbox).
+   - When real PNGs are pushed (read from `C:`, `D:`, or any configured Pin Storage drive), WordPress hosts permanent public HTTPS URLs and serves scheduled future `releaseAt` items automatically in:
+     - Website feed: `https://YOURSITE/wp-json/pinpilot-connector/v1/rss.xml`
+     - Per-board feed: `https://YOURSITE/wp-json/pinpilot-connector/v1/boards/<board-slug>.xml`
+5. **Connect to Pinterest Business RSS Auto-Publish:**
+   - Copy the Website or Per-Board RSS URL from the **WP Connector** modal.
+   - In Pinterest Business → **Settings → Bulk Create Pins → Auto-publish from RSS**, paste the feed URL and pick the matching board.
+
+---
+
+## 8. Security & Policy Reminders
 
 - PinPilot does **not** store Pinterest passwords or automate browser logins.
 - Never commit `.env`, `initial-credentials.txt`, `data/pin-storage.json`, backups, or ZIP archives to Git.

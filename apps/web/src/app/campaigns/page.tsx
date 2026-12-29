@@ -15,7 +15,7 @@ import {
 } from '@/hooks';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 import { UrlStatusPill } from '@/components/UrlStatusPill';
-import { ApprovalMode } from '@/lib/api/campaigns.api';
+import { ApprovalMode, campaignsApi } from '@/lib/api/campaigns.api';
 
 export default function CampaignsPage() {
   const { data: campaignsRes, isLoading, error, refetch } = useCampaigns();
@@ -254,6 +254,28 @@ export default function CampaignsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
+                <select
+                  aria-label={`Publishing method for ${camp.name}`}
+                  value={camp.preferredPublishingMethod || ''}
+                  onChange={async (e) => {
+                    const val = e.target.value || null;
+                    await campaignsApi.update(camp.id, {
+                      preferredPublishingMethod: val as any,
+                      wpConnectorEnabled: val === 'WORDPRESS_CONNECTOR',
+                    });
+                    setFeedbackMessage(`Updated publishing method for '${camp.name}' to ${val || 'Inherit from Website'}.`);
+                    setTimeout(() => setFeedbackMessage(null), 3000);
+                    void refetch();
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <option value="">Method: Inherit Site Default</option>
+                  <option value="PINTEREST_API">Official Pinterest API</option>
+                  <option value="EXISTING_RSS">Existing RSS Feed</option>
+                  <option value="CSV_EXPORT">CSV Bulk Export</option>
+                  <option value="SANDBOX_DRY_RUN">Sandbox / Dry Run</option>
+                  <option value="WORDPRESS_CONNECTOR">WordPress Connector (Optional)</option>
+                </select>
                 <IngestPolicy key={camp.policyRevision} campaign={camp} refresh={refetch} />
                 <button
                   onClick={() => {

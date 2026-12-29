@@ -26,8 +26,10 @@ import { websitesApi } from '@/lib/api/websites.api';
 import { publishingApi } from '@/lib/api/publishing.api';
 import { LoadingState, ErrorState, EmptyState } from '@/components/StatusStates';
 import { UrlStatusPill } from '@/components/UrlStatusPill';
+import { WordPressConnectorModal } from '@/components/WordPressConnectorModal';
 
 export default function WebsitesPage() {
+  const [wpConnectorSite, setWpConnectorSite] = useState<{ id: string; name: string } | null>(null);
   const { data: websitesRes, isLoading, error, refetch } = useWebsites();
   const createWebsiteMutation = useCreateWebsite();
   const deleteWebsiteMutation = useDeleteWebsite();
@@ -415,6 +417,16 @@ export default function WebsitesPage() {
                     <strong className="text-slate-800 dark:text-slate-200">
                       {site.trackingPrefix || 'pin'}
                     </strong>
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span>WP Connector (Optional):</span>
+                    <button
+                      type="button"
+                      onClick={() => setWpConnectorSite({ id: site.id, name: site.name })}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400 cursor-pointer"
+                    >
+                      {site.wpConnectorEnabled ? 'Enabled · Manage' : 'Off · Configure'}
+                    </button>
                   </div>
                 </div>
               </div>
@@ -839,6 +851,14 @@ export default function WebsitesPage() {
             )}
           </div>
         </div>
+      )}
+      {wpConnectorSite && (
+        <WordPressConnectorModal
+          websiteId={wpConnectorSite.id}
+          websiteName={wpConnectorSite.name}
+          onClose={() => setWpConnectorSite(null)}
+          onSaved={() => void refetch()}
+        />
       )}
     </div>
   );

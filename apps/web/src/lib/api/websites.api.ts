@@ -146,22 +146,106 @@ export const websitesApi = {
   },
 
   getWordPressConnector: async (id: string) => {
-    return http.get(`/websites/${id}/wordpress-connector`);
+    return http.get<WordPressConnectorStatus>(`/websites/${id}/wordpress-connector`);
   },
 
   configureWordPressConnector: async (
     id: string,
     data: {
-      preferredPublishingMethod?: 'PINTEREST_API' | 'EXISTING_RSS' | 'CSV_EXPORT' | 'SANDBOX_DRY_RUN' | 'WORDPRESS_CONNECTOR';
+      preferredPublishingMethod?: PublishingMethod;
       enabled?: boolean;
+      autoSchedule?: boolean;
+      defaultBoard?: string;
       connectorUrl?: string;
       rotateToken?: boolean;
     },
   ) => {
-    return http.patch(`/websites/${id}/wordpress-connector`, data);
+    return http.patch<{ status: WordPressConnectorStatus; pairingTokenOnce?: string }>(
+      `/websites/${id}/wordpress-connector`,
+      data,
+    );
   },
 
   testWordPressConnector: async (id: string) => {
-    return http.post(`/websites/${id}/wordpress-connector/test`);
+    return http.post<{
+      ok: boolean;
+      status?: number;
+      pluginVersion?: string;
+      itemCount?: number;
+      mediaCount?: number;
+      dueCount?: number;
+      scheduledCount?: number;
+      rssFeedUrl?: string;
+      message?: string;
+    }>(`/websites/${id}/wordpress-connector/test`);
+  },
+
+  testWordPressConnectorUpload: async (id: string) => {
+    return http.post<{
+      ok: boolean;
+      url: string;
+      attachmentId: number;
+      bytes: number;
+      deduplicated: boolean;
+    }>(`/websites/${id}/wordpress-connector/test-upload`);
+  },
+
+  pushWordPressConnector: async (
+    id: string,
+    data: {
+      creativeIds: string[];
+      boardName?: string;
+      campaignId?: string;
+      dryRun?: boolean;
+      releaseAt?: string;
+      intervalMinutes?: number;
+    },
+  ) => {
+    return http.post<{
+      dryRun: boolean;
+      channel: string;
+      rssFeedUrl: string;
+      boardRssFeedUrl: string;
+      pushedCount: number;
+      wouldPushCount?: number;
+      failedCount?: number;
+      blockedCount: number;
+      blocked?: Array<{ creativeId: string; reason: string; existingChannel?: string }>;
+      failed?: Array<{ creativeId: string; reason: string }>;
+    }>(`/websites/${id}/wordpress-connector/push`, data);
   },
 };
+
+export type PublishingMethod =
+  | 'PINTEREST_API'
+  | 'EXISTING_RSS'
+  | 'CSV_EXPORT'
+  | 'SANDBOX_DRY_RUN'
+  | 'WORDPRESS_CONNECTOR';
+
+export interface WordPressConnectorStatus {
+  websiteId: string;
+  websiteName: string;
+  preferredPublishingMethod: PublishingMethod;
+  wpConnectorEnabled: boolean;
+  autoSchedule: boolean;
+  defaultBoard: string;
+  connectorUrl: string;
+  rssFeedUrl: string;
+  boards: Array<{
+    boardName: string;
+    boardSlug: string;
+    dueCount: number;
+    scheduledCount: number;
+    rssUrl: string;
+  }>;
+  hasToken: boolean;
+  persistentPairing: boolean;
+  verifiedAt: string | null;
+  lastPushAt: string | null;
+  lastError: string | null;
+  deliveredViaWordPressConnector: number;
+  scheduledOnWordPress: number;
+  deliveredViaOtherChannels: number;
+  note: string;
+}

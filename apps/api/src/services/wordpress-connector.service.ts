@@ -5,9 +5,14 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { resolvePinReadRoot, resolveUploadsDir } from '@pinpilot/config';
 import { lockOwner, matchesWebsite } from '@pinpilot/database';
 import { validateSafeUrl } from '@pinpilot/integrations';
+import { EncryptionService } from '@pinpilot/shared';
 import { PrismaService } from '../common/prisma.service.js';
+import { getSharedRedis } from '../common/redis.service.js';
 import type {
   ConfigureWordPressConnectorDto,
   PushWordPressConnectorDto,
@@ -17,6 +22,13 @@ import type {
 export const WORDPRESS_CONNECTOR_CHANNEL = 'WORDPRESS_CONNECTOR';
 
 const BLOCKING_PIN_STATUSES = ['SCHEDULED', 'PROCESSING', 'PUBLISHED', 'DRY_RUN_READY'] as const;
+const GLOBAL_PAUSE_REDIS_KEY = 'pinpilot:global_pause';
+
+// Valid minimal 1x1 PNG (68 bytes) for verifying WordPress Media Library write end-to-end
+const TEST_PNG_BUFFER = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
 
 export type ConnectorHttpFetcher = (
   url: string,
@@ -35,14 +47,119 @@ function normalizeConnectorUrl(rawUrl: string): string {
   return parsed.toString().replace(/\/+$/, '');
 }
 
+function slugifyBoard(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'general'
+  );
+}
+
+function isLocalUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    const h = u.hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '0.0.0.0';
+  } catch {
+    return true;
+  }
+}
+
+function encryptPairingToken(plain: string): string {
+  const enc = EncryptionService.encrypt(plain);
+  return JSON.stringify(enc);
+}
+
+function decryptPairingToken(stored: string | null | undefined): string | null {
+  if (!stored) return null;
+  try {
+    const parsed = JSON.parse(stored);
+    return EncryptionService.decrypt(parsed);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves a local PinPilot creative image URL (e.g. /uploads/creatives/abc.png or
+ * http://localhost:4000/uploads/creatives/abc.png) across default uploads/ and any
+ * configured external PinStorage drive (D:\, E:\, etc.) and reads real PNG bytes.
+ */
+async function readLocalCreativePng(imageUrl: string): Promise<{ buffer: Buffer; filename: string } | null> {
+  if (!imageUrl) return null;
+  let relative = '';
+  if (imageUrl.startsWith('/uploads/')) {
+    relative = imageUrl.slice('/uploads/'.length);
+  } else {
+    try {
+      const parsed = new URL(imageUrl);
+      if (parsed.pathname.startsWith('/uploads/')) {
+        relative = parsed.pathname.slice('/uploads/'.length);
+      }
+    } catch {
+      return null;
+    }
+  }
+  if (!relative) return null;
+
+  const cleanRel = relative.replace(/^\/+/, '').replace(/\.\./g, '');
+  const roots = new Set<string>();
+  try {
+    roots.add(resolvePinReadRoot(cleanRel));
+  } catch {
+    // fallback to default uploads dir
+  }
+  try {
+    roots.add(resolveUploadsDir());
+  } catch {
+    // ignore
+  }
+
+  for (const root of roots) {
+    const candidate = path.resolve(root, cleanRel);
+    const rootResolved = path.resolve(root);
+    if (!candidate.startsWith(rootResolved)) continue;
+    try {
+      const buffer = await readFile(candidate);
+      if (buffer.length >= 24 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+        return { buffer, filename: path.basename(candidate) };
+      }
+    } catch {
+      // try next root (e.g. switched drive)
+    }
+  }
+  return null;
+}
+
 @Injectable()
 export class WordPressConnectorService {
   constructor(private readonly prisma: PrismaService) {}
 
   private httpFetcher: ConnectorHttpFetcher = (url, init) => fetch(url, init) as any;
+  private pauseChecker: () => Promise<boolean> = async () => {
+    const redis = await getSharedRedis();
+    if (!redis) return false;
+    try {
+      const val = await redis.get(GLOBAL_PAUSE_REDIS_KEY);
+      return val === 'true' || val === '1';
+    } catch {
+      return false;
+    }
+  };
+  private localPngReader: (imageUrl: string) => Promise<{ buffer: Buffer; filename: string } | null> =
+    readLocalCreativePng;
 
   setHttpFetcherForTest(fetcher: ConnectorHttpFetcher) {
     this.httpFetcher = fetcher;
+  }
+
+  setPauseCheckerForTest(checker: () => Promise<boolean>) {
+    this.pauseChecker = checker;
+  }
+
+  setLocalPngReaderForTest(reader: (imageUrl: string) => Promise<{ buffer: Buffer; filename: string } | null>) {
+    this.localPngReader = reader;
   }
 
   private async getOwnedWebsite(websiteId: string, userId: string) {
@@ -55,32 +172,77 @@ export class WordPressConnectorService {
     return website;
   }
 
+  private resolveAuthToken(website: any, headerToken?: string): string | null {
+    if (headerToken && headerToken.trim()) return headerToken.trim();
+    return decryptPairingToken(website.wpConnectorTokenEncrypted);
+  }
+
+  private async getBoardFeedLinks(websiteId: string, userId: string, base: string) {
+    const grouped = await this.prisma.externalDelivery.findMany({
+      where: { userId, websiteId, channel: WORDPRESS_CONNECTOR_CHANNEL },
+      select: { boardName: true, releaseAt: true },
+    });
+    const now = Date.now();
+    const map = new Map<string, { boardName: string; boardSlug: string; dueCount: number; scheduledCount: number; rssUrl: string }>();
+    for (const row of grouped) {
+      const name = row.boardName || 'General';
+      const slug = slugifyBoard(name);
+      if (!map.has(slug)) {
+        map.set(slug, {
+          boardName: name,
+          boardSlug: slug,
+          dueCount: 0,
+          scheduledCount: 0,
+          rssUrl: `${base}/boards/${slug}.xml`,
+        });
+      }
+      const entry = map.get(slug)!;
+      if (row.releaseAt.getTime() > now) entry.scheduledCount++;
+      else entry.dueCount++;
+    }
+    return [...map.values()];
+  }
+
   async getStatus(websiteId: string, userId: string) {
     const website = await this.getOwnedWebsite(websiteId, userId);
-    const [wpDeliveries, otherDeliveries] = await Promise.all([
+    const [wpDeliveries, otherDeliveries, scheduledDeliveries] = await Promise.all([
       this.prisma.externalDelivery.count({
         where: { userId, websiteId, channel: WORDPRESS_CONNECTOR_CHANNEL },
       }),
       this.prisma.externalDelivery.count({
         where: { userId, websiteId, channel: { not: WORDPRESS_CONNECTOR_CHANNEL } },
       }),
+      this.prisma.externalDelivery.count({
+        where: {
+          userId,
+          websiteId,
+          channel: WORDPRESS_CONNECTOR_CHANNEL,
+          releaseAt: { gt: new Date() },
+        },
+      }),
     ]);
 
     const defaultBase = `${website.baseUrl.replace(/\/+$/, '')}/wp-json/pinpilot-connector/v1`;
-    const connectorUrl = website.wpConnectorUrl || defaultBase;
+    const connectorUrl = (website.wpConnectorUrl || defaultBase).replace(/\/+$/, '');
+    const boards = await this.getBoardFeedLinks(website.id, userId, connectorUrl);
 
     return {
       websiteId: website.id,
       websiteName: website.name,
       preferredPublishingMethod: (website.preferredPublishingMethod || 'PINTEREST_API') as PublishingMethod,
       wpConnectorEnabled: Boolean(website.wpConnectorEnabled),
+      autoSchedule: Boolean(website.wpConnectorAutoSchedule),
+      defaultBoard: website.wpConnectorDefaultBoard || `${website.name} Pins`,
       connectorUrl,
-      rssFeedUrl: `${connectorUrl.replace(/\/+$/, '')}/rss.xml`,
+      rssFeedUrl: `${connectorUrl}/rss.xml`,
+      boards,
       hasToken: Boolean(website.wpConnectorTokenHash),
+      persistentPairing: Boolean(website.wpConnectorTokenEncrypted),
       verifiedAt: website.wpConnectorVerifiedAt,
       lastPushAt: website.wpConnectorLastPushAt,
       lastError: website.wpConnectorLastError,
       deliveredViaWordPressConnector: wpDeliveries,
+      scheduledOnWordPress: scheduledDeliveries,
       deliveredViaOtherChannels: otherDeliveries,
       note: 'Optional integration. Disabled by default. Existing Pinterest API, RSS, CSV, and Sandbox workflows keep working without installing the WordPress plugin.',
     };
@@ -99,9 +261,11 @@ export class WordPressConnectorService {
 
     let generatedToken: string | null = null;
     let nextTokenHash = website.wpConnectorTokenHash;
+    let nextTokenEncrypted = website.wpConnectorTokenEncrypted;
     if (dto.rotateToken || (dto.enabled === true && !website.wpConnectorTokenHash)) {
       generatedToken = `pp_wp_${randomBytes(24).toString('hex')}`;
       nextTokenHash = hashToken(generatedToken);
+      nextTokenEncrypted = encryptPairingToken(generatedToken);
     }
 
     const updated = await this.prisma.website.update({
@@ -111,8 +275,16 @@ export class WordPressConnectorService {
           ? { preferredPublishingMethod: dto.preferredPublishingMethod }
           : {}),
         ...(dto.enabled !== undefined ? { wpConnectorEnabled: dto.enabled } : {}),
+        ...(dto.autoSchedule !== undefined ? { wpConnectorAutoSchedule: dto.autoSchedule } : {}),
+        ...(dto.defaultBoard !== undefined ? { wpConnectorDefaultBoard: dto.defaultBoard.trim() || null } : {}),
         ...(dto.connectorUrl !== undefined ? { wpConnectorUrl: nextConnectorUrl } : {}),
-        ...(generatedToken ? { wpConnectorTokenHash: nextTokenHash, wpConnectorVerifiedAt: null } : {}),
+        ...(generatedToken
+          ? {
+              wpConnectorTokenHash: nextTokenHash,
+              wpConnectorTokenEncrypted: nextTokenEncrypted,
+              wpConnectorVerifiedAt: null,
+            }
+          : {}),
         wpConnectorLastError: null,
       },
     });
@@ -126,6 +298,7 @@ export class WordPressConnectorService {
         diffJson: {
           preferredPublishingMethod: updated.preferredPublishingMethod,
           wpConnectorEnabled: updated.wpConnectorEnabled,
+          wpConnectorAutoSchedule: updated.wpConnectorAutoSchedule,
           connectorUrl: updated.wpConnectorUrl,
           tokenRotated: Boolean(generatedToken),
         },
@@ -138,7 +311,7 @@ export class WordPressConnectorService {
     };
   }
 
-  async testConnection(websiteId: string, userId: string, plainToken?: string) {
+  async testConnection(websiteId: string, userId: string, headerToken?: string) {
     const website = await this.getOwnedWebsite(websiteId, userId);
     if (!website.wpConnectorEnabled) {
       throw new BadRequestException(
@@ -150,18 +323,19 @@ export class WordPressConnectorService {
     );
     await validateSafeUrl(base);
 
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      'User-Agent': 'PinPilotAI-WordPressConnector/1.0',
-    };
-    if (plainToken) {
-      headers['X-PinPilot-Token'] = plainToken;
+    const token = this.resolveAuthToken(website, headerToken);
+    if (!token) {
+      throw new BadRequestException('No pairing token stored. Generate a pairing token first.');
     }
 
     try {
       const res = await this.httpFetcher(`${base}/health`, {
         method: 'GET',
-        headers,
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'PinPilotAI-WordPressConnector/1.1',
+          'X-PinPilot-Token': token,
+        },
         signal: AbortSignal.timeout(8000),
       });
       if (!res.ok) {
@@ -172,6 +346,7 @@ export class WordPressConnectorService {
         });
         return { ok: false, status: res.status, message, rssFeedUrl: `${base}/rss.xml` };
       }
+      const data = await res.json().catch(() => ({}));
       const verifiedAt = new Date();
       await this.prisma.website.update({
         where: { id: website.id },
@@ -181,7 +356,13 @@ export class WordPressConnectorService {
         ok: true,
         status: res.status,
         verifiedAt,
-        rssFeedUrl: `${base}/rss.xml`,
+        pluginVersion: data.version || 'unknown',
+        itemCount: data.itemCount ?? 0,
+        mediaCount: data.mediaCount ?? 0,
+        dueCount: data.dueCount ?? 0,
+        scheduledCount: data.scheduledCount ?? 0,
+        rssFeedUrl: data.rssUrl || `${base}/rss.xml`,
+        boards: data.boards || [],
       };
     } catch (err: any) {
       const message = err?.message || 'Unable to reach WordPress Connector endpoint';
@@ -193,23 +374,139 @@ export class WordPressConnectorService {
     }
   }
 
+  async testImageUpload(websiteId: string, userId: string, headerToken?: string) {
+    const website = await this.getOwnedWebsite(websiteId, userId);
+    if (!website.wpConnectorEnabled) {
+      throw new BadRequestException('Enable WordPress Connector before testing image upload.');
+    }
+    const base = normalizeConnectorUrl(
+      website.wpConnectorUrl || `${website.baseUrl.replace(/\/+$/, '')}/wp-json/pinpilot-connector/v1`,
+    );
+    await validateSafeUrl(base);
+
+    const token = this.resolveAuthToken(website, headerToken);
+    if (!token) {
+      throw new BadRequestException('No pairing token stored. Generate a pairing token first.');
+    }
+
+    const res = await this.httpFetcher(`${base}/media`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': 'PinPilotAI-WordPressConnector/1.1',
+        'X-PinPilot-Token': token,
+      },
+      body: JSON.stringify({
+        creativeId: `pinpilot-healthcheck-${website.id.slice(0, 8)}`,
+        filename: 'pinpilot-connector-check.png',
+        title: 'PinPilot Connector Media Upload Check',
+        contentBase64: TEST_PNG_BUFFER.toString('base64'),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      const msg = `Media upload test failed (HTTP ${res.status}): ${text.slice(0, 200)}`;
+      await this.prisma.website.update({
+        where: { id: website.id },
+        data: { wpConnectorLastError: msg },
+      });
+      throw new ServiceUnavailableException(msg);
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (!data?.url || typeof data.url !== 'string' || !data.url.startsWith('https://')) {
+      throw new ServiceUnavailableException('WordPress did not return a permanent HTTPS media URL.');
+    }
+
+    return {
+      ok: true,
+      url: data.url,
+      attachmentId: data.attachmentId ?? 0,
+      bytes: data.bytes ?? TEST_PNG_BUFFER.length,
+      deduplicated: Boolean(data.deduplicated),
+    };
+  }
+
+  /**
+   * Uploads real PNG bytes from local / D-drive / external PinStorage to WordPress Media Library
+   * so Pinterest receives a permanent public HTTPS URL even while the user's PC is switched off.
+   */
+  private async uploadCreativeMediaToWordPress(
+    base: string,
+    token: string,
+    creativeId: string,
+    title: string,
+    imageUrl: string,
+  ): Promise<{ url: string; bytes: number; sha256: string }> {
+    const local = await this.localPngReader(imageUrl);
+    if (!local) {
+      // Only allow forwarding if it is ALREADY a public HTTPS URL (never localhost!)
+      if (imageUrl.startsWith('https://') && !isLocalUrl(imageUrl)) {
+        return {
+          url: imageUrl,
+          bytes: 0,
+          sha256: createHash('sha256').update(`${creativeId}|${imageUrl}`).digest('hex'),
+        };
+      }
+      throw new Error(`LOCAL_PNG_NOT_FOUND: Cannot locate PNG bytes for ${imageUrl} on configured storage drives.`);
+    }
+
+    const res = await this.httpFetcher(`${base}/media`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': 'PinPilotAI-WordPressConnector/1.1',
+        'X-PinPilot-Token': token,
+      },
+      body: JSON.stringify({
+        creativeId,
+        filename: local.filename.endsWith('.png') ? local.filename : `${creativeId}.png`,
+        title,
+        contentBase64: local.buffer.toString('base64'),
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`WP_MEDIA_HTTP_${res.status}: ${text.slice(0, 180)}`);
+    }
+
+    const data = await res.json().catch(() => ({}));
+    if (!data?.url || typeof data.url !== 'string' || !data.url.startsWith('https://') || isLocalUrl(data.url)) {
+      throw new Error('WP_MEDIA_INVALID_URL: WordPress did not return a permanent public HTTPS URL.');
+    }
+
+    return {
+      url: data.url,
+      bytes: Number(data.bytes || local.buffer.length),
+      sha256: String(data.sha256 || createHash('sha256').update(local.buffer).digest('hex')),
+    };
+  }
+
   /**
    * Pushes explicitly selected creatives to the optional WordPress Connector plugin.
-   * Strictly enforces cross-method duplicate prevention against:
-   *  - ExternalDelivery (CSV Export, Existing RSS, or prior WordPress Connector push)
-   *  - Active Pin rows (Official Pinterest API or Sandbox Dry-Run)
+   * - Respects Redis emergency PAUSE ALL.
+   * - Uploads actual PNG binaries from local / D-drive PinStorage to WordPress Media Library.
+   * - Supports future UTC releaseAt scheduling (so WordPress serves RSS while PC is off).
+   * - Verifies actual WordPress acceptance response and handles partial failures cleanly.
+   * - Strictly prevents duplicate publishing across API / existing RSS / CSV / Sandbox / WP Connector.
    */
   async pushCreatives(
     websiteId: string,
     userId: string,
     dto: PushWordPressConnectorDto,
-    plainToken?: string,
+    headerToken?: string,
   ) {
     const website = await this.getOwnedWebsite(websiteId, userId);
 
     if (!website.wpConnectorEnabled) {
       throw new BadRequestException(
-        'WordPress Connector is disabled by default for this website. Enable it in Websites → WordPress Connector before pushing.',
+        'WordPress Connector is disabled by default for this website. Enable it in Websites → WP Connector before pushing.',
       );
     }
 
@@ -228,20 +525,39 @@ export class WordPressConnectorService {
       }
     }
 
+    const isDryRun = dto.dryRun !== false;
+    if (!isDryRun && (await this.pauseChecker())) {
+      throw new ServiceUnavailableException(
+        'GLOBAL_PAUSE_ACTIVE: Emergency Pause All is enabled. Resume publishing before sending to WordPress Connector.',
+      );
+    }
+
     const uniqueIds = [...new Set((dto.creativeIds || []).filter(Boolean))];
     if (uniqueIds.length === 0) {
       throw new BadRequestException('Select at least one creative ID to push.');
     }
 
-    const isDryRun = dto.dryRun !== false;
     const base = normalizeConnectorUrl(
       website.wpConnectorUrl || `${website.baseUrl.replace(/\/+$/, '')}/wp-json/pinpilot-connector/v1`,
     );
     const rssFeedUrl = `${base}/rss.xml`;
+    const boardName = dto.boardName?.trim() || website.wpConnectorDefaultBoard || `${website.name} Pins`;
+    const boardSlug = slugifyBoard(boardName);
 
+    let token: string | null = null;
     if (!isDryRun) {
       await validateSafeUrl(base);
+      token = this.resolveAuthToken(website, headerToken);
+      if (!token) {
+        throw new BadRequestException('No pairing token stored. Generate a pairing token first.');
+      }
     }
+
+    const baseReleaseMs = dto.releaseAt ? Date.parse(dto.releaseAt) : Date.now();
+    if (dto.releaseAt && Number.isNaN(baseReleaseMs)) {
+      throw new BadRequestException('releaseAt must be a valid ISO-8601 date string.');
+    }
+    const intervalMs = Math.max(0, Number(dto.intervalMinutes ?? 0)) * 60_000;
 
     const candidates = await this.prisma.pinCreative.findMany({
       where: {
@@ -259,7 +575,16 @@ export class WordPressConnectorService {
     });
 
     const foundById = new Map(candidates.map((c) => [c.id, c]));
-    const accepted: Array<{ creativeId: string; title: string; destinationUrl: string; imageUrl: string; boardName: string }> = [];
+    const accepted: Array<{
+      creativeId: string;
+      title: string;
+      description: string;
+      destinationUrl: string;
+      sourceImageUrl: string;
+      boardName: string;
+      boardSlug: string;
+      releaseAt: Date;
+    }> = [];
     const blocked: Array<{ creativeId: string; reason: string; existingChannel?: string }> = [];
 
     for (const creativeId of uniqueIds) {
@@ -293,12 +618,16 @@ export class WordPressConnectorService {
         continue;
       }
 
+      const releaseAt = new Date(baseReleaseMs + accepted.length * intervalMs);
       accepted.push({
         creativeId: creative.id,
         title: creative.title,
+        description: creative.description,
         destinationUrl: creative.destinationUrl,
-        imageUrl: creative.imageUrl,
-        boardName: dto.boardName?.trim() || `${website.name} Pins`,
+        sourceImageUrl: creative.imageUrl,
+        boardName,
+        boardSlug,
+        releaseAt,
       });
     }
 
@@ -308,10 +637,17 @@ export class WordPressConnectorService {
         channel: WORDPRESS_CONNECTOR_CHANNEL,
         connectorUrl: base,
         rssFeedUrl,
+        boardRssFeedUrl: `${base}/boards/${boardSlug}.xml`,
         pushedCount: 0,
         wouldPushCount: accepted.length,
         blockedCount: blocked.length,
-        wouldPush: accepted,
+        wouldPush: accepted.map((a) => ({
+          creativeId: a.creativeId,
+          title: a.title,
+          destinationUrl: a.destinationUrl,
+          boardName: a.boardName,
+          releaseAt: a.releaseAt.toISOString(),
+        })),
         blocked,
       };
     }
@@ -322,21 +658,83 @@ export class WordPressConnectorService {
         channel: WORDPRESS_CONNECTOR_CHANNEL,
         connectorUrl: base,
         rssFeedUrl,
+        boardRssFeedUrl: `${base}/boards/${boardSlug}.xml`,
         pushedCount: 0,
+        failedCount: 0,
         blockedCount: blocked.length,
         pushed: [],
+        failed: [],
         blocked,
       };
     }
 
-    // Re-check inside owner-locked PostgreSQL transaction and reserve ExternalDelivery records
     const batchId = randomUUID();
-    const now = new Date();
+    const uploadedItems: Array<{
+      creativeId: string;
+      title: string;
+      description: string;
+      destinationUrl: string;
+      imageUrl: string;
+      sourceImageUrl: string;
+      imageBytes: number;
+      imageSha256: string;
+      boardName: string;
+      boardSlug: string;
+      releaseAt: Date;
+    }> = [];
+    const failed: Array<{ creativeId: string; reason: string }> = [];
 
+    // 1. Upload real PNG binaries to WordPress Media Library per item (handles partial failures cleanly)
+    for (const item of accepted) {
+      try {
+        const media = await this.uploadCreativeMediaToWordPress(
+          base,
+          token!,
+          item.creativeId,
+          item.title,
+          item.sourceImageUrl,
+        );
+        uploadedItems.push({
+          ...item,
+          imageUrl: media.url,
+          imageBytes: media.bytes,
+          imageSha256: media.sha256,
+        });
+      } catch (err: any) {
+        failed.push({
+          creativeId: item.creativeId,
+          reason: err?.message || 'MEDIA_UPLOAD_FAILED',
+        });
+      }
+    }
+
+    if (uploadedItems.length === 0) {
+      const msg = failed[0]?.reason || 'All media uploads failed';
+      await this.prisma.website.update({
+        where: { id: website.id },
+        data: { wpConnectorLastError: msg },
+      });
+      return {
+        dryRun: false,
+        channel: WORDPRESS_CONNECTOR_CHANNEL,
+        batchId,
+        connectorUrl: base,
+        rssFeedUrl,
+        boardRssFeedUrl: `${base}/boards/${boardSlug}.xml`,
+        pushedCount: 0,
+        failedCount: failed.length,
+        blockedCount: blocked.length,
+        pushed: [],
+        failed,
+        blocked,
+      };
+    }
+
+    // 2. Reserve ExternalDelivery rows inside owner-locked PostgreSQL transaction
     const reserved = await this.prisma.$transaction(async (tx) => {
       await lockOwner(tx, userId);
-      const created: typeof accepted = [];
-      for (const item of accepted) {
+      const created: typeof uploadedItems = [];
+      for (const item of uploadedItems) {
         const existingDelivery = await tx.externalDelivery.findUnique({
           where: { creativeId: item.creativeId },
         });
@@ -361,11 +759,6 @@ export class WordPressConnectorService {
           continue;
         }
 
-        const creative = foundById.get(item.creativeId)!;
-        const sha = createHash('sha256')
-          .update(`${item.creativeId}|${item.destinationUrl}|${item.imageUrl}`)
-          .digest('hex');
-
         await tx.externalDelivery.create({
           data: {
             batchId,
@@ -374,14 +767,14 @@ export class WordPressConnectorService {
             userId,
             channel: WORDPRESS_CONNECTOR_CHANNEL,
             boardName: item.boardName,
-            releaseAt: now,
-            title: creative.title,
-            description: creative.description,
-            destinationUrl: creative.destinationUrl,
-            sourceImage: creative.imageUrl,
-            imageUrl: creative.imageUrl,
-            imageBytes: 0,
-            imageSha256: sha,
+            releaseAt: item.releaseAt,
+            title: item.title,
+            description: item.description,
+            destinationUrl: item.destinationUrl,
+            sourceImage: item.sourceImageUrl,
+            imageUrl: item.imageUrl,
+            imageBytes: item.imageBytes,
+            imageSha256: item.imageSha256,
           },
         });
         created.push(item);
@@ -393,38 +786,48 @@ export class WordPressConnectorService {
       return {
         dryRun: false,
         channel: WORDPRESS_CONNECTOR_CHANNEL,
+        batchId,
         connectorUrl: base,
         rssFeedUrl,
+        boardRssFeedUrl: `${base}/boards/${boardSlug}.xml`,
         pushedCount: 0,
+        failedCount: failed.length,
         blockedCount: blocked.length,
         pushed: [],
+        failed,
         blocked,
       };
     }
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'User-Agent': 'PinPilotAI-WordPressConnector/1.0',
-    };
-    if (plainToken) {
-      headers['X-PinPilot-Token'] = plainToken;
-    }
-
+    // 3. Register scheduled Pin entries in WordPress & verify actual acceptance response
     try {
       const res = await this.httpFetcher(`${base}/pins`, {
         method: 'POST',
-        headers,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'PinPilotAI-WordPressConnector/1.1',
+          'X-PinPilot-Token': token!,
+        },
         body: JSON.stringify({
           batchId,
           websiteDomain: website.domain,
-          items: reserved,
+          items: reserved.map((r) => ({
+            creativeId: r.creativeId,
+            title: r.title,
+            description: r.description,
+            destinationUrl: r.destinationUrl,
+            imageUrl: r.imageUrl,
+            boardName: r.boardName,
+            boardSlug: r.boardSlug,
+            releaseAt: r.releaseAt.toISOString(),
+          })),
         }),
-        signal: AbortSignal.timeout(12000),
+        signal: AbortSignal.timeout(15000),
       });
+
       if (!res.ok) {
         const body = await res.text().catch(() => '');
-        // Roll back reservations so owner can retry safely after fixing WP endpoint
         await this.prisma.externalDelivery.deleteMany({
           where: { userId, batchId, channel: WORDPRESS_CONNECTOR_CHANNEL },
         });
@@ -436,9 +839,39 @@ export class WordPressConnectorService {
         throw new ServiceUnavailableException(msg);
       }
 
+      const ack = await res.json().catch(() => ({}));
+      const acceptedIds: string[] = Array.isArray(ack?.acceptedIds)
+        ? ack.acceptedIds
+        : reserved.map((r) => r.creativeId);
+      const duplicateIds: string[] = Array.isArray(ack?.duplicateIds) ? ack.duplicateIds : [];
+      const confirmedSet = new Set([...acceptedIds, ...duplicateIds]);
+
+      // Remove reservations for any item WordPress explicitly rejected so it stays retryable
+      const unconfirmedIds = reserved
+        .map((r) => r.creativeId)
+        .filter((id) => !confirmedSet.has(id));
+      if (unconfirmedIds.length > 0) {
+        await this.prisma.externalDelivery.deleteMany({
+          where: {
+            userId,
+            batchId,
+            channel: WORDPRESS_CONNECTOR_CHANNEL,
+            creativeId: { in: unconfirmedIds },
+          },
+        });
+        for (const uid of unconfirmedIds) {
+          const rej = Array.isArray(ack?.rejected) ? ack.rejected.find((x: any) => x.creativeId === uid) : null;
+          failed.push({ creativeId: uid, reason: rej?.reason || 'NOT_ACCEPTED_BY_WORDPRESS' });
+        }
+      }
+
+      const confirmedItems = reserved.filter((r) => confirmedSet.has(r.creativeId));
       await this.prisma.website.update({
         where: { id: website.id },
-        data: { wpConnectorLastPushAt: now, wpConnectorLastError: null },
+        data: {
+          wpConnectorLastPushAt: new Date(),
+          wpConnectorLastError: failed.length > 0 ? `${failed.length} item(s) failed; retryable.` : null,
+        },
       });
 
       return {
@@ -446,10 +879,18 @@ export class WordPressConnectorService {
         channel: WORDPRESS_CONNECTOR_CHANNEL,
         batchId,
         connectorUrl: base,
-        rssFeedUrl,
-        pushedCount: reserved.length,
+        rssFeedUrl: ack?.rssUrl || rssFeedUrl,
+        boardRssFeedUrl: `${base}/boards/${boardSlug}.xml`,
+        pushedCount: confirmedItems.length,
+        failedCount: failed.length,
         blockedCount: blocked.length,
-        pushed: reserved,
+        pushed: confirmedItems.map((c) => ({
+          creativeId: c.creativeId,
+          imageUrl: c.imageUrl,
+          boardName: c.boardName,
+          releaseAt: c.releaseAt.toISOString(),
+        })),
+        failed,
         blocked,
       };
     } catch (err: any) {

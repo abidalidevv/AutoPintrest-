@@ -142,6 +142,17 @@ export class WebsitesController {
     return this.wpConnectorService.testConnection(id, user.id, token);
   }
 
+  @Post(':id/wordpress-connector/test-upload')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Upload a tiny valid PNG to WordPress Media Library to verify permanent HTTPS hosting' })
+  async testWordPressConnectorUpload(
+    @Param('id') id: string,
+    @Headers('x-pinpilot-token') token: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.wpConnectorService.testImageUpload(id, user.id, token);
+  }
+
   @Post(':id/wordpress-connector/push')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Push approved creatives to optional WordPress Connector with cross-method dedup (dry-run by default)' })

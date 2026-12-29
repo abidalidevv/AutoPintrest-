@@ -277,6 +277,16 @@ export class ConfigureWordPressConnectorDto {
   @IsOptional()
   @IsBoolean()
   rotateToken?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  autoSchedule?: boolean;
+
+  @ApiPropertyOptional({ example: 'Garden Ideas' })
+  @IsOptional()
+  @IsString()
+  defaultBoard?: string;
 }
 
 export class PushWordPressConnectorDto {
@@ -300,4 +310,17 @@ export class PushWordPressConnectorDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean = true;
+
+  @ApiPropertyOptional({ example: '2026-12-30T12:00:00Z' })
+  @IsOptional()
+  @IsString()
+  releaseAt?: string;
+
+  @ApiPropertyOptional({ example: 120, description: 'Minutes between scheduled items in a batch' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(10080)
+  intervalMinutes?: number;
 }

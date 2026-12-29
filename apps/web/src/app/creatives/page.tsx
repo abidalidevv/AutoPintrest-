@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { publishingApi } from '@/lib/api/publishing.api';
+import { websitesApi } from '@/lib/api/websites.api';
 import Link from 'next/link';
 import {
   Images,
@@ -588,6 +589,31 @@ export default function CreativesPage() {
               >
                 <Download className="h-3.5 w-3.5" />
                 Export CSV / RSS ({selectedIds.length})
+              </button>
+              <button
+                onClick={async () => {
+                  const first = creatives.find((c: any) => c.id === selectedIds[0]) as any;
+                  const siteId = first?.campaign?.websiteId || first?.websiteId;
+                  if (!siteId) {
+                    window.alert('Select creatives linked to a website to test WordPress Connector push.');
+                    return;
+                  }
+                  try {
+                    const res = await websitesApi.pushWordPressConnector(siteId, {
+                      creativeIds: selectedIds,
+                      campaignId: first?.campaignId,
+                      dryRun: true,
+                    });
+                    window.alert(
+                      `WordPress Connector Dry-Run Preview:\nWould Push: ${res.wouldPushCount ?? 0}\nBlocked (Duplicates/Mismatch): ${res.blockedCount ?? 0}\nRSS Feed: ${res.rssFeedUrl}`,
+                    );
+                  } catch (e: any) {
+                    window.alert(e?.message || 'WordPress Connector is disabled or not configured for this site.');
+                  }
+                }}
+                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition shadow-sm flex items-center gap-1 cursor-pointer"
+              >
+                WP Connector ({selectedIds.length})
               </button>
               <button
                 onClick={() => handleBulkAction('REGENERATE')}

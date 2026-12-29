@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { useSettings, useUpdateSettings, useTestStockProvider, useEngineTelemetry } from '@/hooks';
 import { settingsApi } from '@/lib/api/settings.api';
-import { PinStoragePanel } from './PinStoragePanel';
+import { WordPressConnectorPanel } from './WordPressConnectorPanel';
 
 export default function SettingsPage() {
   const { data: serverSettings, isLoading: isLoadingSettings, refetch: refetchSettings } = useSettings();
@@ -235,11 +235,10 @@ export default function SettingsPage() {
       {/* Toast Feedback */}
       {feedbackMessage && (
         <div
-          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 p-4 rounded-xl shadow-lg border text-xs font-medium animate-in fade-in slide-in-from-bottom-2 ${
-            feedbackType === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950/80 dark:border-emerald-800 dark:text-emerald-200'
-              : 'bg-red-50 border-red-200 text-red-900 dark:bg-red-950/80 dark:border-red-800 dark:text-red-200'
-          }`}
+          className={`fixed bottom-6 right-6 z-50 flex items-center gap-2 p-4 rounded-xl shadow-lg border text-xs font-medium animate-in fade-in slide-in-from-bottom-2 ${feedbackType === 'success'
+            ? 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950/80 dark:border-emerald-800 dark:text-emerald-200'
+            : 'bg-red-50 border-red-200 text-red-900 dark:bg-red-950/80 dark:border-red-800 dark:text-red-200'
+            }`}
         >
           {feedbackType === 'success' ? (
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -278,7 +277,7 @@ export default function SettingsPage() {
         </button>
       </div>
 
-      <PinStoragePanel />
+      <WordPressConnectorPanel />
 
       {/* TELEMETRY & ENGINE PERFORMANCE DASHBOARD */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">
@@ -470,11 +469,10 @@ export default function SettingsPage() {
                 Pexels API
               </span>
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                  providersMap.pexels?.configured
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                }`}
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${providersMap.pexels?.configured
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                  }`}
               >
                 {providersMap.pexels?.configured ? 'Configured' : 'Not Configured'}
               </span>
@@ -516,11 +514,10 @@ export default function SettingsPage() {
                 Unsplash API
               </span>
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                  providersMap.unsplash?.configured
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                }`}
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${providersMap.unsplash?.configured
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                  }`}
               >
                 {providersMap.unsplash?.configured ? 'Configured' : 'Not Configured'}
               </span>
@@ -562,11 +559,10 @@ export default function SettingsPage() {
                 Pixabay API
               </span>
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                  providersMap.pixabay?.configured
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                }`}
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${providersMap.pixabay?.configured
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                  }`}
               >
                 {providersMap.pixabay?.configured ? 'Configured' : 'Not Configured'}
               </span>
@@ -630,11 +626,10 @@ export default function SettingsPage() {
                 Flickr CC Commercial
               </span>
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                  providersMap.flickr?.configured
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                }`}
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${providersMap.flickr?.configured
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                  }`}
               >
                 {providersMap.flickr?.configured ? 'Configured' : 'Not Configured'}
               </span>
@@ -676,11 +671,10 @@ export default function SettingsPage() {
                 Freepik API
               </span>
               <span
-                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                  providersMap.freepik?.configured
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                    : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                }`}
+                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${providersMap.freepik?.configured
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                  }`}
               >
                 {providersMap.freepik?.configured ? 'Configured' : 'Not Configured'}
               </span>
@@ -840,11 +834,10 @@ export default function SettingsPage() {
 
           <button
             onClick={() => setDryRun(!dryRun)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-              dryRun
-                ? 'bg-blue-600 text-white'
-                : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-            }`}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${dryRun
+              ? 'bg-blue-600 text-white'
+              : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
           >
             {dryRun ? 'DRY-RUN ON' : 'DRY-RUN OFF'}
           </button>
@@ -945,11 +938,10 @@ export default function SettingsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-slate-900 dark:text-white">{item.label}</span>
                   <span
-                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                      meta?.configured
-                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                        : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                    }`}
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${meta?.configured
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                      : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
                   >
                     {meta?.configured ? `${meta.keyCount} key(s)` : 'Not Set'}
                   </span>
